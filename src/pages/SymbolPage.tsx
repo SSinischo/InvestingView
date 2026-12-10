@@ -7,7 +7,7 @@ import { fetchRecommendations, fetchSpark, fetchSummary } from '../lib/api';
 import { changeClass, displaySymbol, fmtChange, fmtCompact, fmtDate, fmtNum, fmtPct, fmtPrice, fmtTime, isNum, typeLabel } from '../lib/format';
 import { SymbolLogo } from '../components/SymbolLogo';
 import { Sparkline } from '../components/Sparkline';
-import { friendlyName } from '../components/MarketStrip';
+import { symbolName } from '../lib/symbols';
 import { ChartWidget, type RangeSpec } from '../components/chart/ChartWidget';
 import { MobileDrawingButton } from '../components/chart/DrawingToolbar';
 import { ChartSettingsDialog, ChartTypeIcon } from '../components/chart/ChartToolbar';
@@ -136,10 +136,10 @@ export default function SymbolPage() {
             <div className="flex items-center gap-1.5">
               <span className="max-w-[70%] shrink-0 truncate text-[16px] font-bold sm:max-w-none sm:shrink">{displaySymbol(symbol)}</span>
               {q?.exchangeName && <span className="min-w-0 truncate rounded bg-hover px-1 text-[10px] leading-4 text-muted sm:hidden">{q.exchangeName}</span>}
-              <span className="hidden truncate text-sm text-muted sm:inline">{friendlyName(symbol) ?? q?.name}</span>
+              <span className="hidden truncate text-sm text-muted sm:inline">{symbolName(symbol) ?? q?.name}</span>
             </div>
             {/* Phones show the full name here (the exchange sits next to the ticker); wider screens show the details. */}
-            <div className="truncate text-[11px] text-muted sm:hidden">{friendlyName(symbol) ?? q?.shortName ?? q?.name}</div>
+            <div className="truncate text-[11px] text-muted sm:hidden">{symbolName(symbol) ?? q?.shortName ?? q?.name}</div>
             <div className="hidden truncate text-[11px] text-muted sm:block">{[q?.exchangeName, q?.type && typeLabel(q.type), q?.currency].filter(Boolean).join(' · ')}</div>
           </div>
           {watchIdx >= 0 && watchSymbols.length > 1 && (

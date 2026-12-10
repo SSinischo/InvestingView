@@ -19,7 +19,6 @@ const NAMES: Record<string, string> = {
   '^TNX': '10-Yr Yield',
   'EURUSD=X': 'EUR/USD',
 };
-export const friendlyName = (s: string) => NAMES[s];
 
 /** Horizontally scrolling cards for major markets (Yahoo Finance app style). */
 export function MarketStrip({ symbols = INDEX_STRIP, compact = false }: { symbols?: string[]; compact?: boolean }) {

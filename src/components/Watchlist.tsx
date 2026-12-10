@@ -37,7 +37,7 @@ import { openSymbolSearch } from './SymbolSearch';
 import { useIsMobile } from '../hooks/common';
 import { openAlertDialog } from './AlertDialog';
 import { openOrderTicket } from './OrderTicket';
-import { friendlyName } from './MarketStrip';
+import { symbolName } from '../lib/symbols';
 
 type SortKey = 'symbol' | 'price' | 'change' | 'changePct' | 'volume' | 'marketCap';
 
@@ -650,7 +650,7 @@ function RowMenuTitle({ symbol }: { symbol: string }) {
     <span className="flex items-center gap-2">
       <SymbolLogo symbol={symbol} size={22} />
       <span>{displaySymbol(symbol)}</span>
-      <span className="truncate text-sm font-normal text-muted">{friendlyName(symbol) ?? q?.shortName ?? q?.name}</span>
+      <span className="truncate text-sm font-normal text-muted">{symbolName(symbol) ?? q?.shortName ?? q?.name}</span>
       <span className={`tabular ml-auto text-sm ${changeClass(q?.changePercent)}`}>{fmtPct(q?.changePercent)}</span>
     </span>
   );
@@ -816,7 +816,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
           <SymbolLogo symbol={p.symbol} size={p.compact ? 24 : 32} />
           <div className="min-w-0 flex-1">
             <div className={`truncate font-semibold leading-tight ${p.compact ? 'text-[14px]' : 'text-[15px]'}`}>{displaySymbol(p.symbol)}</div>
-            <div className={`truncate text-muted ${p.compact ? 'text-[11px] leading-tight' : 'text-xs'}`}>{friendlyName(p.symbol) ?? q?.shortName ?? q?.name ?? ''}</div>
+            <div className={`truncate text-muted ${p.compact ? 'text-[11px] leading-tight' : 'text-xs'}`}>{symbolName(p.symbol) ?? q?.shortName ?? q?.name ?? ''}</div>
           </div>
           {p.showSpark && !p.editing && <Sparkline symbol={p.symbol} range={p.sparkRange} width={64} height={p.sparkHeight} livePrice={p.sparkRange === '1d' ? q?.price : undefined} />}
           {!p.editing ? (

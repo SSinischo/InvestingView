@@ -1,4 +1,6 @@
-export const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+import { indexName } from './symbols';
+
+export const isNum =(v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 export function priceDecimals(price: number | undefined, hint?: number): number {
   if (price !== undefined && isNum(price)) {
@@ -67,8 +69,13 @@ export function timeAgo(ms: number): string {
 
 export const changeClass = (v: number | undefined | null) => (!isNum(v) || v === 0 ? 'text-muted' : v > 0 ? 'up' : 'down');
 
-/** Display ticker without Yahoo suffixes, e.g. "BTC-USD" -> "BTCUSD", "ES=F" -> "ES1!". */
+/**
+ * Display ticker without Yahoo-specific spellings, e.g. "BTC-USD" -> "BTCUSD", "ES=F" -> "ES1!",
+ * and indices by their common name ("^GSPC" -> "S&P 500").
+ */
 export function displaySymbol(symbol: string): string {
+  const index = indexName(symbol);
+  if (index) return index;
   if (symbol.endsWith('=F')) return symbol.replace('=F', '1!');
   if (symbol.endsWith('=X')) return symbol.replace('=X', '');
   if (/^[A-Z0-9]+-(USD|USDT|EUR|BTC|ETH|GBP)$/.test(symbol)) return symbol.replace('-', '');
