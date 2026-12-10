@@ -74,7 +74,9 @@ export function normQuote(q: any): Quote {
     timezone: q.exchangeTimezoneName,
     timezoneShort: q.exchangeTimezoneShortName,
     gmtOffset: num(q.gmtOffSetMilliseconds),
-    delay: num(q.exchangeDataDelayedBy),
+    // Yahoo reports exchangeDataDelayedBy=15 for Nasdaq/NYSE even when the source is a real-time feed
+    // ("Nasdaq Real Time Price", "Free Realtime Quote"), so trust the source name first.
+    delay: /real\s?time/i.test(q.quoteSourceName ?? '') ? 0 : num(q.exchangeDataDelayedBy),
     priceHint: num(q.priceHint),
     firstTradeDate: num(q.firstTradeDateMilliseconds),
   };
