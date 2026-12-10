@@ -18,8 +18,10 @@ import {
   Pencil,
   Plus,
   Rows3,
+  Search,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { useQuoteStore, useSubscribe, type LiveQuote } from '../lib/stream';
 import { changeClass, displaySymbol, downloadFile, fmtCompact, fmtPct, fmtPrice, fmtChange, isNum } from '../lib/format';
@@ -48,6 +50,9 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
   const settings = useSettings();
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 } | null>(null);
   const [editing, setEditing] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filterText, setFilterText] = useState('');
+  const [flagFilter, setFlagFilter] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<string | null>(null);
   const listMenu = useMenu();
@@ -58,14 +63,22 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
 
   const symbols = useMemo(() => list.items.filter((i) => !isSection(i)), [list.items]);
   useSubscribe(symbols);
-  const quotes = useQuoteStore((s) => (sort ? s.quotes : null));
+  const quotes = useQuoteStore((s) => (sort || filterText ? s.quotes : null));
   const page = variant === 'page' || mobile;
+  const activeFlags = useMemo(() => FLAG_COLORS.filter((c) => symbols.some((s) => wl.flags[s] === c)), [symbols, wl.flags]);
 
-  // Build displayed rows with sections, collapsing and (view-only) sorting.
+  // Build displayed rows with sections, collapsing, filtering and (view-only) sorting.
   const rows = useMemo(() => {
     const out: { item: string; index: number }[] = [];
     let chunk: { item: string; index: number }[] = [];
     let currentSection: string | null = null;
+    const qText = filterText.trim().toLowerCase();
+    const matches = (sym: string) => {
+      if (flagFilter && wl.flags[sym] !== flagFilter) return false;
+      if (!qText) return true;
+      const q = quotes?.[sym];
+      return sym.toLowerCase().includes(qText) || (q?.name?.toLowerCase().includes(qText) ?? false) || (q?.shortName?.toLowerCase().includes(qText) ?? false);
+    };
     const val = (s: string): number | string => {
       const q = quotes?.[s];
       switch (sort?.key) {
@@ -86,20 +99,21 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
       }
     };
     const flush = () => {
+      if (qText || flagFilter) chunk = chunk.filter((x) => matches(x.item));
       if (sort) chunk.sort((a, b) => (val(a.item) > val(b.item) ? 1 : val(a.item) < val(b.item) ? -1 : 0) * sort.dir);
-      if (!currentSection || !collapsed.has(currentSection)) out.push(...chunk);
+      if (!currentSection || !collapsed.has(currentSection) || qText || flagFilter) out.push(...chunk);
       chunk = [];
     };
     list.items.forEach((item, index) => {
       if (isSection(item)) {
         flush();
         currentSection = item;
-        out.push({ item, index });
+        if (!qText && !flagFilter) out.push({ item, index });
       } else chunk.push({ item, index });
     });
     flush();
     return out;
-  }, [list.items, sort, quotes, collapsed]);
+  }, [list.items, sort, quotes, collapsed, filterText, flagFilter, wl.flags]);
 
   // Keyboard: delete removes selected, arrows move selection (desktop).
   useEffect(() => {
@@ -280,6 +294,19 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
           <ChevronDown size={16} className="shrink-0" />
         </button>
         <div className="flex-1" />
+        <button
+          className={`icon-btn ${filterOpen || filterText || flagFilter ? 'active' : ''}`}
+          onClick={() => {
+            if (filterOpen) {
+              setFilterOpen(false);
+              setFilterText('');
+              setFlagFilter(null);
+            } else setFilterOpen(true);
+          }}
+          title="Filter watchlist"
+        >
+          <Search size={17} />
+        </button>
         {page && (
           <button className={`icon-btn ${editing ? 'active' : ''}`} onClick={() => setEditing((v) => !v)} title="Edit list">
             {editing ? <span className="px-2 text-sm font-semibold">Done</span> : <Edit3 size={18} />}
@@ -292,6 +319,38 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
           <MoreHorizontal size={18} />
         </button>
       </div>
+      {(filterOpen || flagFilter) && (
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line bg-panel2/40 px-2.5 py-1.5">
+          <input
+            autoFocus={filterOpen}
+            className="h-7 min-w-[100px] flex-1 bg-transparent text-xs outline-none placeholder:text-muted"
+            placeholder="Filter symbols or names…"
+            value={filterText}
+            onChange={(e) => setFilterText(e.target.value)}
+          />
+          {activeFlags.map((c) => (
+            <button
+              key={c}
+              title="Filter by flag color"
+              className={`h-4 w-4 rounded-full transition-transform ${flagFilter === c ? 'scale-125 ring-2 ring-fg' : 'opacity-70 hover:opacity-100'}`}
+              style={{ background: c }}
+              onClick={() => setFlagFilter((cur) => (cur === c ? null : c))}
+            />
+          ))}
+          {(filterText || flagFilter) && (
+            <button
+              className="icon-btn h-6 w-6"
+              onClick={() => {
+                setFilterText('');
+                setFlagFilter(null);
+              }}
+              title="Clear filter"
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
+      )}
       {/* Column headers */}
       {!page ? (
         <div className="grid shrink-0 items-center gap-2 border-b border-line px-3 py-1 text-[11px] text-muted" style={gridStyle(cols, settings.showSparklines)}>

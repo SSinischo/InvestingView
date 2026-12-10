@@ -2,7 +2,7 @@
 
 A self-hosted, TradingView-style market platform: Supercharts with 70+ indicators and 28 drawing tools, unlimited watchlists, full-market screener, heatmaps, calendars, news, alerts, paper trading and cross-device sync. Mobile-first: on phones the app opens on your watchlist, and tapping any stock, ETF, crypto, future, index or currency opens a detail page with a full interactive chart.
 
-> Market data comes from Yahoo Finance by default (free, real-time for most US stocks and crypto). You can add Alpaca or Finnhub real-time feeds with one environment variable. See [Market data options](#market-data-options).
+> Market data comes from Yahoo Finance and Coinbase Exchange by default (free, real-time for most US stocks and sub-100ms direct exchange ticks for 800+ crypto pairs). You can add Alpaca or Finnhub real-time US equity feeds with one environment variable. See [Market data options](#market-data-options).
 
 ## Features
 
@@ -11,10 +11,10 @@ A self-hosted, TradingView-style market platform: Supercharts with 70+ indicator
 | **Supercharts** | 12 chart types (bars, candles, hollow, Heikin Ashi, line, line+markers, step, area, HLC area, baseline, columns, high-low). Native and custom intervals (e.g. `3m`, `45m`, `4h`, `2D`, `6M`). Log, percent, indexed and inverted scales. Compare overlays. Extended-hours shading. Countdown to bar close. Dividend and split markers. Lazy-loaded history back to IPO. Bar replay. Screenshots. Go to date. Keyboard shortcuts. | Unlimited indicators per chart. Up to **16 charts per layout**. Unlimited saved layouts. Unlimited compare symbols. Custom intervals. Bar replay on every interval. |
 | **Indicators** | 70+ built-in studies (MAs, BB, Keltner, Donchian, Ichimoku, SuperTrend, PSAR, VWAP with bands, pivots, RSI, MACD, Stoch, Stoch RSI, ADX/DMI, CCI, MFI, OBV, CMF, Squeeze Momentum, Connors RSI, Fisher, KST, Relative Volume, and more). Editable inputs and styles. Favorites. Templates. **Custom script indicators** written in JavaScript (Pine-like `ta.*` helpers, `plot`, `hline`, `input`, `marker`). | No indicator cap. Unlimited templates and scripts. |
 | **Drawings** | Trend line, ray, info line, extended line, arrow, horizontal line and ray, vertical line, cross line, parallel channel, pitchfork, Fib retracement and extension, rectangle, ellipse, triangle, path, brush, text, callout, arrow and flag marks, long and short positions, price, date and price+date ranges. Magnet mode, lock, hide, clone, undo/redo, object tree. Drawings are saved per symbol and shared across layouts. | Unlimited drawings. |
-| **Watchlists** | Multiple lists with sections, flags (7 colors), sorting, drag-and-drop reordering, import/export (TradingView `.txt` format), live prices with tick flashes, pre/post-market prices, and an optional **day-chart sparkline preview** (1D, 5D or 1M). On mobile: edit mode with drag handles, swipe left to remove, long-press menus, and a tap-to-cycle badge (% change, change or market cap). | Unlimited lists and symbols. |
-| **Symbol pages** | Live price with pre-market, after-hours and overnight prices. Interactive chart with Yahoo-style ranges, indicators and drawings. Key statistics, performance, earnings, analyst consensus and price targets, financial statements (annual and quarterly, with charts), estimates, upgrades and downgrades, full options chain (straddle view), holders and insider trades, ETF holdings and sectors, profile, related symbols, news. | |
+| **Watchlists** | Multiple lists with sections, flags (7 colors + flag filtering), quick search filter, sorting, drag-and-drop reordering, import/export (TradingView `.txt` format), live prices with tick flashes, pre/post-market prices, and an optional **day-chart sparkline preview** (1D, 5D or 1M). On mobile: edit mode with drag handles, swipe left to remove, long-press menus, and a tap-to-cycle badge (% change, change or market cap). | Unlimited lists and symbols. |
+| **Symbol pages** | Live price with pre-market, after-hours and overnight prices. Interactive chart with Yahoo-style ranges, indicators and drawings. **TradingView-style Technicals gauges** (Oscillators, Moving Averages, Summary across 9 timeframes + Classic/Fib/Camarilla/Woodie pivot points). Key statistics, performance, earnings, analyst consensus and price targets, financial statements (annual and quarterly, with charts), estimates, upgrades and downgrades, full options chain (straddle view), holders and insider trades, ETF holdings and sectors, profile, related symbols, news. | |
 | **Screener** | Stocks (~20,000 US plus 20 regions), ETFs (~6,000), crypto, and 15 pre-built screens. 20+ fundamental and technical filters, 6 column sets, server-side sorting, live prices, saved screens, CSV export, add-all-to-watchlist. | No result cap (page through everything). Unlimited saved screens. |
-| **Heatmaps** | Stock (up to 2,750 stocks by sector), ETF and crypto treemaps. Color by day change, 52-week change or distance from the 52-week high. Size by market cap, dollar volume or equal weight. | |
+| **Heatmaps** | Stock (up to 2,750 stocks by sector), ETF and crypto treemaps with **click-to-zoom sectors** and live market breadth (advancers/decliners). Color by day change, 52-week change or distance from the 52-week high. Size by market cap, dollar volume or equal weight. | |
 | **Calendars** | Earnings (BMO/AMC, estimates, surprise), economic events by country, IPOs and splits, with a "my watchlists only" filter. | |
 | **Alerts** | Crossing, crossing up/down, greater/less than, entering/exiting a channel, day % change and volume conditions. Trigger once or every time, expiry, custom message, toast + sound + browser notifications, alert log, and alert lines drawn on charts. | Unlimited alerts with no expiry requirement. |
 | **Paper trading** | Market, limit, stop and stop-limit orders, bracket orders (take-profit/stop-loss as OCO), long and short, configurable leverage and commission, live P&L, equity curve, order lines on charts, right-click "buy/sell limit at price". | |
@@ -90,8 +90,10 @@ See [.env.example](./.env.example). Key variables:
 | `SITE_PASSWORD` | Optional site-wide password |
 | `ALPACA_KEY_ID`, `ALPACA_SECRET_KEY`, `ALPACA_FEED` | Alpaca real-time stream (`iex` free, `sip` paid) |
 | `FINNHUB_API_KEY` | Finnhub real-time trades stream |
+| `DISABLE_COINBASE_STREAM` | Set to `1` to disable Coinbase's free direct crypto stream |
 | `DISABLE_YAHOO_STREAM` | Set to `1` to rely only on paid feeds |
 | `QUOTE_POLL_MS` | Snapshot refresh interval for subscribed symbols (default 10s) |
+| `TICK_FLUSH_MS` | WebSocket tick batch interval to clients (default 50ms) |
 
 ## Architecture
 
@@ -122,7 +124,8 @@ The goal is the most up-to-date data possible. These are your options, roughly f
 | **Massive (formerly Polygon.io) – Stocks Advanced** | Real-time consolidated trades and quotes, 20+ years of history, WebSockets. Starter/Developer tiers are 15-minute delayed. | $199/mo (individual use) | Plug-in point: add a provider in `server/stream.ts` |
 | **Broker APIs** (Schwab Trader API, Tradier, tastytrade, Interactive Brokers) | Real-time consolidated quotes and streaming for account holders; IBKR adds global markets and CME futures through low-cost non-professional subscriptions. | Free or a few dollars a month with a funded account | Plug-in point (each needs OAuth or a session) |
 | **Databento** | Institutional-grade feeds (Nasdaq TotalView, CME Globex, OPRA) with microsecond timestamps; best for real-time futures. | From $199/mo per dataset | Plug-in point |
-| **Crypto exchanges** (Coinbase, Binance, Kraken) | True real-time order-book and trade streams. | Free | Plug-in point |
+| **Coinbase Exchange** (default for crypto) | True sub-100ms real-time exchange trades & live bid/ask across 800+ crypto pairs (`BTC-USD`, `ETH-USD`, `SOL-USD`, etc.). | Free, public WebSocket (no API key) | ✅ Built in |
+| **Crypto exchanges** (Binance, Kraken) | True real-time order-book and trade streams for additional altcoin pairs. | Free | Plug-in point |
 
 **Recommendation**
 

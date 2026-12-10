@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { hierarchy, treemap, treemapSquarify } from 'd3-hierarchy';
-import { Loader2 } from 'lucide-react';
+import { ArrowLeft, Loader2 } from 'lucide-react';
 import { fetchHeatmap, fetchPredefined, fetchQuotes } from '../lib/api';
 import { useAsync } from '../hooks/common';
 import { useQuoteStore, useSubscribe } from '../lib/stream';
@@ -57,6 +57,7 @@ export default function HeatmapPage() {
   const [perSector, setPerSector] = useState(60);
   const [colorBy, setColorBy] = useState<ColorBy>('day');
   const [sizeBy, setSizeBy] = useState<SizeBy>('cap');
+  const [focusSector, setFocusSector] = useState<string | null>(null);
   const [hover, setHover] = useState<{ item: HeatmapItem; x: number; y: number } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -84,9 +85,23 @@ export default function HeatmapPage() {
     60_000,
   );
 
-  const items = data.data ?? [];
+  const allItems = data.data ?? [];
+  const items = useMemo(() => (focusSector ? allItems.filter((i) => i.sector === focusSector) : allItems), [allItems, focusSector]);
   useSubscribe(items.map((i) => i.symbol));
   const quotes = useQuoteStore((s) => s.quotes);
+
+  const breadth = useMemo(() => {
+    let up = 0,
+      down = 0,
+      flat = 0;
+    for (const it of items) {
+      const cp = quotes[it.symbol]?.changePercent ?? it.changePercent;
+      if (!isNum(cp) || cp === 0) flat++;
+      else if (cp > 0) up++;
+      else down++;
+    }
+    return { up, down, flat, total: up + down + flat };
+  }, [items, quotes]);
 
   useEffect(() => {
     const el = boxRef.current;
@@ -143,7 +158,10 @@ export default function HeatmapPage() {
         <Tabs
           className="px-1"
           value={source}
-          onChange={setSource}
+          onChange={(s) => {
+            setSource(s);
+            setFocusSector(null);
+          }}
           tabs={[
             { id: 'stocks', label: 'Stocks' },
             { id: 'etfs', label: 'ETFs' },
@@ -187,6 +205,11 @@ export default function HeatmapPage() {
               </select>
             </>
           )}
+          {focusSector && (
+            <button className="chip active ml-2" onClick={() => setFocusSector(null)}>
+              <ArrowLeft size={12} /> All sectors ({focusSector})
+            </button>
+          )}
         </div>
       </div>
       <div ref={boxRef} className="relative min-h-0 flex-1 overflow-hidden bg-[#1e222d]" onMouseLeave={() => setHover(null)}>
@@ -195,12 +218,16 @@ export default function HeatmapPage() {
           const avg = st && st.cap ? st.w / st.cap : undefined;
           return (
             <div key={sector.data.name}>
-              <div
-                className="absolute truncate px-1 text-[11px] font-semibold uppercase text-white/90"
+              <button
+                type="button"
+                className="absolute flex items-center gap-1 truncate px-1 text-left text-[11px] font-semibold uppercase text-white/90 hover:bg-white/10"
                 style={{ left: sector.x0, top: sector.y0, width: sector.x1 - sector.x0, height: 16, lineHeight: '16px' }}
+                title={focusSector ? 'Click to return to all sectors' : `Zoom into ${sector.data.name}`}
+                onClick={() => setFocusSector((cur) => (cur === sector.data.name ? null : sector.data.name))}
               >
-                {sector.data.name} {isNum(avg) && colorBy === 'day' && <span className={avg >= 0 ? 'text-[#30cc5a]' : 'text-[#f63538]'}>{fmtPct(avg)}</span>}
-              </div>
+                <span className="truncate">{sector.data.name}</span>
+                {isNum(avg) && colorBy === 'day' && <span className={avg >= 0 ? 'text-[#30cc5a]' : 'text-[#f63538]'}>{fmtPct(avg)}</span>}
+              </button>
               {sector.leaves().map((leaf) => {
                 const it = leaf.data.item!;
                 const w = leaf.x1 - leaf.x0,
@@ -219,7 +246,7 @@ export default function HeatmapPage() {
                     {showText && (
                       <>
                         <span className="font-semibold leading-tight" style={{ fontSize: fs }}>
-                          {displaySymbol(it.symbol).replace(/USD$/, '')}
+                          {source === 'crypto' ? it.symbol.replace(/-(USD|USDT)$/, '') : displaySymbol(it.symbol)}
                         </span>
                         {h > fs * 2.2 && (
                           <span className="tabular leading-tight opacity-90" style={{ fontSize: fs * 0.7 }}>
@@ -236,13 +263,25 @@ export default function HeatmapPage() {
         })}
         {data.error && <div className="absolute inset-0 flex items-center justify-center text-sm text-white/70">{data.error}</div>}
       </div>
-      <div className="flex shrink-0 items-center justify-center gap-0 py-1.5">
-        {STOPS.map(([v, c]) => (
-          <span key={v} className="px-2 py-0.5 text-[11px] text-white" style={{ background: c }}>
-            {v > 0 ? '+' : ''}
-            {v * colorScale}%
-          </span>
-        ))}
+      <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-t border-line px-3 py-1.5">
+        {breadth.total > 0 && (
+          <div className="flex items-center gap-2 text-[11px]">
+            <span className="tabular font-medium text-up">▲ {breadth.up}</span>
+            <div className="flex h-2 w-24 overflow-hidden rounded-full bg-panel2">
+              <div className="bg-up" style={{ width: `${(breadth.up / breadth.total) * 100}%` }} />
+              <div className="bg-down" style={{ width: `${(breadth.down / breadth.total) * 100}%` }} />
+            </div>
+            <span className="tabular font-medium text-down">▼ {breadth.down}</span>
+          </div>
+        )}
+        <div className="flex items-center gap-0">
+          {STOPS.map(([v, c]) => (
+            <span key={v} className="px-2 py-0.5 text-[11px] text-white" style={{ background: c }}>
+              {v > 0 ? '+' : ''}
+              {v * colorScale}%
+            </span>
+          ))}
+        </div>
       </div>
       {hover && (
         <div className="pointer-events-none fixed z-50 w-56 rounded-lg border border-line bg-panel p-3 text-sm shadow-xl" style={{ left: Math.min(hover.x + 14, innerWidth - 240), top: Math.min(hover.y + 14, innerHeight - 140) }}>
