@@ -1,0 +1,87 @@
+import type {
+  CalendarResponse,
+  HeatmapItem,
+  HistoryResponse,
+  NewsItem,
+  Quote,
+  ScreenerRequest,
+  ScreenerResponse,
+  SearchResult,
+} from '../../shared/types';
+
+export const TOKEN_KEY = 'sv-token';
+
+export class ApiError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
+  }
+}
+
+export async function api<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
+  const token = localStorage.getItem(TOKEN_KEY);
+  const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (init.json !== undefined) {
+    headers['content-type'] = 'application/json';
+    init.body = JSON.stringify(init.json);
+  }
+  const res = await fetch(`/api${path}`, { ...init, headers });
+  if (!res.ok) {
+    let msg = `Request failed (${res.status})`;
+    try {
+      msg = (await res.json()).error ?? msg;
+    } catch {
+      /* not json */
+    }
+    throw new ApiError(msg, res.status);
+  }
+  return res.json() as Promise<T>;
+}
+
+const q = (params: Record<string, string | number | boolean | undefined>) => {
+  const s = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') s.set(k, String(v));
+  return s.toString();
+};
+
+export const fetchQuotes = (symbols: string[]) =>
+  symbols.length ? api<Quote[]>(`/quote?${q({ symbols: symbols.join(',') })}`) : Promise.resolve([]);
+
+export const fetchHistory = (p: { symbol: string; interval: string; period1?: number; period2?: number; prepost?: boolean }) =>
+  api<HistoryResponse>(`/history?${q(p)}`);
+
+export const searchSymbols = (query: string, count = 20) =>
+  api<{ quotes: SearchResult[] }>(`/search?${q({ q: query, count })}`).then((r) => r.quotes);
+
+export type SparkData = Record<string, { t: number[]; c: number[]; prevClose?: number }>;
+export const fetchSpark = (symbols: string[], range = '1d', interval = '5m') =>
+  api<SparkData>(`/spark?${q({ symbols: symbols.join(','), range, interval })}`);
+
+export const fetchSummary = (symbol: string, modules?: string[]) =>
+  api<any>(`/summary/${encodeURIComponent(symbol)}?${q({ modules: modules?.join(',') })}`);
+
+export interface Statement {
+  dates: string[];
+  rows: { key: string; values: (number | null)[] }[];
+}
+export type Financials = Record<'annual' | 'quarterly', Record<'income' | 'balance' | 'cashflow', Statement>>;
+export const fetchFinancials = (symbol: string) => api<Financials>(`/financials/${encodeURIComponent(symbol)}`);
+
+export const fetchOptions = (symbol: string, date?: number) =>
+  api<{ expirations: number[]; strikes: number[]; quote?: Quote; calls: any[]; puts: any[]; expiration?: number }>(
+    `/options/${encodeURIComponent(symbol)}?${q({ date })}`,
+  );
+
+export const fetchNews = (p: { symbols?: string[]; q?: string; count?: number }) =>
+  api<NewsItem[]>(`/news?${q({ symbols: p.symbols?.join(','), q: p.q, count: p.count })}`);
+
+export const fetchTrending = () => api<string[]>('/trending');
+export const fetchRecommendations = (symbol: string) => api<string[]>(`/recommendations/${encodeURIComponent(symbol)}`);
+export const fetchPredefined = (id: string, count = 100, offset = 0) =>
+  api<ScreenerResponse>(`/screener/predefined/${id}?${q({ count, offset })}`);
+export const runScreener = (req: ScreenerRequest) => api<ScreenerResponse>('/screener', { method: 'POST', json: req });
+export const fetchHeatmap = (perSector = 60) => api<HeatmapItem[]>(`/heatmap?${q({ perSector })}`);
+export const fetchCalendar = (type: string, from: string, to: string, offset = 0, size = 100) =>
+  api<CalendarResponse>(`/calendar/${type}?${q({ from, to, offset, size })}`);
+
+export const logoUrl = (symbol: string) => `/api/logo/${encodeURIComponent(symbol)}`;

@@ -1,0 +1,205 @@
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+import { useEffect } from 'react';
+import { uid } from '../lib/format';
+import { useQuoteStore, useSubscribe } from '../lib/stream';
+import { useToasts } from '../components/ui';
+
+export type Side = 'buy' | 'sell';
+export type OrderType = 'market' | 'limit' | 'stop' | 'stop_limit';
+
+export interface Order {
+  id: string;
+  symbol: string;
+  side: Side;
+  type: OrderType;
+  qty: number;
+  limitPrice?: number;
+  stopPrice?: number;
+  stopTriggered?: boolean;
+  takeProfit?: number;
+  stopLoss?: number;
+  oco?: string;
+  status: 'open' | 'filled' | 'cancelled' | 'rejected';
+  createdAt: number;
+  filledAt?: number;
+  fillPrice?: number;
+  reason?: string;
+}
+
+export interface Position {
+  symbol: string;
+  qty: number; // negative = short
+  avgPrice: number;
+  realized: number;
+  openedAt: number;
+}
+
+interface PaperState {
+  startingCash: number;
+  cash: number;
+  commission: number; // per order, flat
+  leverage: number;
+  positions: Record<string, Position>;
+  orders: Order[];
+  realized: number;
+  updatedAt: number;
+  placeOrder: (o: Omit<Order, 'id' | 'status' | 'createdAt'>) => Order;
+  cancelOrder: (id: string) => void;
+  modifyOrder: (id: string, patch: Partial<Pick<Order, 'qty' | 'limitPrice' | 'stopPrice'>>) => void;
+  closePosition: (symbol: string) => void;
+  reset: (cash?: number) => void;
+  setConfig: (patch: Partial<Pick<PaperState, 'commission' | 'leverage'>>) => void;
+  _fill: (orderId: string, price: number) => void;
+}
+
+const livePrice = (symbol: string, side?: Side) => {
+  const q = useQuoteStore.getState().quotes[symbol];
+  if (!q) return undefined;
+  if (side === 'buy' && q.ask && q.ask > 0 && Math.abs(q.ask - q.price) / q.price < 0.02) return q.ask;
+  if (side === 'sell' && q.bid && q.bid > 0 && Math.abs(q.bid - q.price) / q.price < 0.02) return q.bid;
+  return q.price;
+};
+
+export function equityOf(s: Pick<PaperState, 'cash' | 'positions'>) {
+  let eq = s.cash;
+  for (const p of Object.values(s.positions)) eq += p.qty * (livePrice(p.symbol) ?? p.avgPrice);
+  return eq;
+}
+
+export const usePaper = create<PaperState>()(
+  persist(
+    (set, get) => ({
+      startingCash: 100_000,
+      cash: 100_000,
+      commission: 0,
+      leverage: 2,
+      positions: {},
+      orders: [],
+      realized: 0,
+      updatedAt: 0,
+      placeOrder: (o) => {
+        const order: Order = { ...o, id: uid(), status: 'open', createdAt: Date.now() };
+        const s = get();
+        const ref = o.limitPrice ?? o.stopPrice ?? livePrice(o.symbol, o.side) ?? 0;
+        // Buying power check for exposure-increasing orders.
+        const pos = s.positions[o.symbol];
+        const signed = o.side === 'buy' ? o.qty : -o.qty;
+        const increasing = !pos || Math.sign(pos.qty) === Math.sign(signed) || Math.abs(signed) > Math.abs(pos.qty);
+        if (increasing) {
+          const gross = Object.values(s.positions).reduce((a, p) => a + Math.abs(p.qty) * (livePrice(p.symbol) ?? p.avgPrice), 0);
+          const bp = equityOf(s) * s.leverage - gross;
+          if (o.qty * ref > bp + 1e-6) {
+            order.status = 'rejected';
+            order.reason = 'Insufficient buying power';
+          }
+        }
+        if (!(o.qty > 0)) {
+          order.status = 'rejected';
+          order.reason = 'Invalid quantity';
+        }
+        set((st) => ({ orders: [order, ...st.orders].slice(0, 5000), updatedAt: Date.now() }));
+        if (order.status === 'open' && o.type === 'market') {
+          const px = livePrice(o.symbol, o.side);
+          if (px) get()._fill(order.id, px);
+          else
+            set((st) => ({
+              orders: st.orders.map((x) => (x.id === order.id ? { ...x, status: 'rejected', reason: 'No price available' } : x)),
+            }));
+        }
+        return get().orders.find((x) => x.id === order.id)!;
+      },
+      cancelOrder: (id) =>
+        set((s) => ({ orders: s.orders.map((o) => (o.id === id && o.status === 'open' ? { ...o, status: 'cancelled' } : o)), updatedAt: Date.now() })),
+      modifyOrder: (id, patch) =>
+        set((s) => ({ orders: s.orders.map((o) => (o.id === id && o.status === 'open' ? { ...o, ...patch } : o)), updatedAt: Date.now() })),
+      closePosition: (symbol) => {
+        const p = get().positions[symbol];
+        if (!p) return;
+        get().placeOrder({ symbol, side: p.qty > 0 ? 'sell' : 'buy', type: 'market', qty: Math.abs(p.qty) });
+      },
+      reset: (cash) =>
+        set((s) => ({
+          startingCash: cash ?? s.startingCash,
+          cash: cash ?? s.startingCash,
+          positions: {},
+          orders: [],
+          realized: 0,
+          updatedAt: Date.now(),
+        })),
+      setConfig: (patch) => set({ ...patch, updatedAt: Date.now() }),
+      _fill: (orderId, price) => {
+        const s = get();
+        const o = s.orders.find((x) => x.id === orderId);
+        if (!o || o.status !== 'open') return;
+        const signed = o.side === 'buy' ? o.qty : -o.qty;
+        const positions = { ...s.positions };
+        const pos = positions[o.symbol] ?? { symbol: o.symbol, qty: 0, avgPrice: 0, realized: 0, openedAt: Date.now() };
+        let realized = 0;
+        let { qty, avgPrice } = pos;
+        if (qty === 0 || Math.sign(qty) === Math.sign(signed)) {
+          avgPrice = (qty * avgPrice + signed * price) / (qty + signed);
+          qty += signed;
+        } else {
+          const closing = Math.min(Math.abs(signed), Math.abs(qty));
+          realized = closing * (price - avgPrice) * Math.sign(qty);
+          const newQty = qty + signed;
+          if (newQty !== 0 && Math.sign(newQty) !== Math.sign(qty)) avgPrice = price;
+          qty = newQty;
+        }
+        if (Math.abs(qty) < 1e-9) delete positions[o.symbol];
+        else positions[o.symbol] = { ...pos, qty, avgPrice, realized: pos.realized + realized };
+        let orders = s.orders.map((x) => (x.id === o.id ? { ...x, status: 'filled' as const, filledAt: Date.now(), fillPrice: price } : x));
+        if (o.oco) orders = orders.map((x) => (x.oco === o.oco && x.id !== o.id && x.status === 'open' ? { ...x, status: 'cancelled' as const } : x));
+        // Bracket: create OCO take-profit / stop-loss exits.
+        const exits: Order[] = [];
+        const group = uid();
+        const exitSide: Side = o.side === 'buy' ? 'sell' : 'buy';
+        if (o.takeProfit)
+          exits.push({ id: uid(), symbol: o.symbol, side: exitSide, type: 'limit', qty: o.qty, limitPrice: o.takeProfit, oco: group, status: 'open', createdAt: Date.now() });
+        if (o.stopLoss)
+          exits.push({ id: uid(), symbol: o.symbol, side: exitSide, type: 'stop', qty: o.qty, stopPrice: o.stopLoss, oco: group, status: 'open', createdAt: Date.now() });
+        set({
+          positions,
+          orders: [...exits, ...orders],
+          cash: s.cash - signed * price - s.commission,
+          realized: s.realized + realized - s.commission,
+          updatedAt: Date.now(),
+        });
+        useToasts.getState().push(
+          { title: `Paper order filled`, body: `${o.side.toUpperCase()} ${o.qty} ${o.symbol} @ ${price.toFixed(price < 1 ? 4 : 2)}`, kind: 'success' },
+          4000,
+        );
+      },
+    }),
+    { name: 'sv-paper', version: 1 },
+  ),
+);
+
+/** Fills working orders against live prices. Mounted once at the app root. */
+export function PaperEngine() {
+  const symbols = usePaper((s) => [...new Set(s.orders.filter((o) => o.status === 'open').map((o) => o.symbol))].join(','));
+  useSubscribe(symbols ? symbols.split(',') : []);
+  useEffect(() => {
+    return useQuoteStore.subscribe((state) => {
+      const paper = usePaper.getState();
+      for (const o of paper.orders) {
+        if (o.status !== 'open' || o.type === 'market') continue;
+        const q = state.quotes[o.symbol];
+        if (!q?.price) continue;
+        const p = q.price;
+        if (o.type === 'limit') {
+          if ((o.side === 'buy' && p <= o.limitPrice!) || (o.side === 'sell' && p >= o.limitPrice!)) paper._fill(o.id, o.side === 'buy' ? Math.min(p, o.limitPrice!) : Math.max(p, o.limitPrice!));
+        } else if (o.type === 'stop') {
+          if ((o.side === 'buy' && p >= o.stopPrice!) || (o.side === 'sell' && p <= o.stopPrice!)) paper._fill(o.id, p);
+        } else if (o.type === 'stop_limit') {
+          if (!o.stopTriggered) {
+            if ((o.side === 'buy' && p >= o.stopPrice!) || (o.side === 'sell' && p <= o.stopPrice!))
+              usePaper.setState((s) => ({ orders: s.orders.map((x) => (x.id === o.id ? { ...x, stopTriggered: true } : x)) }));
+          } else if ((o.side === 'buy' && p <= o.limitPrice!) || (o.side === 'sell' && p >= o.limitPrice!)) paper._fill(o.id, o.limitPrice!);
+        }
+      }
+    });
+  }, []);
+  return null;
+}

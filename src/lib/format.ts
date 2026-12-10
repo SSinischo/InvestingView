@@ -1,0 +1,109 @@
+export const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+export function priceDecimals(price: number | undefined, hint?: number): number {
+  if (price !== undefined && isNum(price)) {
+    const a = Math.abs(price);
+    if (a !== 0 && a < 0.0001) return 8;
+    if (a !== 0 && a < 0.01) return 6;
+    if (a !== 0 && a < 1) return Math.max(4, hint ?? 0);
+  }
+  if (hint !== undefined && hint >= 0 && hint <= 8) return hint;
+  return 2;
+}
+
+export function fmtPrice(v: number | undefined | null, hint?: number): string {
+  if (!isNum(v)) return '—';
+  const d = priceDecimals(v, hint);
+  return v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+
+export function fmtChange(v: number | undefined | null, hint?: number): string {
+  if (!isNum(v)) return '—';
+  return (v > 0 ? '+' : '') + fmtPrice(v, hint);
+}
+
+export function fmtPct(v: number | undefined | null, digits = 2, sign = true): string {
+  if (!isNum(v)) return '—';
+  return (sign && v > 0 ? '+' : '') + v.toFixed(digits) + '%';
+}
+
+export function fmtCompact(v: number | undefined | null, digits = 2): string {
+  if (!isNum(v)) return '—';
+  const a = Math.abs(v);
+  const s = v < 0 ? '-' : '';
+  if (a >= 1e12) return s + (a / 1e12).toFixed(digits) + 'T';
+  if (a >= 1e9) return s + (a / 1e9).toFixed(digits) + 'B';
+  if (a >= 1e6) return s + (a / 1e6).toFixed(digits) + 'M';
+  if (a >= 1e3) return s + (a / 1e3).toFixed(digits) + 'K';
+  return s + a.toFixed(a < 10 && a % 1 ? 2 : 0);
+}
+
+export function fmtNum(v: number | undefined | null, digits = 2): string {
+  if (!isNum(v)) return '—';
+  return v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+export function fmtDate(
+  ms: number | undefined,
+  opts: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' },
+) {
+  if (!ms) return '—';
+  return new Date(ms).toLocaleDateString('en-US', opts);
+}
+
+export function fmtTime(ms: number | undefined, tz?: string) {
+  if (!ms) return '—';
+  return new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz });
+}
+
+export function timeAgo(ms: number): string {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 86400 * 7) return `${Math.floor(s / 86400)}d ago`;
+  return fmtDate(ms);
+}
+
+export const changeClass = (v: number | undefined | null) => (!isNum(v) || v === 0 ? 'text-muted' : v > 0 ? 'up' : 'down');
+
+/** Display ticker without Yahoo suffixes, e.g. "BTC-USD" -> "BTCUSD", "ES=F" -> "ES1!". */
+export function displaySymbol(symbol: string): string {
+  if (symbol.endsWith('=F')) return symbol.replace('=F', '1!');
+  if (symbol.endsWith('=X')) return symbol.replace('=X', '');
+  if (/^[A-Z0-9]+-(USD|USDT|EUR|BTC|ETH|GBP)$/.test(symbol)) return symbol.replace('-', '');
+  return symbol;
+}
+
+export function typeLabel(type: string | undefined): string {
+  switch (type) {
+    case 'EQUITY':
+      return 'Stock';
+    case 'ETF':
+      return 'ETF';
+    case 'INDEX':
+      return 'Index';
+    case 'CRYPTOCURRENCY':
+      return 'Crypto';
+    case 'CURRENCY':
+      return 'Forex';
+    case 'FUTURE':
+      return 'Futures';
+    case 'MUTUALFUND':
+      return 'Fund';
+    case 'OPTION':
+      return 'Option';
+    default:
+      return type ?? '';
+  }
+}
+
+export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+
+export function downloadFile(name: string, content: string, type = 'text/plain') {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([content], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}

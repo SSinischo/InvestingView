@@ -1,0 +1,206 @@
+import { create } from 'zustand';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Clock, Plus, Search, X } from 'lucide-react';
+import type { SearchResult } from '../../shared/types';
+import { searchSymbols } from '../lib/api';
+import { displaySymbol, typeLabel } from '../lib/format';
+import { Modal } from './ui';
+import { SymbolLogo } from './SymbolLogo';
+import { useActiveList, useWatchlists } from '../store/watchlists';
+
+interface SearchOpts {
+  title?: string;
+  initial?: string;
+  /** Called when a symbol row is chosen. */
+  onSelect?: (symbol: string, item?: SearchResult) => void;
+  /** Show "+" buttons for adding to the active watchlist and keep the dialog open. */
+  addMode?: boolean;
+}
+
+const useSearchStore = create<{ open: boolean; opts: SearchOpts }>(() => ({ open: false, opts: {} }));
+export const openSymbolSearch = (opts: SearchOpts = {}) => useSearchStore.setState({ open: true, opts });
+
+const RECENT_KEY = 'sv-recent-symbols';
+export function pushRecent(item: SearchResult) {
+  try {
+    const list: SearchResult[] = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
+    const next = [item, ...list.filter((x) => x.symbol !== item.symbol)].slice(0, 30);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore */
+  }
+}
+const getRecent = (): SearchResult[] => {
+  try {
+    return JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
+  } catch {
+    return [];
+  }
+};
+
+const FILTERS: { id: string; label: string; types?: string[] }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'stocks', label: 'Stocks', types: ['EQUITY'] },
+  { id: 'funds', label: 'Funds', types: ['ETF', 'MUTUALFUND'] },
+  { id: 'futures', label: 'Futures', types: ['FUTURE'] },
+  { id: 'forex', label: 'Forex', types: ['CURRENCY'] },
+  { id: 'crypto', label: 'Crypto', types: ['CRYPTOCURRENCY'] },
+  { id: 'indices', label: 'Indices', types: ['INDEX'] },
+  { id: 'options', label: 'Options', types: ['OPTION'] },
+];
+
+const POPULAR: SearchResult[] = [
+  { symbol: '^GSPC', name: 'S&P 500', exchange: 'SNP', type: 'INDEX' },
+  { symbol: 'AAPL', name: 'Apple Inc.', exchange: 'NASDAQ', type: 'EQUITY' },
+  { symbol: 'NVDA', name: 'NVIDIA Corporation', exchange: 'NASDAQ', type: 'EQUITY' },
+  { symbol: 'TSLA', name: 'Tesla, Inc.', exchange: 'NASDAQ', type: 'EQUITY' },
+  { symbol: 'SPY', name: 'SPDR S&P 500 ETF Trust', exchange: 'NYSEArca', type: 'ETF' },
+  { symbol: 'BTC-USD', name: 'Bitcoin USD', exchange: 'CCC', type: 'CRYPTOCURRENCY' },
+  { symbol: 'ES=F', name: 'E-Mini S&P 500 Futures', exchange: 'CME', type: 'FUTURE' },
+  { symbol: 'EURUSD=X', name: 'EUR/USD', exchange: 'CCY', type: 'CURRENCY' },
+  { symbol: 'GC=F', name: 'Gold Futures', exchange: 'COMEX', type: 'FUTURE' },
+];
+
+export function SymbolSearchHost() {
+  const { open, opts } = useSearchStore();
+  const close = () => useSearchStore.setState({ open: false });
+  return open ? <SymbolSearchDialog opts={opts} onClose={close} /> : null;
+}
+
+function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () => void }) {
+  const [query, setQuery] = useState(opts.initial ?? '');
+  const [filter, setFilter] = useState('all');
+  const [results, setResults] = useState<SearchResult[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [sel, setSel] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const list = useActiveList();
+  const addSymbol = useWatchlists((s) => s.addSymbol);
+  const removeSymbol = useWatchlists((s) => s.removeSymbol);
+
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) {
+      setResults(null);
+      return;
+    }
+    setLoading(true);
+    const id = setTimeout(() => {
+      searchSymbols(q, 40)
+        .then((r) => {
+          // Allow direct entry of any ticker even if search misses it.
+          const upper = q.toUpperCase().replace(/\s+/g, '');
+          if (/^[A-Z0-9^=.\-]{1,15}$/.test(upper) && !r.some((x) => x.symbol === upper))
+            r.push({ symbol: upper, name: 'Go to symbol', exchange: '', type: '' });
+          setResults(r);
+          setSel(0);
+        })
+        .catch(() => setResults([]))
+        .finally(() => setLoading(false));
+    }, 160);
+    return () => clearTimeout(id);
+  }, [query]);
+
+  const shown = useMemo(() => {
+    const base = results ?? (query.trim() ? [] : [...getRecent(), ...POPULAR.filter((p) => !getRecent().some((r) => r.symbol === p.symbol))]);
+    const f = FILTERS.find((x) => x.id === filter);
+    return f?.types ? base.filter((r) => f.types!.includes(r.type)) : base;
+  }, [results, filter, query]);
+
+  const choose = (r: SearchResult) => {
+    pushRecent(r);
+    opts.onSelect?.(r.symbol, r);
+    if (!opts.addMode) onClose();
+  };
+
+  return (
+    <Modal open onClose={onClose} title={opts.title ?? 'Symbol search'} width={680} full>
+      <div className="flex h-full flex-col">
+        <div className="flex items-center gap-2 border-b border-line px-4 py-2">
+          <Search size={18} className="text-muted" />
+          <input
+            ref={inputRef}
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search symbol or company"
+            className="h-10 flex-1 text-base uppercase outline-none placeholder:normal-case"
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                setSel((s) => Math.min(s + 1, shown.length - 1));
+                e.preventDefault();
+              } else if (e.key === 'ArrowUp') {
+                setSel((s) => Math.max(s - 1, 0));
+                e.preventDefault();
+              } else if (e.key === 'Enter') {
+                const r = shown[sel] ?? (query.trim() ? { symbol: query.trim().toUpperCase(), name: '', exchange: '', type: '' } : null);
+                if (r) choose(r);
+              }
+            }}
+          />
+          {query && (
+            <button className="icon-btn" onClick={() => setQuery('')}>
+              <X size={16} />
+            </button>
+          )}
+        </div>
+        <div className="no-scrollbar flex gap-1.5 overflow-x-auto px-4 py-2">
+          {FILTERS.map((f) => (
+            <button key={f.id} className={`chip ${filter === f.id ? 'active' : ''}`} onClick={() => setFilter(f.id)}>
+              {f.label}
+            </button>
+          ))}
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto">
+          {!query.trim() && (
+            <div className="flex items-center gap-1.5 px-4 pb-1 pt-2 text-xs font-semibold uppercase text-muted">
+              <Clock size={12} /> Recent & popular
+            </div>
+          )}
+          {loading && !results && <div className="px-4 py-6 text-center text-muted">Searching…</div>}
+          {shown.map((r, i) => {
+            const inList = list.items.includes(r.symbol);
+            return (
+              <div
+                key={r.symbol + i}
+                className={`flex cursor-pointer items-center gap-3 px-4 py-2.5 ${i === sel ? 'bg-hover' : 'hover:bg-hover'}`}
+                onMouseEnter={() => setSel(i)}
+                onClick={() => choose(r)}
+              >
+                <SymbolLogo symbol={r.symbol} size={28} />
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold">{displaySymbol(r.symbol)}</div>
+                  <div className="truncate text-xs text-muted">{r.name}</div>
+                </div>
+                <div className="hidden text-right text-xs text-muted sm:block">
+                  <div>{typeLabel(r.type)}</div>
+                  <div>{r.exchange}</div>
+                </div>
+                {opts.addMode && (
+                  <button
+                    className={`icon-btn h-9 w-9 ${inList ? 'text-accent' : ''}`}
+                    title={inList ? 'Remove from watchlist' : 'Add to watchlist'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      pushRecent(r);
+                      if (inList) removeSymbol(r.symbol);
+                      else addSymbol(r.symbol);
+                    }}
+                  >
+                    {inList ? <Check size={18} /> : <Plus size={18} />}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          {results && !shown.length && <div className="px-4 py-6 text-center text-muted">No symbols match your criteria</div>}
+        </div>
+        {opts.addMode && (
+          <div className="border-t border-line px-4 py-2 text-xs text-muted">
+            Adding to <span className="font-semibold text-fg">{list.name}</span>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
