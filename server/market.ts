@@ -1,0 +1,727 @@
+import { yahoo, YahooError } from './yahoo.ts';
+import { cached } from './cache.ts';
+import type {
+  CalendarResponse,
+  HeatmapItem,
+  HistoryResponse,
+  NewsItem,
+  Quote,
+  ScreenerRequest,
+  ScreenerResponse,
+  SearchResult,
+} from '../shared/types.ts';
+
+const num = (v: unknown): number | undefined => {
+  if (v && typeof v === 'object' && 'raw' in (v as any)) v = (v as any).raw;
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+};
+const ms = (v: unknown) => {
+  const n = num(v);
+  return n === undefined ? undefined : n < 1e11 ? n * 1000 : n;
+};
+
+export function normQuote(q: any): Quote {
+  const dy = num(q.dividendYield) ?? (num(q.trailingAnnualDividendYield) !== undefined ? num(q.trailingAnnualDividendYield)! * 100 : undefined);
+  return {
+    symbol: q.symbol,
+    name: q.longName ?? q.shortName ?? q.displayName ?? q.symbol,
+    shortName: q.shortName ?? q.displayName,
+    type: q.quoteType ?? 'EQUITY',
+    exchange: q.exchange ?? '',
+    exchangeName: q.fullExchangeName ?? q.exchange ?? '',
+    currency: q.currency ?? 'USD',
+    price: num(q.regularMarketPrice) ?? 0,
+    change: num(q.regularMarketChange) ?? 0,
+    changePercent: num(q.regularMarketChangePercent) ?? 0,
+    prevClose: num(q.regularMarketPreviousClose),
+    open: num(q.regularMarketOpen),
+    high: num(q.regularMarketDayHigh),
+    low: num(q.regularMarketDayLow),
+    volume: num(q.regularMarketVolume),
+    avgVolume: num(q.averageDailyVolume3Month),
+    avgVolume10d: num(q.averageDailyVolume10Day),
+    bid: num(q.bid),
+    ask: num(q.ask),
+    bidSize: num(q.bidSize),
+    askSize: num(q.askSize),
+    marketCap: num(q.marketCap),
+    pe: num(q.trailingPE),
+    forwardPe: num(q.forwardPE),
+    eps: num(q.epsTrailingTwelveMonths),
+    epsForward: num(q.epsForward),
+    dividendYield: dy,
+    dividendRate: num(q.dividendRate) ?? num(q.trailingAnnualDividendRate),
+    dividendDate: ms(q.dividendDate),
+    sharesOutstanding: num(q.sharesOutstanding),
+    bookValue: num(q.bookValue),
+    priceToBook: num(q.priceToBook),
+    fiftyTwoWeekHigh: num(q.fiftyTwoWeekHigh),
+    fiftyTwoWeekLow: num(q.fiftyTwoWeekLow),
+    fiftyTwoWeekChangePercent: num(q.fiftyTwoWeekChangePercent),
+    fiftyDayAverage: num(q.fiftyDayAverage),
+    twoHundredDayAverage: num(q.twoHundredDayAverage),
+    marketState: q.marketState,
+    preMarketPrice: num(q.preMarketPrice),
+    preMarketChange: num(q.preMarketChange),
+    preMarketChangePercent: num(q.preMarketChangePercent),
+    postMarketPrice: num(q.postMarketPrice),
+    postMarketChange: num(q.postMarketChange),
+    postMarketChangePercent: num(q.postMarketChangePercent),
+    time: ms(q.regularMarketTime),
+    earningsTimestamp: ms(q.earningsTimestamp),
+    analystRating: q.averageAnalystRating,
+    timezone: q.exchangeTimezoneName,
+    timezoneShort: q.exchangeTimezoneShortName,
+    gmtOffset: num(q.gmtOffSetMilliseconds),
+    delay: num(q.exchangeDataDelayedBy),
+    priceHint: num(q.priceHint),
+    firstTradeDate: num(q.firstTradeDateMilliseconds),
+  };
+}
+
+// ---------------------------------------------------------------- quotes
+export async function getQuotes(symbols: string[], ttl = 2000): Promise<Quote[]> {
+  const uniq = [...new Set(symbols.map((s) => s.trim().toUpperCase()).filter(Boolean))];
+  const chunks: string[][] = [];
+  for (let i = 0; i < uniq.length; i += 100) chunks.push(uniq.slice(i, i + 100));
+  const results = await Promise.all(
+    chunks.map((chunk) =>
+      cached(`quote:${chunk.join(',')}`, ttl, async () => {
+        const j = await yahoo.request('/v7/finance/quote', {
+          params: { symbols: chunk.join(','), formatted: false, lang: 'en-US', region: 'US' },
+        });
+        return (j?.quoteResponse?.result ?? []).map(normQuote) as Quote[];
+      }),
+    ),
+  );
+  return results.flat();
+}
+
+// ---------------------------------------------------------------- history
+const INTERVAL_LIMITS: Record<string, { lookbackDays?: number; maxSpanDays?: number; defaultDays?: number }> = {
+  '1m': { lookbackDays: 29, maxSpanDays: 7, defaultDays: 7 },
+  '2m': { lookbackDays: 59, defaultDays: 59 },
+  '5m': { lookbackDays: 59, defaultDays: 59 },
+  '15m': { lookbackDays: 59, defaultDays: 59 },
+  '30m': { lookbackDays: 59, defaultDays: 59 },
+  '90m': { lookbackDays: 59, defaultDays: 59 },
+  '60m': { lookbackDays: 729, defaultDays: 729 },
+  '1h': { lookbackDays: 729, defaultDays: 729 },
+  '1d': {},
+  '5d': {},
+  '1wk': {},
+  '1mo': {},
+  '3mo': {},
+};
+
+const INTERVAL_SECONDS: Record<string, number> = {
+  '1m': 60,
+  '2m': 120,
+  '5m': 300,
+  '15m': 900,
+  '30m': 1800,
+  '60m': 3600,
+  '1h': 3600,
+  '90m': 5400,
+};
+
+async function fetchChart(symbol: string, interval: string, params: Record<string, string | number | boolean>) {
+  const j = await yahoo.request(`/v8/finance/chart/${encodeURIComponent(symbol)}`, {
+    params: { interval, events: 'div|split', ...params },
+  });
+  const r = j?.chart?.result?.[0];
+  if (!r) throw new YahooError(j?.chart?.error?.description ?? 'No data', 404);
+  return r;
+}
+
+export async function getHistory(opts: {
+  symbol: string;
+  interval: string;
+  period1?: number;
+  period2?: number;
+  prepost?: boolean;
+}): Promise<HistoryResponse> {
+  const { symbol, prepost = true } = opts;
+  const interval = opts.interval === '1h' ? '60m' : opts.interval;
+  const limits = INTERVAL_LIMITS[interval];
+  if (!limits) throw new YahooError(`Unsupported interval ${opts.interval}`, 400);
+  const now = Math.floor(Date.now() / 1000);
+  const earliest = limits.lookbackDays ? now - limits.lookbackDays * 86400 : undefined;
+  let period2 = Math.min(opts.period2 ?? now + 60, now + 60);
+  let period1 = opts.period1 ?? (limits.defaultDays ? now - limits.defaultDays * 86400 : 0);
+  if (earliest !== undefined && period1 < earliest) period1 = earliest;
+  const isIntraday = interval in INTERVAL_SECONDS;
+
+  const key = `hist:${symbol}:${interval}:${Math.floor(period1 / 60)}:${Math.floor(period2 / 60)}:${prepost}`;
+  // Recent windows refresh quickly; historical windows can be cached long.
+  const ttl = period2 >= now - 120 ? (isIntraday ? 5_000 : 30_000) : 3600_000;
+
+  return cached(key, ttl, async () => {
+    const out: HistoryResponse = {
+      symbol,
+      interval: opts.interval,
+      t: [],
+      o: [],
+      h: [],
+      l: [],
+      c: [],
+      v: [],
+      dividends: [],
+      splits: [],
+      earliest,
+    };
+    if (period1 >= period2) {
+      out.noOlder = true;
+      return out;
+    }
+    const windows: [number, number][] = [];
+    if (limits.maxSpanDays) {
+      for (let end = period2; end > period1; end -= limits.maxSpanDays * 86400) {
+        windows.unshift([Math.max(period1, end - limits.maxSpanDays * 86400), end]);
+      }
+    } else windows.push([period1, period2]);
+
+    const results = await Promise.all(
+      windows.map(([p1, p2]) =>
+        fetchChart(
+          symbol,
+          interval,
+          p1 <= 0 && windows.length === 1
+            ? { period1: -2208988800, period2: p2, includePrePost: false }
+            : { period1: p1, period2: p2, includePrePost: prepost && isIntraday },
+        ).catch((e) => {
+          if (windows.length > 1) return null;
+          throw e;
+        }),
+      ),
+    );
+    const step = INTERVAL_SECONDS[interval];
+    for (const r of results) {
+      if (!r) continue;
+      const meta = r.meta ?? {};
+      out.currency ??= meta.currency;
+      out.timezone ??= meta.exchangeTimezoneName;
+      out.gmtOffset ??= meta.gmtoffset;
+      out.priceHint ??= meta.priceHint;
+      if (!out.sessions && meta.currentTradingPeriod) {
+        const ctp = meta.currentTradingPeriod;
+        const pair = (p: any) => (p ? ([p.start, p.end] as [number, number]) : undefined);
+        out.sessions = { pre: pair(ctp.pre), regular: pair(ctp.regular), post: pair(ctp.post) };
+      }
+      const ts: number[] = r.timestamp ?? [];
+      const q = r.indicators?.quote?.[0] ?? {};
+      const adj = r.indicators?.adjclose?.[0]?.adjclose;
+      void adj;
+      const gmt = meta.gmtoffset ?? 0;
+      for (let i = 0; i < ts.length; i++) {
+        const o = q.open?.[i],
+          h = q.high?.[i],
+          l = q.low?.[i],
+          c = q.close?.[i];
+        if (c == null || o == null || h == null || l == null) continue;
+        let t = ts[i];
+        if (!isIntraday) {
+          // Normalize daily+ bars to the exchange-local calendar date (00:00 UTC of that date).
+          t = Math.floor((t + gmt) / 86400) * 86400;
+        } else if (out.t.length) {
+          const prev = out.t[out.t.length - 1];
+          if (t > prev && (t - prev) % step !== 0) t = prev + Math.floor((t - prev) / step) * step;
+        }
+        const n = out.t.length;
+        const prevT = out.t[n - 1];
+        const samePeriod =
+          n > 0 &&
+          (t <= prevT ||
+            (interval === '1wk' && t - prevT < 6 * 86400) ||
+            (interval === '1mo' && t - prevT < 27 * 86400) ||
+            (interval === '3mo' && t - prevT < 85 * 86400));
+        if (samePeriod) {
+          if (t < prevT) continue;
+          // merge into previous bar (Yahoo sometimes emits a partial duplicate for the live period)
+          out.h[n - 1] = Math.max(out.h[n - 1], h);
+          out.l[n - 1] = Math.min(out.l[n - 1], l);
+          out.c[n - 1] = c;
+          out.v[n - 1] = Math.max(out.v[n - 1], q.volume?.[i] ?? 0);
+          continue;
+        }
+        out.t.push(t);
+        out.o.push(o);
+        out.h.push(h);
+        out.l.push(l);
+        out.c.push(c);
+        out.v.push(q.volume?.[i] ?? 0);
+      }
+      const ev = r.events ?? {};
+      for (const d of Object.values<any>(ev.dividends ?? {})) out.dividends.push({ t: d.date, amount: d.amount });
+      for (const s of Object.values<any>(ev.splits ?? {}))
+        out.splits.push({ t: s.date, ratio: s.splitRatio ?? `${s.numerator}:${s.denominator}` });
+    }
+    out.dividends.sort((a, b) => a.t - b.t);
+    out.splits.sort((a, b) => a.t - b.t);
+    if (earliest !== undefined ? period1 <= earliest + 3600 : true) out.noOlder = true;
+    if (!out.t.length && opts.period1 !== undefined) out.noOlder = true;
+    return out;
+  });
+}
+
+// ---------------------------------------------------------------- search
+export async function search(q: string, count = 20): Promise<{ quotes: SearchResult[]; news: NewsItem[] }> {
+  return cached(`search:${q}:${count}`, 60_000, async () => {
+    const j = await yahoo.request('/v1/finance/search', {
+      params: { q, quotesCount: count, newsCount: 0, enableFuzzyQuery: true, lang: 'en-US', region: 'US' },
+      crumb: false,
+    });
+    return {
+      quotes: (j.quotes ?? [])
+        .filter((x: any) => x.symbol && x.isYahooFinance !== false)
+        .map((x: any) => ({
+          symbol: x.symbol,
+          name: x.longname ?? x.shortname ?? x.symbol,
+          exchange: x.exchDisp ?? x.exchange ?? '',
+          type: x.quoteType ?? x.typeDisp ?? '',
+          sector: x.sector,
+          industry: x.industry,
+        })),
+      news: [],
+    };
+  });
+}
+
+function normNews(n: any): NewsItem {
+  const res = n.thumbnail?.resolutions ?? [];
+  const thumb = res.find((r: any) => r.tag === '140x140') ?? res[res.length - 1];
+  return {
+    id: n.uuid,
+    title: n.title,
+    publisher: n.publisher,
+    link: n.link,
+    time: (n.providerPublishTime ?? 0) * 1000,
+    thumbnail: thumb?.url,
+    symbols: n.relatedTickers,
+  };
+}
+
+export async function getNews(query: string, count = 30): Promise<NewsItem[]> {
+  return cached(`news:${query}:${count}`, 120_000, async () => {
+    const j = await yahoo.request('/v1/finance/search', {
+      params: { q: query, quotesCount: 0, newsCount: count, lang: 'en-US', region: 'US' },
+      crumb: false,
+    });
+    return (j.news ?? []).map(normNews);
+  });
+}
+
+export async function getNewsMulti(queries: string[], count = 15): Promise<NewsItem[]> {
+  const lists = await Promise.all(queries.map((q) => getNews(q, count).catch(() => [] as NewsItem[])));
+  const seen = new Set<string>();
+  return lists
+    .flat()
+    .filter((n) => (seen.has(n.id) ? false : (seen.add(n.id), true)))
+    .sort((a, b) => b.time - a.time);
+}
+
+// ---------------------------------------------------------------- spark (mini charts)
+export async function getSpark(
+  symbols: string[],
+  range = '1d',
+  interval = '5m',
+): Promise<Record<string, { t: number[]; c: number[]; prevClose?: number }>> {
+  const uniq = [...new Set(symbols.map((s) => s.toUpperCase()))];
+  const chunks: string[][] = [];
+  for (let i = 0; i < uniq.length; i += 20) chunks.push(uniq.slice(i, i + 20));
+  const parts = await Promise.all(
+    chunks.map((chunk) =>
+      cached(`spark:${chunk.join(',')}:${range}:${interval}`, 60_000, async () => {
+        const j = await yahoo.request('/v7/finance/spark', {
+          params: { symbols: chunk.join(','), range, interval, includePrePost: false },
+        });
+        const out: Record<string, { t: number[]; c: number[]; prevClose?: number }> = {};
+        for (const r of j?.spark?.result ?? []) {
+          const resp = r.response?.[0];
+          if (!resp) continue;
+          const t: number[] = [];
+          const c: number[] = [];
+          const closes = resp.indicators?.quote?.[0]?.close ?? [];
+          (resp.timestamp ?? []).forEach((ts: number, i: number) => {
+            if (closes[i] != null) {
+              t.push(ts);
+              c.push(closes[i]);
+            }
+          });
+          out[r.symbol] = { t, c, prevClose: resp.meta?.chartPreviousClose ?? resp.meta?.previousClose };
+        }
+        return out;
+      }),
+    ),
+  );
+  return Object.assign({}, ...parts);
+}
+
+// ---------------------------------------------------------------- summary / fundamentals
+const SUMMARY_MODULES = [
+  'assetProfile',
+  'summaryProfile',
+  'summaryDetail',
+  'price',
+  'defaultKeyStatistics',
+  'financialData',
+  'calendarEvents',
+  'earnings',
+  'earningsHistory',
+  'earningsTrend',
+  'recommendationTrend',
+  'upgradeDowngradeHistory',
+  'majorHoldersBreakdown',
+  'institutionOwnership',
+  'fundOwnership',
+  'insiderHolders',
+  'insiderTransactions',
+  'netSharePurchaseActivity',
+  'fundProfile',
+  'topHoldings',
+  'fundPerformance',
+  'quoteType',
+];
+
+export async function getSummary(symbol: string, modules?: string[]) {
+  const mods = (modules?.length ? modules : SUMMARY_MODULES).join(',');
+  return cached(`summary:${symbol}:${mods}`, 300_000, async () => {
+    const j = await yahoo.request(`/v10/finance/quoteSummary/${encodeURIComponent(symbol)}`, {
+      params: { modules: mods, formatted: false, lang: 'en-US', region: 'US' },
+    });
+    const r = j?.quoteSummary?.result?.[0];
+    if (!r) throw new YahooError('No summary data', 404);
+    if (r.upgradeDowngradeHistory?.history) r.upgradeDowngradeHistory.history = r.upgradeDowngradeHistory.history.slice(0, 60);
+    return r;
+  });
+}
+
+const FIN_TYPES = {
+  income: [
+    'TotalRevenue',
+    'OperatingRevenue',
+    'CostOfRevenue',
+    'GrossProfit',
+    'ResearchAndDevelopment',
+    'SellingGeneralAndAdministration',
+    'OperatingExpense',
+    'OperatingIncome',
+    'InterestExpense',
+    'PretaxIncome',
+    'TaxProvision',
+    'NetIncome',
+    'NetIncomeCommonStockholders',
+    'EBITDA',
+    'EBIT',
+    'BasicEPS',
+    'DilutedEPS',
+    'BasicAverageShares',
+    'DilutedAverageShares',
+  ],
+  balance: [
+    'TotalAssets',
+    'CurrentAssets',
+    'CashAndCashEquivalents',
+    'CashCashEquivalentsAndShortTermInvestments',
+    'Receivables',
+    'Inventory',
+    'NetPPE',
+    'Goodwill',
+    'TotalLiabilitiesNetMinorityInterest',
+    'CurrentLiabilities',
+    'LongTermDebt',
+    'TotalDebt',
+    'NetDebt',
+    'StockholdersEquity',
+    'RetainedEarnings',
+    'WorkingCapital',
+    'TangibleBookValue',
+    'OrdinarySharesNumber',
+  ],
+  cashflow: [
+    'OperatingCashFlow',
+    'InvestingCashFlow',
+    'FinancingCashFlow',
+    'CapitalExpenditure',
+    'FreeCashFlow',
+    'RepurchaseOfCapitalStock',
+    'CashDividendsPaid',
+    'IssuanceOfDebt',
+    'RepaymentOfDebt',
+    'StockBasedCompensation',
+    'DepreciationAndAmortization',
+    'ChangeInWorkingCapital',
+    'EndCashPosition',
+  ],
+};
+
+export type FinancialStatements = Record<
+  'annual' | 'quarterly',
+  Record<keyof typeof FIN_TYPES, { dates: string[]; rows: { key: string; values: (number | null)[] }[] }>
+>;
+
+export async function getFinancials(symbol: string): Promise<FinancialStatements> {
+  return cached(`fin:${symbol}`, 3600_000, async () => {
+    const all = Object.values(FIN_TYPES).flat();
+    const types = [...all.map((t) => 'annual' + t), ...all.map((t) => 'quarterly' + t)];
+    const now = Math.floor(Date.now() / 1000);
+    // Yahoo limits the number of types per call; split into batches.
+    const batches: string[][] = [];
+    for (let i = 0; i < types.length; i += 25) batches.push(types.slice(i, i + 25));
+    const series: Record<string, { date: string; value: number }[]> = {};
+    await Promise.all(
+      batches.map(async (b) => {
+        const j = await yahoo.request(`/ws/fundamentals-timeseries/v1/finance/timeseries/${encodeURIComponent(symbol)}`, {
+          params: { symbol, type: b.join(','), period1: 493590046, period2: now, merge: false, padTimeSeries: true },
+        });
+        for (const r of j?.timeseries?.result ?? []) {
+          const k = r.meta?.type?.[0];
+          if (!k || !r[k]) continue;
+          series[k] = r[k]
+            .filter((x: any) => x && x.reportedValue)
+            .map((x: any) => ({ date: x.asOfDate, value: x.reportedValue.raw }));
+        }
+      }),
+    );
+    const build = (freq: 'annual' | 'quarterly') => {
+      const out: any = {};
+      for (const [stmt, keys] of Object.entries(FIN_TYPES)) {
+        const dates = new Set<string>();
+        for (const k of keys) for (const p of series[freq + k] ?? []) dates.add(p.date);
+        const sorted = [...dates].sort();
+        const rows = keys
+          .map((k) => {
+            const m = new Map((series[freq + k] ?? []).map((p) => [p.date, p.value]));
+            return { key: k, values: sorted.map((d) => m.get(d) ?? null) };
+          })
+          .filter((r) => r.values.some((v) => v !== null));
+        // Fall back to operating revenue when total revenue is unavailable.
+        if (stmt === 'income' && !rows.find((r) => r.key === 'TotalRevenue')) {
+          const op = rows.find((r) => r.key === 'OperatingRevenue');
+          if (op) op.key = 'TotalRevenue';
+        }
+        out[stmt] = { dates: sorted, rows };
+      }
+      return out;
+    };
+    return { annual: build('annual'), quarterly: build('quarterly') };
+  });
+}
+
+export async function getOptions(symbol: string, date?: number) {
+  return cached(`opt:${symbol}:${date ?? ''}`, 30_000, async () => {
+    const j = await yahoo.request(`/v7/finance/options/${encodeURIComponent(symbol)}`, {
+      params: { date, formatted: false },
+    });
+    const r = j?.optionChain?.result?.[0];
+    if (!r) throw new YahooError('No options data', 404);
+    return {
+      expirations: r.expirationDates ?? [],
+      strikes: r.strikes ?? [],
+      quote: r.quote ? normQuote(r.quote) : undefined,
+      calls: r.options?.[0]?.calls ?? [],
+      puts: r.options?.[0]?.puts ?? [],
+      expiration: r.options?.[0]?.expirationDate,
+    };
+  });
+}
+
+export async function getRecommendations(symbol: string): Promise<string[]> {
+  return cached(`rec:${symbol}`, 3600_000, async () => {
+    const j = await yahoo.request(`/v6/finance/recommendationsbysymbol/${encodeURIComponent(symbol)}`);
+    return (j?.finance?.result?.[0]?.recommendedSymbols ?? []).map((x: any) => x.symbol);
+  });
+}
+
+export async function getTrending(region = 'US'): Promise<string[]> {
+  return cached(`trending:${region}`, 300_000, async () => {
+    const j = await yahoo.request(`/v1/finance/trending/${region}`, { params: { count: 25 } });
+    return (j?.finance?.result?.[0]?.quotes ?? []).map((x: any) => x.symbol);
+  });
+}
+
+// ---------------------------------------------------------------- screener
+export async function getPredefinedScreener(id: string, count = 100, offset = 0): Promise<ScreenerResponse> {
+  return cached(`scr:${id}:${count}:${offset}`, 30_000, async () => {
+    const j = await yahoo.request('/v1/finance/screener/predefined/saved', {
+      params: { scrIds: id, count, start: offset, formatted: false, lang: 'en-US', region: 'US' },
+    });
+    const r = j?.finance?.result?.[0];
+    if (!r) throw new YahooError('Unknown screener', 404);
+    return { total: r.total ?? r.count ?? 0, quotes: (r.quotes ?? []).map(normQuote) };
+  });
+}
+
+export async function runScreener(req: ScreenerRequest): Promise<ScreenerResponse> {
+  const quoteType = req.quoteType ?? 'EQUITY';
+  const operands: any[] = [];
+  const region = (req.region ?? 'us').toLowerCase();
+  if (region !== 'any' && quoteType !== 'CRYPTOCURRENCY') operands.push({ operator: 'eq', operands: ['region', region] });
+  if (quoteType === 'CRYPTOCURRENCY') operands.push({ operator: 'eq', operands: ['exchange', 'CCC'] });
+  for (const f of req.filters ?? []) {
+    if (f.op === 'in' && Array.isArray(f.value)) {
+      if (!f.value.length) continue;
+      operands.push({ operator: 'or', operands: f.value.map((v) => ({ operator: 'eq', operands: [f.field, v] })) });
+    } else if (f.op === 'btwn' && Array.isArray(f.value)) {
+      operands.push({ operator: 'btwn', operands: [f.field, f.value[0], f.value[1]] });
+    } else {
+      operands.push({ operator: f.op, operands: [f.field, f.value] });
+    }
+  }
+  const body = {
+    size: Math.min(Math.max(req.size ?? 100, 1), 250),
+    offset: Math.max(req.offset ?? 0, 0),
+    sortField: req.sortField ?? 'intradaymarketcap',
+    sortType: req.sortType ?? 'DESC',
+    quoteType,
+    query: operands.length === 1 ? operands[0] : { operator: 'and', operands },
+    userId: '',
+    userIdType: 'guid',
+  };
+  return cached(`screen:${JSON.stringify(body)}`, 20_000, async () => {
+    const j = await yahoo.request('/v1/finance/screener', {
+      params: { formatted: false, lang: 'en-US', region: 'US' },
+      body,
+    });
+    if (j?.finance?.error) throw new YahooError(j.finance.error.description ?? 'Screener error', 400);
+    const r = j?.finance?.result?.[0];
+    return { total: r?.total ?? 0, quotes: (r?.quotes ?? []).map(normQuote) };
+  });
+}
+
+export const SECTORS = [
+  'Technology',
+  'Financial Services',
+  'Healthcare',
+  'Consumer Cyclical',
+  'Communication Services',
+  'Industrials',
+  'Consumer Defensive',
+  'Energy',
+  'Basic Materials',
+  'Real Estate',
+  'Utilities',
+];
+
+export async function getHeatmap(perSector = 60, region = 'us'): Promise<HeatmapItem[]> {
+  return cached(`heatmap:${perSector}:${region}`, 30_000, async () => {
+    const lists = await Promise.all(
+      SECTORS.map(async (sector) => {
+        const r = await runScreener({
+          region,
+          filters: [
+            { field: 'sector', op: 'eq', value: sector },
+            { field: 'intradaymarketcap', op: 'gt', value: 2e9 },
+          ],
+          sortField: 'intradaymarketcap',
+          sortType: 'DESC',
+          size: perSector,
+        }).catch(() => ({ total: 0, quotes: [] }));
+        return r.quotes.map((q) => ({
+          symbol: q.symbol,
+          name: q.shortName ?? q.name,
+          sector,
+          marketCap: q.marketCap ?? 0,
+          changePercent: q.changePercent,
+          price: q.price,
+        }));
+      }),
+    );
+    return lists.flat().filter((x) => x.marketCap > 0);
+  });
+}
+
+// ---------------------------------------------------------------- calendars
+const CAL_FIELDS: Record<string, { entity: string; fields: string[]; sort: string; regionFilter?: boolean }> = {
+  earnings: {
+    entity: 'sp_earnings',
+    fields: [
+      'ticker',
+      'companyshortname',
+      'eventname',
+      'startdatetime',
+      'startdatetimetype',
+      'epsestimate',
+      'epsactual',
+      'epssurprisepct',
+      'intradaymarketcap',
+    ],
+    sort: 'intradaymarketcap',
+    regionFilter: true,
+  },
+  economic: {
+    entity: 'economic_event',
+    fields: [
+      'econ_release',
+      'country_code',
+      'startdatetime',
+      'period',
+      'after_release_actual',
+      'consensus_estimate',
+      'prior_release_actual',
+      'originally_reported_actual',
+    ],
+    sort: 'startdatetime',
+  },
+  ipo: {
+    entity: 'ipo_info',
+    fields: [
+      'ticker',
+      'companyshortname',
+      'exchange_short_name',
+      'filingdate',
+      'startdatetime',
+      'amendeddate',
+      'pricefrom',
+      'priceto',
+      'offerprice',
+      'currencyname',
+      'shares',
+      'dealtype',
+    ],
+    sort: 'startdatetime',
+  },
+  splits: {
+    entity: 'splits',
+    fields: ['ticker', 'companyshortname', 'startdatetime', 'optionable', 'old_share_worth', 'share_worth'],
+    sort: 'startdatetime',
+  },
+};
+
+export async function getCalendar(
+  type: string,
+  from: string,
+  to: string,
+  offset = 0,
+  size = 100,
+  region = 'us',
+): Promise<CalendarResponse> {
+  const def = CAL_FIELDS[type];
+  if (!def) throw new YahooError('Unknown calendar', 404);
+  return cached(`cal:${type}:${from}:${to}:${offset}:${size}:${region}`, 300_000, async () => {
+    const operands: any[] = [
+      { operator: 'gte', operands: ['startdatetime', from] },
+      { operator: 'lt', operands: ['startdatetime', to] },
+    ];
+    if (def.regionFilter && region !== 'any') operands.push({ operator: 'eq', operands: ['region', region] });
+    const j = await yahoo.request('/v1/finance/visualization', {
+      params: { lang: 'en-US', region: 'US' },
+      body: {
+        offset,
+        size: Math.min(size, 250),
+        sortField: def.sort,
+        sortType: def.sort === 'startdatetime' ? 'ASC' : 'DESC',
+        entityIdType: def.entity,
+        includeFields: def.fields,
+        query: { operator: 'and', operands },
+      },
+    });
+    const res = j?.finance?.result?.[0];
+    const doc = res?.documents?.[0];
+    const columns = doc?.columns ?? [];
+    const rows = (doc?.rows ?? []).map((row: any[]) =>
+      Object.fromEntries(columns.map((c: any, i: number) => [c.id, row[i] ?? null])),
+    );
+    return { columns, rows, total: res?.total ?? rows.length };
+  });
+}

@@ -1,0 +1,215 @@
+import express, { type NextFunction, type Request, type Response } from 'express';
+import compression from 'compression';
+import { createServer } from 'node:http';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import {
+  getCalendar,
+  getFinancials,
+  getHeatmap,
+  getHistory,
+  getNews,
+  getNewsMulti,
+  getOptions,
+  getPredefinedScreener,
+  getQuotes,
+  getRecommendations,
+  getSpark,
+  getSummary,
+  getTrending,
+  runScreener,
+  search,
+} from './market.ts';
+import { getLogo } from './logos.ts';
+import { StreamHub } from './stream.ts';
+import { AuthError, getState, login, logout, putState, register, userCount, userFromToken } from './db.ts';
+import { YahooError } from './yahoo.ts';
+
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', true);
+app.use(compression());
+app.use(express.json({ limit: '25mb' }));
+
+// Optional site-wide password (HTTP basic auth) for private deployments.
+if (process.env.SITE_PASSWORD) {
+  const expected = process.env.SITE_PASSWORD;
+  app.use((req, res, next) => {
+    const h = req.headers.authorization ?? '';
+    if (h.startsWith('Basic ')) {
+      const [, pass] = Buffer.from(h.slice(6), 'base64').toString().split(':');
+      if (pass === expected) return next();
+    }
+    // Allow bearer-token API calls from logged-in sessions through as well.
+    if (h.startsWith('Bearer ') && userFromToken(h.slice(7))) return next();
+    res.setHeader('WWW-Authenticate', 'Basic realm="StockView"');
+    res.status(401).send('Authentication required');
+  });
+}
+
+type Handler = (req: Request, res: Response) => Promise<unknown>;
+const h =
+  (fn: Handler, cacheSeconds = 0) =>
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const data = await fn(req, res);
+      if (res.headersSent) return;
+      if (cacheSeconds) res.setHeader('Cache-Control', `public, max-age=${cacheSeconds}`);
+      res.json(data);
+    } catch (e) {
+      next(e);
+    }
+  };
+
+const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+const int = (v: unknown) => (v === undefined || v === '' ? undefined : Number(v));
+const list = (v: unknown) =>
+  (str(v) ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+const api = express.Router();
+
+api.get('/health', h(async () => ({ ok: true, time: Date.now(), stream: hub.stats })));
+api.get('/quote', h(async (req) => getQuotes(list(req.query.symbols).slice(0, 1000))));
+api.get(
+  '/history',
+  h(async (req) => {
+    const symbol = str(req.query.symbol)?.toUpperCase();
+    if (!symbol) throw new YahooError('symbol is required', 400);
+    return getHistory({
+      symbol,
+      interval: str(req.query.interval) ?? '1d',
+      period1: int(req.query.period1),
+      period2: int(req.query.period2),
+      prepost: req.query.prepost !== 'false',
+    });
+  }),
+);
+api.get('/search', h(async (req) => search(str(req.query.q) ?? '', Math.min(int(req.query.count) ?? 20, 50)), 60));
+api.get(
+  '/spark',
+  h(
+    async (req) => getSpark(list(req.query.symbols).slice(0, 500), str(req.query.range), str(req.query.interval)),
+    30,
+  ),
+);
+api.get(
+  '/summary/:symbol',
+  h(async (req) => getSummary(String(req.params.symbol).toUpperCase(), list(req.query.modules)), 120),
+);
+api.get('/financials/:symbol', h(async (req) => getFinancials(String(req.params.symbol).toUpperCase()), 3600));
+api.get(
+  '/options/:symbol',
+  h(async (req) => getOptions(String(req.params.symbol).toUpperCase(), int(req.query.date)), 15),
+);
+api.get(
+  '/news',
+  h(async (req) => {
+    const symbols = list(req.query.symbols);
+    const count = Math.min(int(req.query.count) ?? 20, 100);
+    if (symbols.length) return getNewsMulti(symbols.slice(0, 30), count);
+    return getNews(str(req.query.q) ?? 'stock market', count);
+  }, 60),
+);
+api.get('/trending', h(async (req) => getTrending(str(req.query.region) ?? 'US'), 120));
+api.get('/recommendations/:symbol', h(async (req) => getRecommendations(String(req.params.symbol).toUpperCase()), 3600));
+api.get(
+  '/screener/predefined/:id',
+  h(async (req) =>
+    getPredefinedScreener(String(req.params.id), Math.min(int(req.query.count) ?? 100, 250), int(req.query.offset) ?? 0),
+  ),
+);
+api.post('/screener', h(async (req) => runScreener(req.body ?? {})));
+api.get(
+  '/heatmap',
+  h(async (req) => getHeatmap(Math.min(int(req.query.perSector) ?? 60, 250), str(req.query.region) ?? 'us'), 20),
+);
+api.get(
+  '/calendar/:type',
+  h(async (req) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const week = new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10);
+    return getCalendar(
+      String(req.params.type),
+      str(req.query.from) ?? today,
+      str(req.query.to) ?? week,
+      int(req.query.offset) ?? 0,
+      int(req.query.size) ?? 100,
+      str(req.query.region) ?? 'us',
+    );
+  }, 120),
+);
+api.get('/logo/:symbol', async (req, res) => {
+  const logo = await getLogo(String(req.params.symbol)).catch(() => null);
+  res.setHeader('Cache-Control', 'public, max-age=604800');
+  if (!logo) return res.status(404).end();
+  res.type(logo.type).send(logo.data);
+});
+
+// --- accounts & sync
+const bearer = (req: Request) => {
+  const a = req.headers.authorization ?? '';
+  return a.startsWith('Bearer ') ? a.slice(7) : str(req.query.token);
+};
+const requireUser = (req: Request) => {
+  const u = userFromToken(bearer(req));
+  if (!u) throw new AuthError('Not signed in', 401);
+  return u;
+};
+api.get(
+  '/auth/status',
+  h(async (req) => ({
+    user: userFromToken(bearer(req)),
+    registrationOpen:
+      (process.env.ALLOW_REGISTRATION ?? 'first') === 'true' ||
+      ((process.env.ALLOW_REGISTRATION ?? 'first') === 'first' && userCount() === 0),
+  })),
+);
+api.post('/auth/register', h(async (req) => register(req.body?.username, req.body?.password)));
+api.post('/auth/login', h(async (req) => login(req.body?.username, req.body?.password)));
+api.post(
+  '/auth/logout',
+  h(async (req) => {
+    const t = bearer(req);
+    if (t) logout(t);
+    return { ok: true };
+  }),
+);
+api.get('/state', h(async (req) => getState(requireUser(req).id)));
+api.put(
+  '/state/:key',
+  h(async (req) => ({ updated: putState(requireUser(req).id, String(req.params.key), req.body?.value) })),
+);
+
+api.use((_req, res) => res.status(404).json({ error: 'Not found' }));
+app.use('/api', api);
+
+// --- static client
+const dist = path.resolve('dist');
+if (existsSync(dist)) {
+  app.use(
+    express.static(dist, {
+      index: false,
+      setHeaders: (res, file) => {
+        if (file.includes(`${path.sep}assets${path.sep}`)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      },
+    }),
+  );
+  app.get(/^\/(?!api\/|ws).*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));
+}
+
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  const status = err instanceof YahooError || err instanceof AuthError ? err.status : 500;
+  const message = err instanceof Error ? err.message : 'Server error';
+  if (status >= 500) console.error('[api]', message);
+  res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
+});
+
+const server = createServer(app);
+const hub = new StreamHub();
+hub.attach(server);
+
+const port = Number(process.env.PORT ?? 3001);
+server.listen(port, () => console.log(`StockView server listening on http://localhost:${port}`));

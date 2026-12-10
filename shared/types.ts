@@ -1,0 +1,156 @@
+// Types shared by the server and the client.
+
+export type MarketState = 'PRE' | 'PREPRE' | 'REGULAR' | 'POST' | 'POSTPOST' | 'CLOSED' | string;
+
+export interface Quote {
+  symbol: string;
+  name: string;
+  shortName?: string;
+  type: string; // EQUITY, ETF, INDEX, CRYPTOCURRENCY, CURRENCY, FUTURE, MUTUALFUND, OPTION
+  exchange: string;
+  exchangeName: string;
+  currency: string;
+  price: number;
+  change: number;
+  changePercent: number;
+  prevClose?: number;
+  open?: number;
+  high?: number;
+  low?: number;
+  volume?: number;
+  avgVolume?: number;
+  avgVolume10d?: number;
+  bid?: number;
+  ask?: number;
+  bidSize?: number;
+  askSize?: number;
+  marketCap?: number;
+  pe?: number;
+  forwardPe?: number;
+  eps?: number;
+  epsForward?: number;
+  dividendYield?: number;
+  dividendRate?: number;
+  dividendDate?: number;
+  sharesOutstanding?: number;
+  bookValue?: number;
+  priceToBook?: number;
+  fiftyTwoWeekHigh?: number;
+  fiftyTwoWeekLow?: number;
+  fiftyTwoWeekChangePercent?: number;
+  fiftyDayAverage?: number;
+  twoHundredDayAverage?: number;
+  marketState?: MarketState;
+  preMarketPrice?: number;
+  preMarketChange?: number;
+  preMarketChangePercent?: number;
+  postMarketPrice?: number;
+  postMarketChange?: number;
+  postMarketChangePercent?: number;
+  time?: number; // ms
+  earningsTimestamp?: number; // ms
+  analystRating?: string;
+  timezone?: string;
+  timezoneShort?: string;
+  gmtOffset?: number; // ms
+  delay?: number; // minutes
+  priceHint?: number;
+  firstTradeDate?: number; // ms
+}
+
+/** Streaming tick (subset of quote fields). */
+export interface Tick {
+  s: string; // symbol
+  p: number; // price
+  t: number; // ms
+  c?: number; // change
+  cp?: number; // change percent
+  v?: number; // day volume
+  h?: number;
+  l?: number;
+  o?: number;
+  pc?: number; // previous close
+  b?: number;
+  a?: number;
+  bs?: number;
+  as?: number;
+  ls?: number; // last size
+  mh?: number; // 0 pre, 1 regular, 2 post, 3 extended
+}
+
+export interface HistoryResponse {
+  symbol: string;
+  interval: string;
+  currency?: string;
+  timezone?: string;
+  gmtOffset?: number;
+  priceHint?: number;
+  t: number[]; // seconds UTC
+  o: number[];
+  h: number[];
+  l: number[];
+  c: number[];
+  v: number[];
+  dividends: { t: number; amount: number }[];
+  splits: { t: number; ratio: string }[];
+  /** true when the provider has no older data for this interval */
+  noOlder?: boolean;
+  earliest?: number; // earliest seconds the provider allows for this interval
+  sessions?: { pre?: [number, number]; regular?: [number, number]; post?: [number, number] };
+}
+
+export interface SearchResult {
+  symbol: string;
+  name: string;
+  exchange: string;
+  type: string;
+  sector?: string;
+  industry?: string;
+}
+
+export interface NewsItem {
+  id: string;
+  title: string;
+  publisher: string;
+  link: string;
+  time: number; // ms
+  thumbnail?: string;
+  symbols?: string[];
+}
+
+export interface ScreenerFilter {
+  field: string;
+  op: 'gt' | 'lt' | 'gte' | 'lte' | 'eq' | 'btwn' | 'in';
+  value: number | string | (number | string)[];
+}
+
+export interface ScreenerRequest {
+  quoteType?: 'EQUITY' | 'ETF' | 'MUTUALFUND' | 'CRYPTOCURRENCY' | 'INDEX' | 'FUTURE';
+  region?: string;
+  filters: ScreenerFilter[];
+  sortField?: string;
+  sortType?: 'ASC' | 'DESC';
+  offset?: number;
+  size?: number;
+}
+
+export interface ScreenerResponse {
+  total: number;
+  quotes: (Quote & Record<string, unknown>)[];
+}
+
+export interface HeatmapItem {
+  symbol: string;
+  name: string;
+  sector: string;
+  industry?: string;
+  marketCap: number;
+  changePercent: number;
+  price: number;
+}
+
+export interface CalendarResponse {
+  columns: { id: string; label: string; type: string }[];
+  rows: Record<string, string | number | null>[];
+  total: number;
+}
