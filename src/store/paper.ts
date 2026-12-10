@@ -43,7 +43,9 @@ interface PaperState {
   positions: Record<string, Position>;
   orders: Order[];
   realized: number;
+  equityHistory: { t: number; v: number }[];
   updatedAt: number;
+  snapshot: () => void;
   placeOrder: (o: Omit<Order, 'id' | 'status' | 'createdAt'>) => Order;
   cancelOrder: (id: string) => void;
   modifyOrder: (id: string, patch: Partial<Pick<Order, 'qty' | 'limitPrice' | 'stopPrice'>>) => void;
@@ -77,7 +79,15 @@ export const usePaper = create<PaperState>()(
       positions: {},
       orders: [],
       realized: 0,
+      equityHistory: [],
       updatedAt: 0,
+      snapshot: () => {
+        const s = get();
+        const v = equityOf(s);
+        const last = s.equityHistory[s.equityHistory.length - 1];
+        if (last && Math.abs(last.v - v) < 0.005 && Date.now() - last.t < 3600_000) return;
+        set({ equityHistory: [...s.equityHistory, { t: Date.now(), v }].slice(-5000) });
+      },
       placeOrder: (o) => {
         const order: Order = { ...o, id: uid(), status: 'open', createdAt: Date.now() };
         const s = get();
@@ -125,6 +135,7 @@ export const usePaper = create<PaperState>()(
           positions: {},
           orders: [],
           realized: 0,
+          equityHistory: [{ t: Date.now(), v: cash ?? s.startingCash }],
           updatedAt: Date.now(),
         })),
       setConfig: (patch) => set({ ...patch, updatedAt: Date.now() }),
@@ -170,6 +181,7 @@ export const usePaper = create<PaperState>()(
           { title: `Paper order filled`, body: `${o.side.toUpperCase()} ${o.qty} ${o.symbol} @ ${price.toFixed(price < 1 ? 4 : 2)}`, kind: 'success' },
           4000,
         );
+        get().snapshot();
       },
     }),
     { name: 'sv-paper', version: 1 },
@@ -178,8 +190,16 @@ export const usePaper = create<PaperState>()(
 
 /** Fills working orders against live prices. Mounted once at the app root. */
 export function PaperEngine() {
-  const symbols = usePaper((s) => [...new Set(s.orders.filter((o) => o.status === 'open').map((o) => o.symbol))].join(','));
+  const symbols = usePaper((s) => [...new Set([...s.orders.filter((o) => o.status === 'open').map((o) => o.symbol), ...Object.keys(s.positions)])].join(','));
   useSubscribe(symbols ? symbols.split(',') : []);
+  useEffect(() => {
+    // Record account equity periodically while positions are open.
+    const id = setInterval(() => {
+      const s = usePaper.getState();
+      if (Object.keys(s.positions).length) s.snapshot();
+    }, 5 * 60_000);
+    return () => clearInterval(id);
+  }, []);
   useEffect(() => {
     return useQuoteStore.subscribe((state) => {
       const paper = usePaper.getState();

@@ -612,6 +612,7 @@ export async function getHeatmap(perSector = 60, region = 'us'): Promise<Heatmap
           filters: [
             { field: 'sector', op: 'eq', value: sector },
             { field: 'intradaymarketcap', op: 'gt', value: 2e9 },
+            ...(region === 'us' ? [{ field: 'exchange', op: 'in' as const, value: ['NMS', 'NYQ', 'NGM', 'NCM', 'ASE', 'BTS', 'PCX'] }] : []),
           ],
           sortField: 'intradaymarketcap',
           sortType: 'DESC',

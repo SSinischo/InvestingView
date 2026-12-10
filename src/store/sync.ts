@@ -7,6 +7,7 @@ import { useAlerts } from './alerts';
 import { useCharts } from './charts';
 import { useDrawings } from './drawings';
 import { usePaper } from './paper';
+import { useScreens } from './screens';
 import { toast } from '../components/ui';
 
 // Each synced store must expose a numeric `updatedAt`.
@@ -17,6 +18,7 @@ const STORES = {
   charts: useCharts,
   drawings: useDrawings,
   paper: usePaper,
+  screens: useScreens,
 } as const;
 type Key = keyof typeof STORES;
 
