@@ -10,10 +10,12 @@ import {
   FlaskConical,
   Maximize,
   Minimize,
+  MoreHorizontal,
   Plus,
   Redo2,
   Rewind,
   Settings,
+  ShoppingCart,
   Star,
   Undo2,
   CalendarSearch,
@@ -61,6 +63,7 @@ export function ChartToolbar({ chart, onChange, getChart, compact, right, fullsc
   const ivMenu = useMenu();
   const typeMenu = useMenu();
   const shotMenu = useMenu();
+  const moreMenu = useMenu();
   const setReplay = useChartUi((s) => s.setReplay);
   const { undo, redo } = useDrawings.getState();
   const past = useDrawings((s) => s.past.length);
@@ -78,7 +81,17 @@ export function ChartToolbar({ chart, onChange, getChart, compact, right, fullsc
       onApplyTemplate: (list) => onChange({ indicators: [...getChart().indicators, ...list] }),
     });
 
-  const Sep = () => <span className="mx-1 h-5 w-px shrink-0 bg-line" />;
+  const Sep = () => (compact ? null : <span className="mx-1 h-5 w-px shrink-0 bg-line" />);
+  const compare = () =>
+    openSymbolSearch({
+      title: 'Compare symbol',
+      onSelect: (s) => {
+        const cur = getChart().compare;
+        if (s === chart.symbol || cur.some((c) => c.symbol === s)) return;
+        onChange({ compare: [...cur, { symbol: s, color: COMPARE_COLORS[cur.length % COMPARE_COLORS.length] }] });
+      },
+    });
+  const replay = () => setReplay(chart.id, { active: true, selecting: true, playing: false });
 
   return (
     <div className="no-scrollbar flex h-[42px] shrink-0 items-center gap-0.5 overflow-x-auto border-b border-line bg-panel px-1.5">
@@ -90,22 +103,11 @@ export function ChartToolbar({ chart, onChange, getChart, compact, right, fullsc
         <SymbolLogo symbol={chart.symbol} size={20} />
         <span>{displaySymbol(chart.symbol)}</span>
       </button>
-      <button
-        className="icon-btn shrink-0"
-        title="Compare or add symbol"
-        onClick={() =>
-          openSymbolSearch({
-            title: 'Compare symbol',
-            onSelect: (s) => {
-              const cur = getChart().compare;
-              if (s === chart.symbol || cur.some((c) => c.symbol === s)) return;
-              onChange({ compare: [...cur, { symbol: s, color: COMPARE_COLORS[cur.length % COMPARE_COLORS.length] }] });
-            },
-          })
-        }
-      >
-        <Plus size={18} />
-      </button>
+      {!compact && (
+        <button className="icon-btn shrink-0" title="Compare or add symbol" onClick={compare}>
+          <Plus size={18} />
+        </button>
+      )}
       <Sep />
       {!compact &&
         sortedFavs.map((iv) => (
@@ -177,11 +179,11 @@ export function ChartToolbar({ chart, onChange, getChart, compact, right, fullsc
       <button className="icon-btn shrink-0" title="Create alert" onClick={() => openAlertDialog({ symbol: chart.symbol, price: quote?.price })}>
         <AlarmClock size={18} />
       </button>
-      <button className="icon-btn shrink-0" title="Bar replay" onClick={() => setReplay(chart.id, { active: true, selecting: true, playing: false })}>
-        <Rewind size={18} />
-      </button>
       {!compact && (
         <>
+          <button className="icon-btn shrink-0" title="Bar replay" onClick={replay}>
+            <Rewind size={18} />
+          </button>
           <button className="icon-btn shrink-0" title="Undo (Ctrl+Z)" disabled={!past} onClick={undo}>
             <Undo2 size={18} />
           </button>
@@ -190,32 +192,73 @@ export function ChartToolbar({ chart, onChange, getChart, compact, right, fullsc
           </button>
         </>
       )}
-      <Sep />
-      <button className="h-7 shrink-0 rounded bg-accent px-2.5 text-xs font-semibold text-white" onClick={() => openOrderTicket({ symbol: chart.symbol, side: 'buy' })}>
-        Buy {!compact && fmtPrice(quote?.ask || quote?.price, quote?.priceHint)}
-      </button>
-      <button className="ml-1 h-7 shrink-0 rounded bg-down px-2.5 text-xs font-semibold text-white" onClick={() => openOrderTicket({ symbol: chart.symbol, side: 'sell' })}>
-        Sell {!compact && fmtPrice(quote?.bid || quote?.price, quote?.priceHint)}
-      </button>
-      <div className="min-w-2 flex-1" />
-      {!compact && right}
-      <button className="icon-btn shrink-0" title="Go to date" onClick={() => setGoto(true)}>
-        <CalendarSearch size={18} />
-      </button>
-      <button className="icon-btn shrink-0" title="Chart settings" onClick={() => setSettingsOpen(true)}>
-        <Settings size={18} />
-      </button>
-      <button className="icon-btn shrink-0" title="Snapshot" onClick={(e) => shotMenu.show(e.currentTarget)}>
-        <Camera size={18} />
-      </button>
-      <Menu
-        {...shotMenu}
-        align="right"
-        items={[
-          { label: 'Download image', icon: <Download size={15} />, onClick: () => controllers.get(chart.id)?.screenshot() },
-          { label: 'Copy image', icon: <Copy size={15} />, onClick: () => controllers.get(chart.id)?.copyScreenshot().catch(() => toast('Copy not supported in this browser', undefined, 'error')) },
-        ]}
-      />
+      {compact ? (
+        <>
+          <div className="min-w-1 flex-1" />
+          <button className="icon-btn shrink-0" title="More" onClick={(e) => moreMenu.show(e.currentTarget)}>
+            <MoreHorizontal size={18} />
+          </button>
+          <Menu
+            {...moreMenu}
+            align="right"
+            title={displaySymbol(chart.symbol)}
+            items={[
+              { label: 'Compare symbol…', icon: <Plus size={15} />, onClick: compare },
+              { label: 'Bar replay', icon: <Rewind size={15} />, onClick: replay },
+              { label: 'Go to date…', icon: <CalendarSearch size={15} />, onClick: () => setGoto(true) },
+              { divider: true },
+              {
+                label: 'Buy (paper)',
+                icon: <ShoppingCart size={15} />,
+                right: <span className="tabular text-muted">{fmtPrice(quote?.ask || quote?.price, quote?.priceHint)}</span>,
+                onClick: () => openOrderTicket({ symbol: chart.symbol, side: 'buy' }),
+              },
+              {
+                label: 'Sell (paper)',
+                icon: <ShoppingCart size={15} />,
+                right: <span className="tabular text-muted">{fmtPrice(quote?.bid || quote?.price, quote?.priceHint)}</span>,
+                onClick: () => openOrderTicket({ symbol: chart.symbol, side: 'sell' }),
+              },
+              { divider: true },
+              { label: 'Undo drawing', icon: <Undo2 size={15} />, disabled: !past, onClick: undo },
+              { label: 'Redo drawing', icon: <Redo2 size={15} />, disabled: !future, onClick: redo },
+              { divider: true },
+              { label: 'Download image', icon: <Download size={15} />, onClick: () => controllers.get(chart.id)?.screenshot() },
+              { label: 'Copy image', icon: <Copy size={15} />, onClick: () => controllers.get(chart.id)?.copyScreenshot().catch(() => toast('Copy not supported in this browser', undefined, 'error')) },
+              { label: 'Chart settings…', icon: <Settings size={15} />, onClick: () => setSettingsOpen(true) },
+            ]}
+          />
+        </>
+      ) : (
+        <>
+          <Sep />
+          <button className="h-7 shrink-0 rounded bg-accent px-2.5 text-xs font-semibold text-white" onClick={() => openOrderTicket({ symbol: chart.symbol, side: 'buy' })}>
+            Buy {fmtPrice(quote?.ask || quote?.price, quote?.priceHint)}
+          </button>
+          <button className="ml-1 h-7 shrink-0 rounded bg-down px-2.5 text-xs font-semibold text-white" onClick={() => openOrderTicket({ symbol: chart.symbol, side: 'sell' })}>
+            Sell {fmtPrice(quote?.bid || quote?.price, quote?.priceHint)}
+          </button>
+          <div className="min-w-2 flex-1" />
+          {right}
+          <button className="icon-btn shrink-0" title="Go to date" onClick={() => setGoto(true)}>
+            <CalendarSearch size={18} />
+          </button>
+          <button className="icon-btn shrink-0" title="Chart settings" onClick={() => setSettingsOpen(true)}>
+            <Settings size={18} />
+          </button>
+          <button className="icon-btn shrink-0" title="Snapshot" onClick={(e) => shotMenu.show(e.currentTarget)}>
+            <Camera size={18} />
+          </button>
+          <Menu
+            {...shotMenu}
+            align="right"
+            items={[
+              { label: 'Download image', icon: <Download size={15} />, onClick: () => controllers.get(chart.id)?.screenshot() },
+              { label: 'Copy image', icon: <Copy size={15} />, onClick: () => controllers.get(chart.id)?.copyScreenshot().catch(() => toast('Copy not supported in this browser', undefined, 'error')) },
+            ]}
+          />
+        </>
+      )}
       {fullscreen && (
         <button className="icon-btn shrink-0" title="Fullscreen" onClick={fullscreen.toggle}>
           {fullscreen.on ? <Minimize size={18} /> : <Maximize size={18} />}
