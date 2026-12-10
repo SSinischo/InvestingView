@@ -1,6 +1,6 @@
 {
-  "name": "StockView",
-  "short_name": "StockView",
+  "name": "StonksView",
+  "short_name": "StonksView",
   "description": "Charts, watchlists, screeners and real-time market data",
   "start_url": "/",
   "scope": "/",

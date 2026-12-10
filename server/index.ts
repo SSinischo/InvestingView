@@ -54,7 +54,7 @@ function hasSiteAccess(authorization: string | undefined, tokenParam?: string | 
 if (SITE_PASSWORD) {
   app.use((req, res, next) => {
     if (hasSiteAccess(req.headers.authorization)) return next();
-    res.setHeader('WWW-Authenticate', 'Basic realm="StockView"');
+    res.setHeader('WWW-Authenticate', 'Basic realm="StonksView"');
     res.status(401).send('Authentication required');
   });
 }
@@ -240,6 +240,6 @@ hub.attach(server, (req) => hasSiteAccess(req.headers.authorization, new URL(req
 const port = Number(process.env.PORT ?? 3001);
 // HOST is set by hosts that need a specific interface (Amplify's Node.js adapter); unset listens on all.
 server.listen(port, process.env.HOST || undefined, () => {
-  console.log(`StockView server listening on http://localhost:${port}`);
+  console.log(`StonksView server listening on http://localhost:${port}`);
   yahoo.warmup();
 });

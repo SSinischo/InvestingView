@@ -75,7 +75,7 @@ function DesktopHeader() {
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-panel px-3">
       <NavLink to="/" className="flex items-center gap-2 font-bold">
         <img src="/icon.svg" className="h-7 w-7" alt="" />
-        <span className="hidden text-[17px] lg:inline">StockView</span>
+        <span className="hidden text-[17px] lg:inline">StonksView</span>
       </NavLink>
       <button
         className="flex h-8 w-56 items-center gap-2 rounded-full bg-panel2 px-3 text-muted hover:bg-hover"

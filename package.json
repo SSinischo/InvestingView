@@ -1,7 +1,7 @@
 {
-  "name": "stockview",
+  "name": "stonksview",
   "version": "1.0.0",
-  "description": "StockView - a self-hosted TradingView-style charting, watchlist and screener web app",
+  "description": "StonksView - a self-hosted TradingView-style charting, watchlist and screener web app",
   "scripts": {
     "dev": "concurrently -k -n server,client -c blue,green \"npm:dev:server\" \"npm:dev:client\"",
     "dev:server": "tsx watch server/index.ts",

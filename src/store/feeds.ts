@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-/** Live sources the browser can connect to directly, without the StockView server. */
+/** Live sources the browser can connect to directly, without the StonksView server. */
 export type FeedId = 'finnhub' | 'coinbase' | 'kraken' | 'yahoo';
 
 /**

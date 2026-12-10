@@ -120,12 +120,12 @@ export default function SettingsPage() {
       const k = localStorage.key(i)!;
       if (k.startsWith('sv-') && k !== 'sv-token') data[k] = localStorage.getItem(k);
     }
-    downloadFile(`stockview-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data, null, 2), 'application/json');
+    downloadFile(`stonksview-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data, null, 2), 'application/json');
   };
   const importAll = (file: File) =>
     file.text().then(async (t) => {
       const data = JSON.parse(t) as Record<string, string>;
-      if (!(await confirmDialog('Replace all local StockView data with this backup?'))) return;
+      if (!(await confirmDialog('Replace all local StonksView data with this backup?'))) return;
       for (const [k, v] of Object.entries(data)) if (k.startsWith('sv-')) localStorage.setItem(k, v);
       location.reload();
     });
@@ -229,7 +229,7 @@ export default function SettingsPage() {
             <button
               className="btn-ghost text-down"
               onClick={async () => {
-                if (await confirmDialog('Delete all local StockView data (watchlists, layouts, drawings, alerts, paper account)?')) {
+                if (await confirmDialog('Delete all local StonksView data (watchlists, layouts, drawings, alerts, paper account)?')) {
                   Object.keys(localStorage)
                     .filter((k) => k.startsWith('sv-'))
                     .forEach((k) => localStorage.removeItem(k));
@@ -253,7 +253,7 @@ export default function SettingsPage() {
           ))}
         </Card>
         <p className="pb-8 text-center text-xs text-muted">
-          StockView · charts powered by TradingView Lightweight Charts™ · data from Yahoo Finance. Not investment advice.
+          StonksView · charts powered by TradingView Lightweight Charts™ · data from Yahoo Finance. Not investment advice.
         </p>
       </div>
       </div>

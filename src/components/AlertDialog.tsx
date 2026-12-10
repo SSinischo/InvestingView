@@ -192,10 +192,10 @@ function fire(a: PriceAlert, price: number, record: (a: PriceAlert, p: number, m
   if (s.sound) beep();
   if (s.notifications && 'Notification' in window && Notification.permission === 'granted') {
     try {
-      new Notification(`StockView alert: ${displaySymbol(a.symbol)}`, { body: `${msg}\nPrice: ${fmtPrice(price)}`, tag: a.id });
+      new Notification(`StonksView alert: ${displaySymbol(a.symbol)}`, { body: `${msg}\nPrice: ${fmtPrice(price)}`, tag: a.id });
     } catch {
       /* some mobile browsers require a service worker for notifications */
-      navigator.serviceWorker?.ready.then((r) => r.showNotification(`StockView alert: ${displaySymbol(a.symbol)}`, { body: msg, tag: a.id }));
+      navigator.serviceWorker?.ready.then((r) => r.showNotification(`StonksView alert: ${displaySymbol(a.symbol)}`, { body: msg, tag: a.id }));
     }
   }
 }

@@ -81,9 +81,9 @@ export default function SymbolPage() {
     if (cur?.name) pushRecent({ symbol, name: cur.name, exchange: cur.exchange, type: cur.type });
   }, [symbol, named]);
   useEffect(() => {
-    if (q?.price) document.title = `${displaySymbol(symbol)} ${fmtPrice(q.price, q.priceHint)} ${fmtPct(q.changePercent)} | StockView`;
+    if (q?.price) document.title = `${displaySymbol(symbol)} ${fmtPrice(q.price, q.priceHint)} ${fmtPct(q.changePercent)} | StonksView`;
     return () => {
-      document.title = 'StockView';
+      document.title = 'StonksView';
     };
   }, [q?.price, q?.changePercent, symbol, q?.priceHint]);
 

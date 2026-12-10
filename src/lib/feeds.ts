@@ -1,4 +1,4 @@
-// Live quote sources the browser connects to directly. Used where the StockView server can't stream (Amplify
+// Live quote sources the browser connects to directly. Used where the StonksView server can't stream (Amplify
 // Hosting has no WebSockets) or when the user picks "browser" mode. Each symbol is claimed by the first enabled,
 // working source that carries it; if a source fails or says it doesn't carry a symbol, the next one takes over.
 import { create } from 'zustand';

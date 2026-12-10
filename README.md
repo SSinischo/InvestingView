@@ -1,4 +1,4 @@
-# StockView
+# StonksView
 
 A self-hosted, TradingView-style market platform: Supercharts with 70+ indicators and 28 drawing tools, unlimited watchlists, full-market screener, heatmaps, calendars, news, alerts, paper trading and cross-device sync. Mobile-first: on phones the app opens on your watchlist, and tapping any stock, ETF, crypto, future, index or currency opens a detail page with a full interactive chart.
 
@@ -45,8 +45,8 @@ npm start            # serve API + dist/ on $PORT (default 3001)
 ### Docker (recommended)
 
 ```bash
-docker build -t stockview .
-docker run -d --name stockview -p 3000:3000 -v stockview-data:/data --env-file .env stockview
+docker build -t stonksview .
+docker run -d --name stonksview -p 3000:3000 -v stonksview-data:/data --env-file .env stonksview
 ```
 
 ### Behind a reverse proxy
@@ -123,7 +123,7 @@ browser (React 19 + Vite + Tailwind 4 + Zustand)
 
 The goal is the most up-to-date data possible. These are your options, roughly from cheapest to most complete. Prices were checked in December 2026; confirm them with each provider.
 
-| Option | Latency / coverage | Cost | Status in StockView |
+| Option | Latency / coverage | Cost | Status in StonksView |
 | --- | --- | --- | --- |
 | **Yahoo Finance** (default) | Real-time streaming for most US stocks and ETFs (including pre, post and overnight sessions), crypto and FX. Many indices and CME futures are delayed 10–15 minutes. Broad fundamentals, options, screener and calendars. | Free, unofficial API. It can change without notice and is intended for personal use. | ✅ Built in |
 | **Alpaca – Basic** | Real-time **IEX only** (a small share of US volume), so prices are close to market but bars and volume aren't consolidated. 30 streaming symbols. | Free | ✅ Built in (`ALPACA_FEED=iex`) |

@@ -37,7 +37,7 @@
   // database and users. The site's own domains are trusted by its backend without a trustedOrigins entry.
   "backend": {
     "auth": {
-      "appName": "StockView",
+      "appName": "StonksView",
       "emailAndPassword": { "enabled": true }
     }
   }

@@ -10,7 +10,7 @@ export interface ScriptMeta {
   error?: string;
 }
 
-export const SCRIPT_TEMPLATE = `// StockView script: JavaScript with TradingView-like helpers.
+export const SCRIPT_TEMPLATE = `// StonksView script: JavaScript with TradingView-like helpers.
 // Series: open, high, low, close, volume, hl2, hlc3, ohlc4, time (arrays)
 // ta.*: sma ema wma rma hma vwma dema tema stdev highest lowest rsi atr cci roc change linreg crossover crossunder ...
 // plot(series, title, color, type?)  type: 'line' | 'histogram' | 'circles' | 'step' | 'area'

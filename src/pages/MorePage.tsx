@@ -136,7 +136,7 @@ export default function MorePage() {
         <div className="flex items-center gap-3">
           <img src="/icon.svg" className="h-9 w-9" alt="" />
           <div className="min-w-0 flex-1">
-            <div className="text-[17px] font-bold leading-tight">StockView</div>
+            <div className="text-[17px] font-bold leading-tight">StonksView</div>
             <div className="truncate text-xs text-muted">{user ? `Signed in as ${user.username} · synced` : 'Saved on this device only'}</div>
           </div>
           <button className="icon-btn h-10 w-10" title={dark ? 'Light theme' : 'Dark theme'} onClick={() => set({ theme: dark ? 'light' : 'dark' })}>
@@ -169,7 +169,7 @@ export default function MorePage() {
             <StickyNote size={13} /> Add notes to any symbol from its overview; they show up here.
           </p>
         )}
-        <p className="mt-6 text-center text-xs text-muted">Tip: add StockView to your home screen from the browser’s share menu for a full-screen app.</p>
+        <p className="mt-6 text-center text-xs text-muted">Tip: add StonksView to your home screen from the browser’s share menu for a full-screen app.</p>
       </div>
     </div>
   );

@@ -230,7 +230,7 @@ class CoinbaseStreamProvider implements StreamProvider {
   private async loadProducts() {
     try {
       const r = await fetch('https://api.exchange.coinbase.com/products', {
-        headers: { 'User-Agent': 'StockView/1.0' },
+        headers: { 'User-Agent': 'StonksView/1.0' },
         signal: AbortSignal.timeout(10_000),
       });
       if (!r.ok) return;

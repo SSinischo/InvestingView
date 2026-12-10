@@ -46,7 +46,7 @@ export default function AlertsPage() {
             />
           </div>
           {perm === 'denied' && <div className="text-xs text-down">Notifications are blocked in your browser settings.</div>}
-          <p className="text-[11px] leading-snug text-muted">Alerts are checked against live prices while StockView is open in any tab or the installed app.</p>
+          <p className="text-[11px] leading-snug text-muted">Alerts are checked against live prices while StonksView is open in any tab or the installed app.</p>
         </div>
       </div>
     </div>
