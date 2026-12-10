@@ -103,7 +103,7 @@ export default function SymbolPage() {
     <div className="h-full overflow-y-auto overscroll-contain">
       <div className="pt-safe sticky top-0 z-20 border-b border-line bg-panel/95 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center gap-2 px-2 py-1.5 md:px-4">
-          <button className="icon-btn h-9 w-9" onClick={() => (history.length > 1 ? nav(-1) : nav('/'))} aria-label="Back">
+          <button className="icon-btn h-9 w-9" onClick={() => ((window.history.state as { idx?: number } | null)?.idx ? nav(-1) : nav('/'))} aria-label="Back">
             <ArrowLeft size={20} />
           </button>
           <SymbolLogo symbol={symbol} size={30} />

@@ -71,6 +71,7 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
     setBase([]);
     setRev((r) => r + 1);
     setLoading(true);
+    setLoadingOlder(false);
     setError(undefined);
     setNoOlder(false);
     dayVol.current = undefined;
@@ -102,14 +103,15 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
   // Live ticks
   useEffect(() => {
     if (!enabled) return;
-    let pending: Tick | null = null;
+    let pending: { tick: Tick; hi: number; lo: number; open: number } | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const apply = () => {
       timer = null;
-      const t = pending;
+      const batch = pending;
       pending = null;
       const bars = baseRef.current;
-      if (!t || !bars.length) return;
+      if (!batch || !bars.length) return;
+      const { tick: t, hi, lo, open } = batch;
       const last = bars[bars.length - 1];
       const tSec = Math.floor(t.t / 1000);
       const bt = tickBarTime(last, tSec, baseIv, metaRef.current.gmtOffset);
@@ -118,12 +120,14 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
       if (t.v !== undefined) {
         if (dayVol.current !== undefined && t.v >= dayVol.current) delta = t.v - dayVol.current;
         dayVol.current = t.v;
+      } else if (t.ls !== undefined && t.ls > 0) {
+        delta = t.ls;
       }
       let next: Bar[];
       if (bt > last.t) {
-        next = [...bars, { t: bt, o: t.p, h: t.p, l: t.p, c: t.p, v: baseIv.kind === 'daily' && t.v ? t.v : delta }];
+        next = [...bars, { t: bt, o: open, h: hi, l: lo, c: t.p, v: baseIv.kind === 'daily' && t.v ? t.v : delta }];
       } else {
-        const upd: Bar = { ...last, h: Math.max(last.h, t.p), l: Math.min(last.l, t.p), c: t.p };
+        const upd: Bar = { ...last, h: Math.max(last.h, hi), l: Math.min(last.l, lo), c: t.p };
         if (baseIv.kind === 'daily' && t.v) upd.v = t.v;
         else upd.v += delta;
         next = bars.slice(0, -1).concat(upd);
@@ -131,21 +135,39 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
       baseRef.current = next;
       setBase(next);
     };
-    return stream.onTicks((ticks) => {
+    const off = stream.onTicks((ticks) => {
       const q = useQuoteStore.getState().quotes[symbol];
       const always = q && ['CRYPTOCURRENCY', 'CURRENCY', 'FUTURE'].includes(q.type);
       for (const t of ticks) {
         if (t.s !== symbol) continue;
         if (!always) {
           const regular = t.mh !== undefined ? t.mh === 1 : !q || q.marketState === 'REGULAR' || !['EQUITY', 'ETF'].includes(q.type);
-          const prePost = t.mh === 0 || t.mh === 2 || (t.mh === undefined && (q?.marketState === 'PRE' || q?.marketState === 'POST'));
-          // Daily+ bars only take regular-session prices; intraday also accepts pre/post when extended hours are on.
+          const prePost =
+            t.mh === 0 ||
+            t.mh === 2 ||
+            t.mh === 3 ||
+            t.mh === 4 ||
+            (t.mh === undefined && (q?.marketState === 'PRE' || q?.marketState === 'POST' || q?.marketState === 'PREPRE' || q?.marketState === 'POSTPOST'));
+          // Daily+ bars only take regular-session prices; intraday also accepts pre/post/overnight when extended hours are on.
           if (!regular && !(intraday && extendedHours && prePost)) continue;
         }
-        pending = pending ? { ...pending, ...t, v: t.v ?? pending.v } : t;
+        if (pending) {
+          pending = {
+            tick: { ...pending.tick, ...t, v: t.v ?? pending.tick.v, ls: (pending.tick.ls ?? 0) + (t.ls ?? 0) || undefined },
+            hi: Math.max(pending.hi, t.p),
+            lo: Math.min(pending.lo, t.p),
+            open: pending.open,
+          };
+        } else {
+          pending = { tick: t, hi: t.p, lo: t.p, open: t.p };
+        }
       }
-      if (pending && !timer) timer = setTimeout(apply, 250);
+      if (pending && !timer) timer = setTimeout(apply, 60);
     });
+    return () => {
+      off();
+      if (timer) clearTimeout(timer);
+    };
   }, [symbol, baseIv, intraday, extendedHours, enabled]);
 
   // Periodic refresh of the most recent window to correct bars built from ticks.
@@ -191,7 +213,7 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
         }
       })
       .catch(() => gen === reqId.current && setNoOlder(true))
-      .finally(() => setLoadingOlder(false));
+      .finally(() => gen === reqId.current && setLoadingOlder(false));
   }, [symbol, iv.base, prepost, noOlder, loadingOlder]);
 
   const bars = useMemo(() => resample(base, iv, meta.gmtOffset), [base, iv, meta.gmtOffset]);

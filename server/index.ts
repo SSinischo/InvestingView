@@ -25,7 +25,7 @@ import {
 import { getLogo } from './logos.ts';
 import { StreamHub } from './stream.ts';
 import { AuthError, getState, login, logout, putState, register, userCount, userFromToken } from './db.ts';
-import { YahooError } from './yahoo.ts';
+import { yahoo, YahooError } from './yahoo.ts';
 
 const app = express();
 app.disable('x-powered-by');
@@ -236,4 +236,7 @@ const hub = new StreamHub();
 hub.attach(server, (req) => hasSiteAccess(req.headers.authorization, new URL(req.url ?? '/', 'http://x').searchParams.get('token')));
 
 const port = Number(process.env.PORT ?? 3001);
-server.listen(port, () => console.log(`StockView server listening on http://localhost:${port}`));
+server.listen(port, () => {
+  console.log(`StockView server listening on http://localhost:${port}`);
+  yahoo.warmup();
+});

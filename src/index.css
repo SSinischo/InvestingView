@@ -81,6 +81,11 @@ textarea {
   font: inherit;
 }
 
+option {
+  background: var(--sv-panel);
+  color: var(--sv-text);
+}
+
 .tabular {
   font-variant-numeric: tabular-nums;
 }

@@ -335,8 +335,8 @@ export class ChartEngine {
       sameStart &&
       prev.intervalSec === data.intervalSec &&
       (nb.length === pb.length || (nb.length === pb.length + 1 && nb[nb.length - 2].t === pb[pb.length - 1].t));
-    if (incremental && nb.length === pb.length && nb[nb.length - 1].t === pb[pb.length - 1].t) {
-      this.updateLast();
+    if (incremental && (nb.length === pb.length ? nb[nb.length - 1].t === pb[pb.length - 1].t : true)) {
+      this.updateLast(nb.length > pb.length);
     } else {
       this.chart.applyOptions({ timeScale: { timeVisible: data.intraday } });
       this.main.applyOptions({ priceFormat: this.priceFormat() });
@@ -413,7 +413,7 @@ export class ChartEngine {
     if (range) this.chart.timeScale().setVisibleLogicalRange(range);
   }
 
-  private updateLast() {
+  private updateLast(appended = false) {
     this.computeTimes();
     const bars = this.mainBars();
     this.drawnBars = bars;
@@ -421,6 +421,7 @@ export class ChartEngine {
     this.main.update(this.mainPoint(bars[i], i, bars) as never);
     if (this.volume) this.volume.update(this.volumePoint(this.data.bars[i], i) as never);
     if (this.hlcBand) this.hlcBand.setData(bars.map((b, k) => ({ time: this.times[k], upper: b.h, lower: b.l })), 'rgba(41,98,255,0.15)');
+    if (appended) this.renderShade();
     this.renderIndicatorsData(true);
   }
 
@@ -661,7 +662,7 @@ export class ChartEngine {
         if (a && b) f.prim.setData(times.map((time, i) => ({ time, upper: a[i], lower: b[i] })), f.color, f.colorDown);
       }
     }
-    if (markersChanged && !lastOnly) this.renderMarkers();
+    if (markersChanged) this.renderMarkers();
   }
 
   /** Display times for all bars plus `extra` projected future bar slots. */

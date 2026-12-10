@@ -20,9 +20,25 @@ export const useQuoteStore = create<QuoteState>((set) => ({
       const next = { ...s.quotes };
       for (const q of qs) {
         const prev = next[q.symbol];
-        // Keep the streamed (fresher) price if the REST snapshot is older.
+        // Keep the streamed (fresher) price & extended-hours fields if the REST snapshot is older.
         if (prev?.time && q.time && prev.time > q.time && prev.tickAt) {
-          next[q.symbol] = { ...q, price: prev.price, change: prev.change, changePercent: prev.changePercent, time: prev.time, dir: prev.dir, tickAt: prev.tickAt };
+          next[q.symbol] = {
+            ...q,
+            price: prev.price,
+            change: prev.change,
+            changePercent: prev.changePercent,
+            bid: prev.bid ?? q.bid,
+            ask: prev.ask ?? q.ask,
+            preMarketPrice: prev.preMarketPrice ?? q.preMarketPrice,
+            preMarketChange: prev.preMarketChange ?? q.preMarketChange,
+            preMarketChangePercent: prev.preMarketChangePercent ?? q.preMarketChangePercent,
+            postMarketPrice: prev.postMarketPrice ?? q.postMarketPrice,
+            postMarketChange: prev.postMarketChange ?? q.postMarketChange,
+            postMarketChangePercent: prev.postMarketChangePercent ?? q.postMarketChangePercent,
+            time: prev.time,
+            dir: prev.dir,
+            tickAt: prev.tickAt,
+          };
         } else next[q.symbol] = { ...prev, ...q, dir: prev?.dir, tickAt: prev?.tickAt };
       }
       return { quotes: next };
@@ -40,10 +56,14 @@ export const useQuoteStore = create<QuoteState>((set) => ({
         if (extended && !isCryptoLike) {
           const base = prev.price;
           if (t.mh === 0 || (t.mh === undefined && prev.marketState === 'PRE')) {
+            const old = prev.preMarketPrice ?? base;
+            q.dir = t.p > old ? 1 : t.p < old ? -1 : prev.dir;
             q.preMarketPrice = t.p;
             q.preMarketChange = t.p - base;
             q.preMarketChangePercent = base ? ((t.p - base) / base) * 100 : undefined;
           } else {
+            const old = prev.postMarketPrice ?? base;
+            q.dir = t.p > old ? 1 : t.p < old ? -1 : prev.dir;
             q.postMarketPrice = t.p;
             q.postMarketChange = t.p - base;
             q.postMarketChangePercent = base ? ((t.p - base) / base) * 100 : undefined;
@@ -134,7 +154,7 @@ class StreamClient {
       if (this.pendingUnsub.size) this.ws.send(JSON.stringify({ op: 'unsub', symbols: [...this.pendingUnsub] }));
       this.pendingSub.clear();
       this.pendingUnsub.clear();
-    }, 50);
+    }, 25);
   }
 
   subscribe(symbols: string[]): () => void {

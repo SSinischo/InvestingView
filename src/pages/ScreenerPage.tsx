@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronDown, Download, ListPlus, Loader2, Plus, Save, Trash2, X } from 'lucide-react';
 import type { Quote, ScreenerFilter } from '../../shared/types';
@@ -212,6 +212,7 @@ export default function ScreenerPage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
+  const reqId = useRef(0);
   const [editing, setEditing] = useState<{ id: string; el: HTMLElement } | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
   const addMenu = useMenu();
@@ -224,6 +225,7 @@ export default function ScreenerPage() {
 
   const load = useCallback(
     async (offset: number) => {
+      const id = ++reqId.current;
       setLoading(true);
       setError(undefined);
       try {
@@ -240,13 +242,15 @@ export default function ScreenerPage() {
             offset,
             size: PAGE,
           });
+        if (id !== reqId.current) return;
         setTotal(res.total);
         setRows((prev) => (offset === 0 ? res.quotes : [...prev, ...res.quotes.filter((q) => !prev.some((p) => p.symbol === q.symbol))]));
       } catch (e) {
+        if (id !== reqId.current) return;
         setError((e as Error).message);
         if (offset === 0) setRows([]);
       } finally {
-        setLoading(false);
+        if (id === reqId.current) setLoading(false);
       }
     },
     [asset, region, filters, predef, serverSort, sort.dir],

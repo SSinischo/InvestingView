@@ -220,7 +220,7 @@ export const toast = (title: string, body?: string, kind: Toast['kind'] = 'info'
 export function Toasts() {
   const { toasts, dismiss } = useToasts();
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-2 z-[70] flex flex-col items-center gap-2 px-2 md:bottom-4 md:left-auto md:right-4 md:top-auto md:items-end">
+    <div className="pointer-events-none fixed inset-x-0 top-[calc(var(--safe-top)+8px)] z-[70] flex flex-col items-center gap-2 px-2 md:bottom-4 md:left-auto md:right-4 md:top-auto md:items-end">
       {toasts.map((t) => (
         <div
           key={t.id}

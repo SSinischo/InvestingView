@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { logoUrl } from '../lib/api';
 import { displaySymbol } from '../lib/format';
 import { useSettings } from '../store/settings';
@@ -42,12 +42,20 @@ export const SymbolLogo = memo(function SymbolLogo({ symbol, size = 24, classNam
   const enabled = useSettings((s) => s.logoIcons);
   const [err, setErr] = useState(() => failed.has(symbol));
   const [bg, setBg] = useState(() => bgCache.get(symbol));
+  const [loaded, setLoaded] = useState(() => bgCache.has(symbol));
+
+  useEffect(() => {
+    setErr(failed.has(symbol));
+    setBg(bgCache.get(symbol));
+    setLoaded(bgCache.has(symbol));
+  }, [symbol]);
+
   const letter = displaySymbol(symbol).replace(/^\^/, '').charAt(0) || '?';
   const style = { width: size, height: size, minWidth: size };
   if (!enabled || err) {
     return (
       <span
-        className={`inline-flex items-center justify-center rounded-full font-semibold text-white ${className}`}
+        className={`inline-flex shrink-0 items-center justify-center rounded-full font-semibold text-white ${className}`}
         style={{ ...style, background: colorFor(symbol), fontSize: size * 0.45 }}
       >
         {letter}
@@ -55,21 +63,33 @@ export const SymbolLogo = memo(function SymbolLogo({ symbol, size = 24, classNam
     );
   }
   return (
-    <img
-      src={logoUrl(symbol)}
-      alt=""
-      loading="lazy"
-      draggable={false}
-      className={`rounded-full object-contain ${className}`}
-      style={{ ...style, background: bg ?? 'transparent', visibility: bg ? 'visible' : 'hidden' }}
-      onLoad={(e) => {
-        if (!bgCache.has(symbol)) bgCache.set(symbol, pickBackground(e.currentTarget));
-        setBg(bgCache.get(symbol));
-      }}
-      onError={() => {
-        failed.add(symbol);
-        setErr(true);
-      }}
-    />
+    <span className={`relative inline-flex shrink-0 items-center justify-center rounded-full ${className}`} style={style}>
+      {!loaded && (
+        <span
+          className="absolute inset-0 inline-flex items-center justify-center rounded-full font-semibold text-white"
+          style={{ background: colorFor(symbol), fontSize: size * 0.45 }}
+        >
+          {letter}
+        </span>
+      )}
+      <img
+        key={symbol}
+        src={logoUrl(symbol)}
+        alt=""
+        loading="lazy"
+        draggable={false}
+        className="h-full w-full rounded-full object-contain"
+        style={{ background: bg ?? 'transparent', opacity: loaded ? 1 : 0 }}
+        onLoad={(e) => {
+          if (!bgCache.has(symbol)) bgCache.set(symbol, pickBackground(e.currentTarget));
+          setBg(bgCache.get(symbol));
+          setLoaded(true);
+        }}
+        onError={() => {
+          failed.add(symbol);
+          setErr(true);
+        }}
+      />
+    </span>
   );
 });

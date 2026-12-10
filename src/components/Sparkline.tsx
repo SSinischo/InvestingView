@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useId, useState } from 'react';
 import { fetchSpark, type SparkData } from '../lib/api';
 
 // Batches spark requests from many components into a few network calls.
@@ -81,6 +81,7 @@ export const Sparkline = memo(function Sparkline({
   className?: string;
 }) {
   const data = useSpark(symbol, range);
+  const gid = useId();
   if (!data || data.c.length < 2) return <div style={{ width, height }} className={className} />;
   const closes = livePrice !== undefined ? [...data.c, livePrice] : data.c;
   const base = range === '1d' ? (data.prevClose ?? closes[0]) : closes[0];
@@ -102,7 +103,6 @@ export const Sparkline = memo(function Sparkline({
   const up = last >= base;
   const color = up ? 'var(--sv-up)' : 'var(--sv-down)';
   const pts = closes.map((c, i) => `${xs[i].toFixed(1)},${y(c).toFixed(1)}`).join(' ');
-  const gid = `sg-${symbol.replace(/[^a-z0-9]/gi, '')}-${range}`;
   return (
     <svg width={width} height={height} className={className} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
       <defs>

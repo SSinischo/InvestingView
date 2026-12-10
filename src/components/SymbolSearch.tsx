@@ -82,12 +82,15 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
     const q = query.trim();
     if (!q) {
       setResults(null);
+      setLoading(false);
       return;
     }
+    let alive = true;
     setLoading(true);
     const id = setTimeout(() => {
       searchSymbols(q, 40)
         .then((r) => {
+          if (!alive) return;
           // Allow direct entry of any ticker even if search misses it.
           const upper = q.toUpperCase().replace(/\s+/g, '');
           if (/^[A-Z0-9^=.\-]{1,15}$/.test(upper) && !r.some((x) => x.symbol === upper))
@@ -95,10 +98,13 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
           setResults(r);
           setSel(0);
         })
-        .catch(() => setResults([]))
-        .finally(() => setLoading(false));
-    }, 160);
-    return () => clearTimeout(id);
+        .catch(() => alive && setResults([]))
+        .finally(() => alive && setLoading(false));
+    }, 140);
+    return () => {
+      alive = false;
+      clearTimeout(id);
+    };
   }, [query]);
 
   const shown = useMemo(() => {

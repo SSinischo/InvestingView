@@ -83,7 +83,7 @@ export function SymbolDetails({ symbol }: { symbol: string }) {
     isNum(lo) && isNum(hi) && isNum(v) && hi > lo ? (
       <div className="mt-1">
         <div className="relative h-1 rounded bg-line">
-          <div className="absolute -top-1 h-3 w-0.5 bg-fg" style={{ left: `${((v - lo) / (hi - lo)) * 100}%` }} />
+          <div className="absolute -top-1 h-3 w-1 -translate-x-1/2 rounded-full bg-fg" style={{ left: `${Math.min(100, Math.max(0, ((v - lo) / (hi - lo)) * 100))}%` }} />
         </div>
         <div className="tabular mt-1 flex justify-between text-[11px] text-muted">
           <span>{fmtPrice(lo, q.priceHint)}</span>
@@ -109,7 +109,19 @@ export function SymbolDetails({ symbol }: { symbol: string }) {
           {fmtChange(q.change, q.priceHint)} ({fmtPct(q.changePercent)})
         </span>
         <div className="mt-0.5 text-[11px] text-muted">
-          {q.marketState === 'REGULAR' ? '● Market open' : '● Market closed'}
+          {q.type === 'CRYPTOCURRENCY' ? (
+            <span className="text-up">● 24/7 market</span>
+          ) : q.marketState === 'REGULAR' ? (
+            <span className="text-up">● Market open</span>
+          ) : q.marketState?.startsWith('PRE') ? (
+            <span className="text-[#ff9800]">● Pre-market</span>
+          ) : q.marketState === 'POST' ? (
+            <span className="text-accent">● After hours</span>
+          ) : q.marketState === 'POSTPOST' ? (
+            <span className="text-accent">● Overnight</span>
+          ) : (
+            '● Market closed'
+          )}
           {q.delay ? ` · Delayed ${q.delay} min` : ' · Real-time'}
         </div>
         {ext && (

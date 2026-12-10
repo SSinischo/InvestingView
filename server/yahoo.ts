@@ -72,6 +72,11 @@ class YahooClient {
     await this.sessionPromise;
   }
 
+  /** Pre-warm cookie + crumb in the background so the first API call has no cold-start delay. */
+  warmup() {
+    this.ensureSession().catch(() => {});
+  }
+
   /** Perform a request against query1/query2. `path` begins with "/". */
   async request<T = any>(
     path: string,

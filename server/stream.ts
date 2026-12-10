@@ -160,7 +160,8 @@ class AlpacaStreamProvider implements StreamProvider {
     private feed: string,
   ) {}
   accepts(symbol: string) {
-    return /^[A-Z][A-Z.]{0,6}$/.test(symbol);
+    // Plain US equities & class shares (e.g. AAPL, BRK.B) — exclude foreign suffixes like AAPL.TO or SAP.DE.
+    return /^[A-Z]{1,5}(\.[A-Z])?$/.test(symbol);
   }
   start(onTick: (t: Tick) => void) {
     this.onTick = onTick;
@@ -206,6 +207,130 @@ class AlpacaStreamProvider implements StreamProvider {
   }
 }
 
+/** Coinbase Exchange public websocket (free, no API key). Sub-100ms real-time crypto trades & bid/ask. */
+class CoinbaseStreamProvider implements StreamProvider {
+  name = 'coinbase';
+  private ws: WebSocket | null = null;
+  private symbols = new Set<string>();
+  private subscribed = new Set<string>();
+  private onTick: (t: Tick) => void = () => {};
+  private onProductsReady?: () => void;
+  private backoff = 1000;
+  private products = new Set<string>([
+    'BTC-USD', 'ETH-USD', 'SOL-USD', 'XRP-USD', 'DOGE-USD', 'ADA-USD', 'AVAX-USD', 'LINK-USD', 'LTC-USD',
+    'BCH-USD', 'DOT-USD', 'UNI-USD', 'NEAR-USD', 'ATOM-USD', 'XLM-USD', 'HBAR-USD', 'SUI-USD', 'AAVE-USD',
+    'SHIB-USD', 'PEPE-USD', 'ARB-USD', 'OP-USD', 'APT-USD', 'ICP-USD', 'ETC-USD', 'FIL-USD', 'ALGO-USD',
+  ]);
+
+  constructor(onProductsReady?: () => void) {
+    this.onProductsReady = onProductsReady;
+    this.loadProducts();
+  }
+
+  private async loadProducts() {
+    try {
+      const r = await fetch('https://api.exchange.coinbase.com/products', {
+        headers: { 'User-Agent': 'StockView/1.0' },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!r.ok) return;
+      const list = (await r.json()) as { id?: string; status?: string; trading_disabled?: boolean }[];
+      const next = new Set<string>();
+      for (const p of list) {
+        if (p.id && p.status === 'online' && !p.trading_disabled) next.add(p.id.toUpperCase());
+      }
+      if (next.size) {
+        this.products = next;
+        this.onProductsReady?.();
+      }
+    } catch {
+      /* keep built-in popular pairs fallback */
+    }
+  }
+
+  accepts(symbol: string) {
+    return this.products.has(symbol);
+  }
+
+  start(onTick: (t: Tick) => void) {
+    this.onTick = onTick;
+  }
+
+  setSymbols(symbols: string[]) {
+    this.symbols = new Set(symbols);
+    if (!this.symbols.size) {
+      this.sync();
+      return;
+    }
+    if (!this.ws) this.connect();
+    else this.sync();
+  }
+
+  private connect() {
+    const ws = new WebSocket('wss://ws-feed.exchange.coinbase.com');
+    this.ws = ws;
+    ws.on('open', () => {
+      this.backoff = 1000;
+      this.subscribed.clear();
+      this.sync();
+    });
+    ws.on('message', (data) => {
+      try {
+        const m = JSON.parse(data.toString());
+        if (m.type !== 'ticker' || !m.product_id) return;
+        const p = Number(m.price);
+        if (!Number.isFinite(p) || p <= 0) return;
+        const open24 = Number(m.open_24h);
+        const tick: Tick = {
+          s: m.product_id,
+          p,
+          t: m.time ? Date.parse(m.time) || Date.now() : Date.now(),
+          mh: 1,
+        };
+        if (Number.isFinite(open24) && open24 > 0) {
+          tick.o = open24;
+          tick.c = p - open24;
+          tick.cp = ((p - open24) / open24) * 100;
+        }
+        const hi = Number(m.high_24h), lo = Number(m.low_24h);
+        if (Number.isFinite(hi) && hi > 0) tick.h = hi;
+        if (Number.isFinite(lo) && lo > 0) tick.l = lo;
+        const bid = Number(m.best_bid), ask = Number(m.best_ask);
+        if (Number.isFinite(bid) && bid > 0) tick.b = bid;
+        if (Number.isFinite(ask) && ask > 0) tick.a = ask;
+        const bs = Number(m.best_bid_size), as = Number(m.best_ask_size), ls = Number(m.last_size);
+        if (Number.isFinite(bs) && bs > 0) tick.bs = bs;
+        if (Number.isFinite(as) && as > 0) tick.as = as;
+        if (Number.isFinite(ls) && ls > 0) tick.ls = ls;
+        this.onTick(tick);
+      } catch {
+        /* ignore */
+      }
+    });
+    const reconnect = () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      if (!this.symbols.size) return;
+      setTimeout(() => {
+        if (!this.ws && this.symbols.size) this.connect();
+      }, this.backoff);
+      this.backoff = Math.min(this.backoff * 2, 30_000);
+    };
+    ws.on('close', reconnect);
+    ws.on('error', () => ws.close());
+  }
+
+  private sync() {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const add = [...this.symbols].filter((s) => !this.subscribed.has(s));
+    const remove = [...this.subscribed].filter((s) => !this.symbols.has(s));
+    if (add.length) ws.send(JSON.stringify({ type: 'subscribe', product_ids: add, channels: ['ticker'] }));
+    if (remove.length) ws.send(JSON.stringify({ type: 'unsubscribe', product_ids: remove, channels: ['ticker'] }));
+    this.subscribed = new Set(this.symbols);
+  }
+}
+
 interface ClientState {
   symbols: Set<string>;
   pending: Map<string, Tick>;
@@ -218,18 +343,21 @@ export class StreamHub {
   private refs = new Map<string, number>();
   private providers: StreamProvider[] = [];
   private quotes = new Map<string, Quote>();
+  private quoteAt = new Map<string, number>();
+  private pollMs = Number(process.env.QUOTE_POLL_MS ?? 10_000);
   private pollTimer: NodeJS.Timeout | null = null;
+  private flushTimer: NodeJS.Timeout | null = null;
 
   constructor() {
     // Providers are tried in order; each symbol is claimed by the first provider that accepts it.
     if (process.env.ALPACA_KEY_ID && process.env.ALPACA_SECRET_KEY)
       this.providers.push(new AlpacaStreamProvider(process.env.ALPACA_KEY_ID, process.env.ALPACA_SECRET_KEY, process.env.ALPACA_FEED ?? 'iex'));
     if (process.env.FINNHUB_API_KEY) this.providers.push(new FinnhubStreamProvider(process.env.FINNHUB_API_KEY));
+    if (process.env.DISABLE_COINBASE_STREAM !== '1') this.providers.push(new CoinbaseStreamProvider(() => this.updateProviders()));
     if (process.env.DISABLE_YAHOO_STREAM !== '1') this.providers.push(new YahooStreamProvider());
     for (const p of this.providers) p.start((t) => this.onTick(t));
-    const pollMs = Number(process.env.QUOTE_POLL_MS ?? 10_000);
-    this.pollTimer = setInterval(() => this.poll(), pollMs);
-    setInterval(() => this.flush(), Number(process.env.TICK_FLUSH_MS ?? 200));
+    this.pollTimer = setInterval(() => this.poll(), this.pollMs);
+    this.flushTimer = setInterval(() => this.flush(), Number(process.env.TICK_FLUSH_MS ?? 50));
   }
 
   get stats() {
@@ -277,15 +405,16 @@ export class StreamHub {
       this.refs.set(s, (this.refs.get(s) ?? 0) + 1);
     }
     if (fresh.length) this.updateProviders();
-    // Send a snapshot right away so the UI has full data.
+    // Send a snapshot right away so the UI has full data; refresh any missing or stale entries.
+    const now = Date.now();
     const known = fresh.map((s) => this.quotes.get(s)).filter(Boolean) as Quote[];
     if (known.length) this.send(ws, { type: 'quotes', d: known });
-    const missing = fresh.filter((s) => !this.quotes.has(s));
-    if (missing.length)
-      getQuotes(missing)
+    const needFetch = fresh.filter((s) => !this.quotes.has(s) || now - (this.quoteAt.get(s) ?? 0) > this.pollMs);
+    if (needFetch.length)
+      getQuotes(needFetch)
         .then((qs) => {
-          for (const q of qs) this.quotes.set(q.symbol, q);
-          if (qs.length) this.send(ws, { type: 'quotes', d: qs });
+          const merged = qs.map((q) => this.mergePolledQuote(q));
+          if (merged.length) this.send(ws, { type: 'quotes', d: merged });
         })
         .catch(() => {});
   }
@@ -313,6 +442,32 @@ export class StreamHub {
     }
   }
 
+  private mergePolledQuote(q: Quote): Quote {
+    const prev = this.quotes.get(q.symbol);
+    let out = q;
+    // Preserve fresher streamed regular & extended-hours prices when the REST snapshot lags behind WS ticks.
+    if (prev?.time && q.time && prev.time > q.time) {
+      out = {
+        ...q,
+        price: prev.price,
+        change: prev.change,
+        changePercent: prev.changePercent,
+        time: prev.time,
+        bid: prev.bid ?? q.bid,
+        ask: prev.ask ?? q.ask,
+        preMarketPrice: prev.preMarketPrice ?? q.preMarketPrice,
+        preMarketChange: prev.preMarketChange ?? q.preMarketChange,
+        preMarketChangePercent: prev.preMarketChangePercent ?? q.preMarketChangePercent,
+        postMarketPrice: prev.postMarketPrice ?? q.postMarketPrice,
+        postMarketChange: prev.postMarketChange ?? q.postMarketChange,
+        postMarketChangePercent: prev.postMarketChangePercent ?? q.postMarketChangePercent,
+      };
+    }
+    this.quotes.set(q.symbol, out);
+    this.quoteAt.set(q.symbol, Date.now());
+    return out;
+  }
+
   private onTick(tick: Tick) {
     const q = this.quotes.get(tick.s);
     if (q) {
@@ -321,14 +476,33 @@ export class StreamHub {
         tick.c = tick.p - q.prevClose;
         tick.cp = (tick.c / q.prevClose) * 100;
       }
+      const isCryptoLike = ['CRYPTOCURRENCY', 'CURRENCY', 'FUTURE'].includes(q.type);
       const regular = tick.mh !== undefined ? tick.mh === 1 : q.marketState === 'REGULAR' || !['EQUITY', 'ETF'].includes(q.type);
-      if (regular || ['CRYPTOCURRENCY', 'CURRENCY', 'FUTURE'].includes(q.type)) {
+      if (regular || isCryptoLike) {
         q.price = tick.p;
         if (tick.c !== undefined) q.change = tick.c;
         if (tick.cp !== undefined) q.changePercent = tick.cp;
+      } else {
+        const base = q.price;
+        if (tick.mh === 0 || (tick.mh === undefined && q.marketState === 'PRE')) {
+          q.preMarketPrice = tick.p;
+          if (base) {
+            q.preMarketChange = tick.p - base;
+            q.preMarketChangePercent = ((tick.p - base) / base) * 100;
+          }
+        } else {
+          q.postMarketPrice = tick.p;
+          if (base) {
+            q.postMarketChange = tick.p - base;
+            q.postMarketChangePercent = ((tick.p - base) / base) * 100;
+          }
+        }
       }
+      if (tick.b) q.bid = tick.b;
+      if (tick.a) q.ask = tick.a;
       if (tick.v) q.volume = tick.v;
-      q.time = tick.t;
+      q.time = Math.max(q.time ?? 0, tick.t);
+      this.quoteAt.set(tick.s, Date.now());
     }
     for (const state of this.clients.values()) {
       if (state.symbols.has(tick.s)) {
@@ -352,9 +526,9 @@ export class StreamHub {
     if (!symbols.length) return;
     try {
       const qs = await getQuotes(symbols, 5000);
-      for (const q of qs) this.quotes.set(q.symbol, q);
+      const merged = qs.map((q) => this.mergePolledQuote(q));
       for (const [ws, state] of this.clients) {
-        const mine = qs.filter((q) => state.symbols.has(q.symbol));
+        const mine = merged.filter((q) => state.symbols.has(q.symbol));
         if (mine.length) this.send(ws, { type: 'quotes', d: mine });
       }
     } catch {
@@ -368,5 +542,6 @@ export class StreamHub {
 
   stop() {
     if (this.pollTimer) clearInterval(this.pollTimer);
+    if (this.flushTimer) clearInterval(this.flushTimer);
   }
 }
