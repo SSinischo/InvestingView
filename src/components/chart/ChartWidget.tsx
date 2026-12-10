@@ -36,6 +36,9 @@ export interface ChartWidgetProps {
   hideDrawings?: boolean;
   keepDrawing?: boolean;
   border?: boolean;
+  /** External request to show a range (e.g. symbol page range buttons). Change `nonce` to re-apply. */
+  rangeRequest?: { range: number | 'ytd' | 'all'; nonce: number };
+  hideLegendName?: boolean;
 }
 
 function useDark() {
@@ -288,7 +291,16 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
     };
   }, [engine, chart.id, props.syncCrosshair, props.syncTime]);
 
-  // Pane positions for indicator legends
+  // External range requests (symbol page range buttons)
+  useEffect(() => {
+    const rr = props.rangeRequest;
+    if (!rr) return;
+    const key = `${chart.symbol}|${chart.interval}|`;
+    if (engine && fitKey.current === key && data.bars.length && !data.loading) applyRange(rr.range);
+    else pendingRange.current = rr.range;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.rangeRequest?.nonce]);
+
   useEffect(() => {
     if (!engine) return;
     const id = setInterval(() => {
@@ -420,7 +432,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
         {/* Main legend */}
         <div className="pointer-events-none absolute left-2 top-1.5 z-[3] max-w-[calc(100%-80px)] select-none">
           <div className="flex flex-wrap items-center gap-x-2 text-[12.5px] leading-5">
-            {!compact && (
+            {!compact && !props.hideLegendName && (
               <span className="flex items-center gap-1.5 font-medium">
                 <SymbolLogo symbol={chart.symbol} size={16} />
                 <span className="text-fg">{quote?.shortName ?? quote?.name ?? displaySymbol(chart.symbol)}</span>
