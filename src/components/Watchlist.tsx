@@ -1,6 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
+  ArrowDownToLine,
   ArrowDownUp,
+  ArrowUpToLine,
+  ShoppingCart,
   Bell,
   CandlestickChart,
   ChevronDown,
@@ -33,6 +36,7 @@ import { Menu, confirmDialog, promptText, useMenu, toast, type MenuItem } from '
 import { openSymbolSearch } from './SymbolSearch';
 import { useIsMobile } from '../hooks/common';
 import { openAlertDialog } from './AlertDialog';
+import { openOrderTicket } from './OrderTicket';
 import { friendlyName } from './MarketStrip';
 
 type SortKey = 'symbol' | 'price' | 'change' | 'changePct' | 'volume' | 'marketCap';
@@ -44,9 +48,11 @@ export interface WatchlistProps {
   onOpenChart?: (symbol: string) => void;
   /** Optional content rendered at the top of the scrollable list (e.g. mobile MarketStrip so it scrolls away cleanly). */
   topSlot?: ReactNode;
+  /** Extra header actions (mobile page: search, alerts). When set on phones the header also pads for the safe area. */
+  headerRight?: ReactNode;
 }
 
-export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenChart, topSlot }: WatchlistProps) {
+export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenChart, topSlot, headerRight }: WatchlistProps) {
   const mobile = useIsMobile();
   const list = useActiveList();
   const wl = useWatchlists();
@@ -157,7 +163,9 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
 
   const addSymbols = () => openSymbolSearch({ title: `Add to ${list.name}`, addMode: true });
 
+  const compactHeader = mobile && page;
   const listItems: MenuItem[] = [
+    ...(compactHeader ? [{ label: editing ? 'Done editing' : 'Edit list (reorder, remove)', icon: <Edit3 size={16} />, onClick: () => setEditing((v) => !v) }, { divider: true }] : []),
     { header: true, label: 'Watchlists' },
     ...wl.lists.map((l) => ({
       label: l.name,
@@ -172,11 +180,25 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
     { label: 'Add section', icon: <Rows3 size={16} />, onClick: async () => { const n = await promptText('Section name'); if (n) wl.addSection(n); } },
     { divider: true },
     { label: 'Show day chart preview', checked: settings.showSparklines, icon: <LineChart size={16} />, onClick: () => settings.set({ showSparklines: !settings.showSparklines }) },
-    ...(['1d', '5d', '1mo'] as const).map((r) => ({
-      label: `  Preview range: ${r === '1d' ? '1 day' : r === '5d' ? '5 days' : '1 month'}`,
-      checked: settings.sparkRange === r,
-      onClick: () => settings.set({ sparkRange: r, showSparklines: true }),
-    })),
+    {
+      render: (close) => (
+        <div className={`flex items-center gap-1.5 ${mobile ? 'px-4 py-1.5' : 'px-3 py-1'}`}>
+          <span className="flex-1 text-xs text-muted">Preview range</span>
+          {(['1d', '5d', '1mo'] as const).map((r) => (
+            <button
+              key={r}
+              className={`chip ${settings.showSparklines && settings.sparkRange === r ? 'active' : ''}`}
+              onClick={() => {
+                settings.set({ sparkRange: r, showSparklines: true });
+                close();
+              }}
+            >
+              {r === '1d' ? '1D' : r === '5d' ? '5D' : '1M'}
+            </button>
+          ))}
+        </div>
+      ),
+    },
     { label: 'Show extended hours', checked: settings.watchlistColumns.extended, onClick: () => settings.set({ watchlistColumns: { ...settings.watchlistColumns, extended: !settings.watchlistColumns.extended } }) },
     ...(!page
       ? [
@@ -199,17 +221,41 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
     ...(onOpenChart ? [{ label: 'Open in Supercharts', icon: <CandlestickChart size={16} />, onClick: () => onOpenChart(symbol) }] : []),
     { label: 'Add alert…', icon: <Bell size={16} />, onClick: () => openAlertDialog({ symbol }) },
     { divider: true },
-    { header: true, label: 'Flag' },
-    ...FLAG_COLORS.map((c) => ({
-      label: <span className="inline-block h-3 w-8 rounded" style={{ background: c }} />,
-      icon: <Flag size={14} style={{ color: c }} />,
-      checked: wl.flags[symbol] === c,
-      onClick: () => wl.setFlag(symbol, wl.flags[symbol] === c ? null : c),
-    })),
-    ...(wl.flags[symbol] ? [{ label: 'Remove flag', onClick: () => wl.setFlag(symbol, null) }] : []),
+    {
+      render: (close) => (
+        <div className={`flex items-center gap-2 ${mobile ? 'px-4 py-2' : 'px-3 py-1.5'}`}>
+          <Flag size={15} className="text-muted" />
+          {FLAG_COLORS.map((c) => (
+            <button
+              key={c}
+              title={wl.flags[symbol] === c ? 'Remove flag' : 'Flag'}
+              className={`rounded-full transition-transform ${mobile ? 'h-7 w-7' : 'h-5 w-5'} ${wl.flags[symbol] === c ? 'scale-110 ring-2 ring-fg ring-offset-2 ring-offset-panel' : 'hover:scale-110'}`}
+              style={{ background: c }}
+              onClick={() => {
+                wl.setFlag(symbol, wl.flags[symbol] === c ? null : c);
+                close();
+              }}
+            />
+          ))}
+          {wl.flags[symbol] && (
+            <button
+              className="ml-auto text-xs text-muted hover:text-fg"
+              onClick={() => {
+                wl.setFlag(symbol, null);
+                close();
+              }}
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      ),
+    },
     { divider: true },
-    { label: 'Move to top', onClick: () => wl.moveItem(index, 0) },
-    { label: 'Move to bottom', onClick: () => wl.moveItem(index, list.items.length - 1) },
+    { label: 'Trade (paper)…', icon: <ShoppingCart size={16} />, onClick: () => openOrderTicket({ symbol }) },
+    { divider: true },
+    { label: 'Move to top', icon: <ArrowUpToLine size={16} />, onClick: () => wl.moveItem(index, 0) },
+    { label: 'Move to bottom', icon: <ArrowDownToLine size={16} />, onClick: () => wl.moveItem(index, list.items.length - 1) },
     { label: 'Add section above', icon: <Rows3 size={16} />, onClick: async () => { const n = await promptText('Section name'); if (n) wl.addSection(n, undefined, index); } },
     ...wl.lists
       .filter((l) => l.id !== list.id)
@@ -291,6 +337,30 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
         }}
       />
       {/* Header */}
+      {compactHeader ? (
+        <div className={`flex shrink-0 items-center gap-0.5 border-b border-line px-1.5 py-1 ${headerRight ? 'pt-safe' : ''}`}>
+          <button className="flex min-w-0 items-center gap-1 rounded px-1.5 py-1 font-bold active:bg-hover" onClick={(e) => listMenu.show(e.currentTarget)}>
+            <span className="truncate text-[19px]">{list.name}</span>
+            <ChevronDown size={17} className="shrink-0" />
+          </button>
+          <div className="flex-1" />
+          {editing ? (
+            <button className="btn h-9 px-3 font-semibold text-accent" onClick={() => setEditing(false)}>
+              Done
+            </button>
+          ) : (
+            <>
+              {headerRight}
+              <button className="icon-btn h-9 w-9" onClick={addSymbols} title="Add symbol" aria-label="Add symbol">
+                <Plus size={21} />
+              </button>
+              <button className="icon-btn h-9 w-9" onClick={(e) => listMenu.show(e.currentTarget)} title="More" aria-label="Watchlist menu">
+                <MoreHorizontal size={20} />
+              </button>
+            </>
+          )}
+        </div>
+      ) : (
       <div className={`flex shrink-0 items-center gap-1 ${page ? 'px-3 py-2' : 'px-2 py-1.5'} border-b border-line`}>
         <button className="flex min-w-0 items-center gap-1 rounded px-1.5 py-1 font-semibold hover:bg-hover" onClick={(e) => listMenu.show(e.currentTarget)}>
           <span className={`truncate ${page ? 'text-lg' : ''}`}>{list.name}</span>
@@ -322,6 +392,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
           <MoreHorizontal size={18} />
         </button>
       </div>
+      )}
       {(filterOpen || flagFilter) && (
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line bg-panel2/40 px-2.5 py-1.5">
           <input
@@ -366,7 +437,23 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
           {cols.marketCap && <SortHead k="marketCap">Mkt cap</SortHead>}
         </div>
       ) : (
-        <div className="no-scrollbar flex shrink-0 gap-1.5 overflow-x-auto border-b border-line px-3 py-2 text-xs">
+        <div className={`no-scrollbar flex shrink-0 gap-1.5 overflow-x-auto border-b border-line text-xs ${compactHeader ? 'px-2 py-1.5' : 'px-3 py-2'}`}>
+          {compactHeader && (
+            <button
+              className={`chip shrink-0 !px-2.5 ${filterOpen || filterText || flagFilter ? 'active' : ''}`}
+              title="Filter this list"
+              aria-label="Filter this list"
+              onClick={() => {
+                if (filterOpen) {
+                  setFilterOpen(false);
+                  setFilterText('');
+                  setFlagFilter(null);
+                } else setFilterOpen(true);
+              }}
+            >
+              <Search size={13} />
+            </button>
+          )}
           <button className={`chip ${settings.showSparklines ? 'active' : ''}`} onClick={() => settings.set({ showSparklines: !settings.showSparklines })}>
             <LineChart size={13} /> Day chart
           </button>
@@ -513,7 +600,11 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
         )}
       </div>
       <Menu {...listMenu} items={listItems} minWidth={240} />
-      <Menu {...rowMenu} items={rowMenu.data ? rowMenuItems(rowMenu.data.symbol, rowMenu.data.index) : []} />
+      <Menu
+        {...rowMenu}
+        title={rowMenu.data ? <RowMenuTitle symbol={rowMenu.data.symbol} /> : undefined}
+        items={rowMenu.data ? rowMenuItems(rowMenu.data.symbol, rowMenu.data.index) : []}
+      />
       <Menu
         {...sectionMenu}
         items={
@@ -526,6 +617,18 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
         }
       />
     </div>
+  );
+}
+
+function RowMenuTitle({ symbol }: { symbol: string }) {
+  const q = useQuoteStore((st) => st.quotes[symbol]);
+  return (
+    <span className="flex items-center gap-2">
+      <SymbolLogo symbol={symbol} size={22} />
+      <span>{displaySymbol(symbol)}</span>
+      <span className="truncate text-sm font-normal text-muted">{friendlyName(symbol) ?? q?.shortName ?? q?.name}</span>
+      <span className={`tabular ml-auto text-sm ${changeClass(q?.changePercent)}`}>{fmtPct(q?.changePercent)}</span>
+    </span>
   );
 }
 
@@ -632,10 +735,20 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
       setSwipe(s.dx);
     }
   };
-  const onTouchEnd = () => {
+  const onTouchEnd = (e: React.TouchEvent) => {
     const s = touch.current;
     if (!s) return;
     clearTimeout(s.timer);
+    if (s.long) {
+      // The menu opened under the finger: stop the release from "tapping" whichever item is now there.
+      e.preventDefault();
+      const swallow = (ev: Event) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+      };
+      window.addEventListener('click', swallow, true);
+      setTimeout(() => window.removeEventListener('click', swallow, true), 450);
+    }
     if (s.locked === 'h') {
       if (s.dx < -120) {
         setSwipe(0);
@@ -657,7 +770,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
           </button>
         )}
         <div
-          className={`relative flex select-none items-center gap-3 bg-panel px-3 py-2.5 active:bg-hover ${p.active ? 'bg-hover' : ''}`}
+          className={`relative flex select-none items-center gap-2.5 bg-panel px-3 py-2 active:bg-hover ${p.active ? 'bg-hover' : ''}`}
           style={{ transform: `translateX(${swipe}px)`, transition: touch.current ? 'none' : 'transform 0.15s' }}
           onTouchStart={onTouchStart}
           onTouchMove={onTouchMove}
@@ -674,15 +787,15 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
               <MinusCircle size={22} />
             </button>
           )}
-          <SymbolLogo symbol={p.symbol} size={36} />
+          <SymbolLogo symbol={p.symbol} size={32} />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[15px] font-semibold">{displaySymbol(p.symbol)}</div>
+            <div className="truncate text-[15px] font-semibold leading-tight">{displaySymbol(p.symbol)}</div>
             <div className="truncate text-xs text-muted">{friendlyName(p.symbol) ?? q?.shortName ?? q?.name ?? ''}</div>
           </div>
-          {p.showSpark && !p.editing && <Sparkline symbol={p.symbol} range={p.sparkRange} width={72} height={34} livePrice={p.sparkRange === '1d' ? q?.price : undefined} />}
+          {p.showSpark && !p.editing && <Sparkline symbol={p.symbol} range={p.sparkRange} width={64} height={30} livePrice={p.sparkRange === '1d' ? q?.price : undefined} />}
           {!p.editing ? (
-            <div className="flex w-[104px] shrink-0 flex-col items-end gap-1">
-              <span key={flashKey} className={`tabular rounded px-1 text-[15px] font-semibold ${flashCls}`}>
+            <div className="flex w-[100px] shrink-0 flex-col items-end gap-0.5">
+              <span key={flashKey} className={`tabular rounded px-1 text-[15px] font-semibold leading-tight ${flashCls}`}>
                 {fmtPrice(q?.price, hint)}
               </span>
               <button

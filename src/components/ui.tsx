@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 import { useIsMobile } from '../hooks/common';
 import { uid } from '../lib/format';
 
@@ -75,8 +75,14 @@ export interface MenuItem {
   header?: boolean;
   disabled?: boolean;
   right?: ReactNode;
+  /** Free-form row (e.g. a color swatch picker); receives `close` to dismiss the menu. */
+  render?: (close: () => void) => ReactNode;
 }
 
+/**
+ * Anchored popover on desktop; on phones it becomes a bottom sheet (large touch targets, thumb reach,
+ * and the backdrop swallows the dismissing tap so nothing underneath is activated by accident).
+ */
 export function Popover({
   anchor,
   open,
@@ -84,6 +90,8 @@ export function Popover({
   children,
   align = 'left',
   className = '',
+  title,
+  sheet = true,
 }: {
   anchor: { x: number; y: number } | HTMLElement | null;
   open: boolean;
@@ -91,11 +99,16 @@ export function Popover({
   children: ReactNode;
   align?: 'left' | 'right';
   className?: string;
+  title?: ReactNode;
+  /** Set false to keep the anchored popover on phones too. */
+  sheet?: boolean;
 }) {
+  const mobile = useIsMobile();
+  const asSheet = mobile && sheet;
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   useLayoutEffect(() => {
-    if (!open || !anchor || !ref.current) return;
+    if (!open || asSheet || !anchor || !ref.current) return;
     const el = ref.current.getBoundingClientRect();
     let left: number, top: number;
     if (anchor instanceof HTMLElement) {
@@ -110,24 +123,37 @@ export function Popover({
     }
     left = Math.max(8, Math.min(left, innerWidth - el.width - 8));
     setPos({ left, top });
-  }, [open, anchor, align]);
+  }, [open, anchor, align, asSheet]);
   useEffect(() => {
     if (!open) return;
     const down = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node) && !(anchor instanceof HTMLElement && anchor.contains(e.target as Node))) onClose();
     };
     const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('pointerdown', down, true);
+    if (!asSheet) window.addEventListener('pointerdown', down, true);
     window.addEventListener('keydown', key);
     return () => {
       window.removeEventListener('pointerdown', down, true);
       window.removeEventListener('keydown', key);
     };
-  }, [open, onClose, anchor]);
+  }, [open, onClose, anchor, asSheet]);
   useEffect(() => {
     if (!open) setPos(null);
   }, [open]);
   if (!open) return null;
+  if (asSheet)
+    return createPortal(
+      <div className="fixed inset-0 z-[60] flex items-end bg-black/50" onClick={(e) => e.target === e.currentTarget && onClose()}>
+        <div ref={ref} className={`animate-slide-up pb-safe max-h-[82dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl bg-panel text-[15px] text-fg shadow-2xl [&>*]:!w-full ${className}`}>
+          <div className="sticky top-0 z-[1] bg-panel pb-1 pt-2">
+            <div className="mx-auto h-1 w-10 rounded-full bg-line" />
+            {title && <div className="truncate px-4 pt-2 text-[15px] font-semibold">{title}</div>}
+          </div>
+          {children}
+        </div>
+      </div>,
+      document.body,
+    );
   return createPortal(
     <div
       ref={ref}
@@ -147,22 +173,26 @@ export function Menu(props: {
   items: MenuItem[];
   align?: 'left' | 'right';
   minWidth?: number;
+  title?: ReactNode;
 }) {
+  const mobile = useIsMobile();
   return (
     <Popover {...props}>
-      <div style={{ minWidth: props.minWidth ?? 200 }}>
+      <div style={{ minWidth: mobile ? undefined : (props.minWidth ?? 200) }} className={mobile ? 'pb-2' : ''}>
         {props.items.map((it, i) =>
           it.divider ? (
             <div key={i} className="my-1 border-t border-line" />
+          ) : it.render ? (
+            <div key={i}>{it.render(props.onClose)}</div>
           ) : it.header ? (
-            <div key={i} className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted">
+            <div key={i} className={`pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted ${mobile ? 'px-4' : 'px-3'}`}>
               {it.label}
             </div>
           ) : (
             <button
               key={i}
               disabled={it.disabled}
-              className={`flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-hover ${it.danger ? 'text-down' : ''} ${
+              className={`flex w-full items-center gap-2.5 text-left hover:bg-hover active:bg-hover ${mobile ? 'min-h-[46px] px-4 py-2.5' : 'px-3 py-2'} ${it.danger ? 'text-down' : ''} ${
                 it.checked ? 'text-accent' : ''
               }`}
               onClick={() => {
@@ -173,6 +203,7 @@ export function Menu(props: {
               {it.icon && <span className="flex w-5 justify-center text-muted">{it.icon}</span>}
               <span className="flex-1">{it.label}</span>
               {it.right && <span className="text-xs text-muted">{it.right}</span>}
+              {mobile && it.checked && <Check size={17} className="shrink-0 text-accent" />}
             </button>
           ),
         )}
