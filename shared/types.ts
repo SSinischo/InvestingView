@@ -56,6 +56,11 @@ export interface Quote {
   delay?: number; // minutes
   priceHint?: number;
   firstTradeDate?: number; // ms
+  // Funds (screener rows)
+  netAssets?: number;
+  ytdReturn?: number; // %
+  threeMonthReturn?: number; // %
+  expenseRatio?: number; // %
 }
 
 /** Streaming tick (subset of quote fields). */
@@ -128,6 +133,8 @@ export interface ScreenerRequest {
   quoteType?: 'EQUITY' | 'ETF' | 'MUTUALFUND' | 'CRYPTOCURRENCY' | 'INDEX' | 'FUTURE';
   region?: string;
   filters: ScreenerFilter[];
+  /** How the filters combine: all must match (default) or any one. Region always applies. */
+  logic?: 'and' | 'or';
   sortField?: string;
   sortType?: 'ASC' | 'DESC';
   offset?: number;

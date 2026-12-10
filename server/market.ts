@@ -79,6 +79,10 @@ export function normQuote(q: any): Quote {
     delay: /real\s?time/i.test(q.quoteSourceName ?? '') ? 0 : num(q.exchangeDataDelayedBy),
     priceHint: num(q.priceHint),
     firstTradeDate: num(q.firstTradeDateMilliseconds),
+    netAssets: num(q.netAssets),
+    ytdReturn: num(q.ytdReturn),
+    threeMonthReturn: num(q.trailingThreeMonthReturns),
+    expenseRatio: num(q.netExpenseRatio),
   };
 }
 
@@ -573,16 +577,20 @@ export async function runScreener(req: ScreenerRequest): Promise<ScreenerRespons
   const region = (req.region ?? 'us').toLowerCase();
   if (region !== 'any' && quoteType !== 'CRYPTOCURRENCY') operands.push({ operator: 'eq', operands: ['region', region] });
   if (quoteType === 'CRYPTOCURRENCY') operands.push({ operator: 'eq', operands: ['exchange', 'CCC'] });
+  const conds: any[] = [];
   for (const f of req.filters ?? []) {
     if (f.op === 'in' && Array.isArray(f.value)) {
       if (!f.value.length) continue;
-      operands.push({ operator: 'or', operands: f.value.map((v) => ({ operator: 'eq', operands: [f.field, v] })) });
+      conds.push({ operator: 'or', operands: f.value.map((v) => ({ operator: 'eq', operands: [f.field, v] })) });
     } else if (f.op === 'btwn' && Array.isArray(f.value)) {
-      operands.push({ operator: 'btwn', operands: [f.field, f.value[0], f.value[1]] });
+      conds.push({ operator: 'btwn', operands: [f.field, f.value[0], f.value[1]] });
     } else {
-      operands.push({ operator: f.op, operands: [f.field, f.value] });
+      conds.push({ operator: f.op, operands: [f.field, f.value] });
     }
   }
+  // "Match any" ORs the user's filters together; the region and asset scope above still apply to every row.
+  if (req.logic === 'or' && conds.length > 1) operands.push({ operator: 'or', operands: conds });
+  else operands.push(...conds);
   const body = {
     size: Math.min(Math.max(req.size ?? 100, 1), 250),
     offset: Math.max(req.offset ?? 0, 0),
