@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Cloud, Download, LogOut, RefreshCw, Upload } from 'lucide-react';
-import { useAuth } from '../store/sync';
+import { accountIdKind, minPasswordLength, useAuth } from '../store/sync';
 import { useSettings, type Theme } from '../store/settings';
 import { Toggle, toast, confirmDialog } from '../components/ui';
 import { downloadFile, timeAgo } from '../lib/format';
@@ -63,8 +63,26 @@ function Account() {
           }
         }}
       >
-        <input className="input h-10 flex-1" placeholder="Username" autoComplete="username" value={u} onChange={(e) => setU(e.target.value)} />
-        <input className="input h-10 flex-1" placeholder="Password" type="password" autoComplete={mode === 'register' ? 'new-password' : 'current-password'} value={p} onChange={(e) => setP(e.target.value)} />
+        <input
+          className="input h-10 flex-1"
+          placeholder={accountIdKind === 'email' ? 'Email' : 'Username'}
+          type={accountIdKind === 'email' ? 'email' : 'text'}
+          autoComplete={accountIdKind === 'email' ? 'email' : 'username'}
+          autoCapitalize="none"
+          required
+          value={u}
+          onChange={(e) => setU(e.target.value)}
+        />
+        <input
+          className="input h-10 flex-1"
+          placeholder={mode === 'register' ? `Password (${minPasswordLength}+ characters)` : 'Password'}
+          type="password"
+          autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+          minLength={mode === 'register' ? minPasswordLength : undefined}
+          required
+          value={p}
+          onChange={(e) => setP(e.target.value)}
+        />
         <button className="btn-primary h-10" disabled={busy}>
           {mode === 'register' ? 'Create account' : 'Sign in'}
         </button>

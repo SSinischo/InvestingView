@@ -78,7 +78,7 @@ Platforms like Render, Railway and Fly.io work too: deploy the Dockerfile, mount
 [amplify.jsonc](./amplify.jsonc) deploys the app with Amplify's Node.js adapter. `npm run build` also bundles the API server into `build/server.cjs`, which Amplify runs for `/api`; everything else is served from `dist/`. Pushes to `main` deploy to production. Amplify Hosting has two limits to know about:
 
 - **No WebSockets on the server.** `/ws` is unavailable, so the browser connects to the live sources itself (Yahoo and Coinbase by default; see [Browser-direct sources](#browser-direct-sources)) and refreshes the other quote fields over `/api/quote`. If every source is unreachable, quotes refresh every 5 seconds.
-- **No persistent disk.** The server falls back to a temporary folder, so accounts and cross-device sync don't survive restarts there. Use Docker or another host with a volume if you need them.
+- **Accounts and sync use Amplify's backend.** Amplify has no persistent disk for the server's SQLite file, so on Amplify builds (which set `AMPLIFY_BACKEND_URL`) the browser signs in with Amplify's managed email-and-password sign-in and syncs to the `user_state` table in Amplify's Postgres, where row level security limits each user to their own rows ([migrations/](./migrations)). Sign-up is open to anyone who finds the site; each account only ever sees its own data. To make it invite-only once your account exists, add `"disableSignUp": true` to `emailAndPassword` in `amplify.jsonc` and push. Each environment (`preview`, `production`) has its own users and data. Self-hosted installs (npm start, Docker) keep the server's own username accounts.
 
 ### Privacy and security
 

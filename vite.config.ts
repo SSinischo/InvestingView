@@ -4,6 +4,12 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // Amplify sets these for builds of an app with a backend (accounts and sync); both are safe in browser code.
+  // Unset (npm start, Docker), the app uses this server's own accounts instead.
+  define: {
+    'import.meta.env.AMPLIFY_BACKEND_URL': JSON.stringify(process.env.AMPLIFY_BACKEND_URL ?? ''),
+    'import.meta.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY': JSON.stringify(process.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY ?? ''),
+  },
   server: {
     port: Number(process.env.VITE_PORT ?? 5173),
     host: true,

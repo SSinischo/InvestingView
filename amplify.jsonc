@@ -1,6 +1,7 @@
 // AWS Amplify Gen 3 hosting (app "investingview", stocks.sinischo.com).
 // The Node.js adapter runs the bundled Express API (build/server.cjs) for /api and serves the Vite build from dist/.
-// Amplify has no WebSockets, so /ws is unavailable there and the client refreshes quotes over /api/quote instead.
+// Note: `aws amplifygen3 local backend add` / `local init` rewrite this file and drop "routes" and these comments.
+// Amplify has no WebSockets, so /ws is unavailable there; the browser connects to the live sources itself (src/lib/feeds.ts).
 {
   "name": "investingview",
   "deploy": {
@@ -27,5 +28,17 @@
     "/settings": { "to": "/index.html" },
     "/more": { "to": "/index.html" }
   },
-  "spa_fallback": "/index.html"
+  "spa_fallback": "/index.html",
+  "env": {
+    "production": {},
+    "preview": {}
+  },
+  // Managed Postgres with sign-in: accounts and cross-device sync (migrations/). Each environment has its own
+  // database and users. The site's own domains are trusted by its backend without a trustedOrigins entry.
+  "backend": {
+    "auth": {
+      "appName": "StockView",
+      "emailAndPassword": { "enabled": true }
+    }
+  }
 }
