@@ -7,7 +7,7 @@ import { fetchNews, fetchSpark } from '../lib/api';
 import { changeClass, displaySymbol, fmtCompact, fmtNum, fmtPct, fmtPrice, fmtChange, isNum, timeAgo, typeLabel } from '../lib/format';
 import { SymbolLogo } from './SymbolLogo';
 import { Watchlist } from './Watchlist';
-import { useAlerts, CONDITION_LABELS } from '../store/alerts';
+import { useAlerts, CONDITION_LABELS, type PriceAlert } from '../store/alerts';
 import { openAlertDialog } from './AlertDialog';
 import { useDrawings } from '../store/drawings';
 import { TOOL_MAP } from './chart/drawingTools';
@@ -187,42 +187,72 @@ export function SymbolDetails({ symbol }: { symbol: string }) {
   );
 }
 
-export function AlertsPanel({ symbol }: { symbol?: string }) {
-  const { alerts, log, update, remove, clearLog } = useAlerts();
+/** How far the live price is from an alert's trigger level (price-level conditions only). */
+function alertDistance(a: PriceAlert, price?: number): string | null {
+  if (!isNum(price) || !price) return null;
+  if (['pct_up', 'pct_down', 'volume_above'].includes(a.condition)) return null;
+  const levels = a.value2 !== undefined ? [a.value, a.value2] : [a.value];
+  const nearest = levels.reduce((b, l) => (Math.abs(l - price) < Math.abs(b - price) ? l : b), levels[0]);
+  const pct = ((nearest - price) / price) * 100;
+  return `${pct >= 0 ? '+' : ''}${pct.toFixed(Math.abs(pct) < 1 ? 2 : 1)}% away`;
+}
+
+function AlertRow({ a }: { a: PriceAlert }) {
+  const { update, remove } = useAlerts.getState();
+  const q = useQuote(a.symbol);
+  const dist = a.active ? alertDistance(a, q?.price) : null;
+  const fmtV = (x: number) => (a.condition === 'volume_above' ? fmtCompact(x) : a.condition.startsWith('pct') ? `${x}%` : fmtPrice(x, q?.priceHint));
+  return (
+    <div className={`group flex items-center gap-2.5 border-b border-line px-3 py-2 text-[13px] ${a.active ? '' : 'opacity-60'}`}>
+      <SymbolLogo symbol={a.symbol} size={26} />
+      <button className="min-w-0 flex-1 text-left" onClick={() => openAlertDialog({ symbol: a.symbol, editId: a.id })}>
+        <div className="flex items-baseline gap-1.5">
+          <span className="font-semibold">{displaySymbol(a.symbol)}</span>
+          <span className="tabular text-xs text-muted">{fmtPrice(q?.price, q?.priceHint)}</span>
+          {dist && <span className="tabular text-[11px] text-accent">{dist}</span>}
+        </div>
+        <div className="truncate text-xs text-muted">
+          {CONDITION_LABELS[a.condition]} {fmtV(a.value)}
+          {a.value2 !== undefined ? ` – ${fmtV(a.value2)}` : ''} · {a.trigger === 'once' ? 'Once' : 'Every time'}
+          {a.message ? ` · ${a.message}` : ''}
+        </div>
+      </button>
+      <button
+        className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${a.active ? 'bg-up/15 text-up' : 'bg-panel2 text-muted'}`}
+        title={a.active ? 'Active — tap to pause' : 'Paused — tap to resume'}
+        onClick={() => update(a.id, { active: !a.active })}
+      >
+        {a.active ? 'Active' : 'Paused'}
+      </button>
+      <button className="icon-btn h-8 w-8 shrink-0 text-muted md:opacity-60 md:group-hover:opacity-100" aria-label="Delete alert" title="Delete alert" onClick={() => remove(a.id)}>
+        <Trash2 size={15} />
+      </button>
+    </div>
+  );
+}
+
+export function AlertsPanel({ symbol, hideHeader }: { symbol?: string; hideHeader?: boolean }) {
+  const { alerts, log, clearLog } = useAlerts();
+  const nav = useNavigate();
   const [tab, setTab] = useState<'alerts' | 'log'>('alerts');
+  const sorted = [...alerts].sort((x, y) => Number(y.active) - Number(x.active) || x.symbol.localeCompare(y.symbol));
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between px-3 py-2">
-        <span className="font-semibold">Alerts</span>
-        <button className="btn-outline h-7 text-xs" onClick={() => openAlertDialog({ symbol: symbol ?? 'AAPL' })}>
-          + Create
-        </button>
-      </div>
+      {!hideHeader && (
+        <div className="flex items-center justify-between px-3 py-2">
+          <span className="font-semibold">Alerts</span>
+          <button className="btn-outline h-7 text-xs" onClick={() => openAlertDialog({ symbol: symbol ?? 'AAPL' })}>
+            + Create
+          </button>
+        </div>
+      )}
       <Tabs className="px-1" value={tab} onChange={setTab} tabs={[{ id: 'alerts', label: `Alerts (${alerts.length})` }, { id: 'log', label: `Log (${log.length})` }]} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         {tab === 'alerts' &&
           (alerts.length ? (
-            alerts.map((a) => (
-              <div key={a.id} className="group flex items-center gap-2 border-b border-line px-3 py-2 text-[13px]">
-                <button
-                  className={`h-2.5 w-2.5 shrink-0 rounded-full ${a.active ? 'bg-up' : 'bg-muted'}`}
-                  title={a.active ? 'Active — click to pause' : 'Paused — click to resume'}
-                  onClick={() => update(a.id, { active: !a.active })}
-                />
-                <button className="min-w-0 flex-1 text-left" onClick={() => openAlertDialog({ symbol: a.symbol, editId: a.id })}>
-                  <div className="font-medium">{displaySymbol(a.symbol)}</div>
-                  <div className="truncate text-xs text-muted">
-                    {CONDITION_LABELS[a.condition]} {a.value}
-                    {a.value2 !== undefined ? ` – ${a.value2}` : ''} · {a.trigger === 'once' ? 'Once' : 'Every time'}
-                  </div>
-                </button>
-                <button className="icon-btn h-7 opacity-60 group-hover:opacity-100" onClick={() => remove(a.id)}>
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            ))
+            sorted.map((a) => <AlertRow key={a.id} a={a} />)
           ) : (
-            <Empty>No alerts. Alerts have no limits here — create as many as you like.</Empty>
+            <Empty>No alerts yet. Create one from any chart, symbol page or watchlist row — there is no limit.</Empty>
           ))}
         {tab === 'log' && (
           <>
@@ -232,7 +262,7 @@ export function AlertsPanel({ symbol }: { symbol?: string }) {
               </button>
             )}
             {log.map((l) => (
-              <div key={l.id} className="border-b border-line px-3 py-2 text-[13px]">
+              <button key={l.id} className="block w-full border-b border-line px-3 py-2 text-left text-[13px] hover:bg-hover" onClick={() => nav(`/symbol/${encodeURIComponent(l.symbol)}`)}>
                 <div className="flex justify-between">
                   <span className="font-medium">{displaySymbol(l.symbol)}</span>
                   <span className="text-xs text-muted">{timeAgo(l.time)}</span>
@@ -240,7 +270,7 @@ export function AlertsPanel({ symbol }: { symbol?: string }) {
                 <div className="text-xs text-muted">
                   {l.message} @ {fmtPrice(l.price)}
                 </div>
-              </div>
+              </button>
             ))}
             {!log.length && <Empty>No alerts have fired yet.</Empty>}
           </>

@@ -8,6 +8,8 @@ import { useQuoteStore, useSubscribe } from '../lib/stream';
 import { displaySymbol, fmtCompact, fmtPct, fmtPrice, isNum } from '../lib/format';
 import type { HeatmapItem } from '../../shared/types';
 import { Tabs } from '../components/ui';
+import { PageHeader } from '../components/PageHeader';
+import { useIsMobile } from '../hooks/common';
 
 const ETF_GROUPS: Record<string, string[]> = {
   'US broad market': ['SPY', 'VOO', 'IVV', 'VTI', 'QQQ', 'DIA', 'IWM', 'RSP', 'MDY', 'IJR'],
@@ -59,6 +61,9 @@ export default function HeatmapPage() {
   const [sizeBy, setSizeBy] = useState<SizeBy>('cap');
   const [focusSector, setFocusSector] = useState<string | null>(null);
   const [hover, setHover] = useState<{ item: HeatmapItem; x: number; y: number } | null>(null);
+  // Phones: first tap selects a tile (details bar), second tap opens it, so tiny tiles aren't opened by accident.
+  const mobile = useIsMobile();
+  const [picked, setPicked] = useState<HeatmapItem | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
 
@@ -150,17 +155,14 @@ export default function HeatmapPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="pt-safe shrink-0 border-b border-line">
-        <div className="flex flex-wrap items-center gap-2 px-3 pt-2">
-          <h1 className="text-lg font-bold">Heatmaps</h1>
-          {data.loading && <Loader2 size={14} className="animate-spin text-muted" />}
-        </div>
+      <PageHeader title="Heatmaps" back right={data.loading ? <Loader2 size={15} className="mr-2 animate-spin text-muted" /> : undefined}>
         <Tabs
           className="px-1"
           value={source}
           onChange={(s) => {
             setSource(s);
             setFocusSector(null);
+            setPicked(null);
           }}
           tabs={[
             { id: 'stocks', label: 'Stocks' },
@@ -168,8 +170,8 @@ export default function HeatmapPage() {
             { id: 'crypto', label: 'Crypto' },
           ]}
         />
-        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-3 py-2 text-xs">
-          <span className="text-muted">Color:</span>
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-3 py-1.5 text-xs">
+          <span className="shrink-0 text-muted">Color</span>
           {(
             [
               ['day', 'Day change'],
@@ -177,11 +179,11 @@ export default function HeatmapPage() {
               ['hi52', 'From 52W high'],
             ] as const
           ).map(([k, l]) => (
-            <button key={k} className={`chip ${colorBy === k ? 'active' : ''}`} onClick={() => setColorBy(k)}>
+            <button key={k} className={`chip shrink-0 ${colorBy === k ? 'active' : ''}`} onClick={() => setColorBy(k)}>
               {l}
             </button>
           ))}
-          <span className="ml-2 text-muted">Size:</span>
+          <span className="ml-2 shrink-0 text-muted">Size</span>
           {(
             [
               ['cap', source === 'etfs' ? 'Assets' : 'Market cap'],
@@ -189,14 +191,14 @@ export default function HeatmapPage() {
               ['equal', 'Equal'],
             ] as const
           ).map(([k, l]) => (
-            <button key={k} className={`chip ${sizeBy === k ? 'active' : ''}`} onClick={() => setSizeBy(k)}>
+            <button key={k} className={`chip shrink-0 ${sizeBy === k ? 'active' : ''}`} onClick={() => setSizeBy(k)}>
               {l}
             </button>
           ))}
           {source === 'stocks' && (
             <>
-              <span className="ml-2 text-muted">Per sector:</span>
-              <select className="chip bg-panel" value={perSector} onChange={(e) => setPerSector(Number(e.target.value))}>
+              <span className="ml-2 shrink-0 text-muted">Per sector</span>
+              <select className="chip shrink-0 bg-panel" value={perSector} onChange={(e) => setPerSector(Number(e.target.value))}>
                 {[20, 40, 60, 100, 150, 250].map((n) => (
                   <option key={n} value={n}>
                     {n} ({n * 11} stocks)
@@ -206,12 +208,12 @@ export default function HeatmapPage() {
             </>
           )}
           {focusSector && (
-            <button className="chip active ml-2" onClick={() => setFocusSector(null)}>
+            <button className="chip active ml-2 shrink-0" onClick={() => setFocusSector(null)}>
               <ArrowLeft size={12} /> All sectors ({focusSector})
             </button>
           )}
         </div>
-      </div>
+      </PageHeader>
       <div ref={boxRef} className="relative min-h-0 flex-1 overflow-hidden bg-[#1e222d]" onMouseLeave={() => setHover(null)}>
         {layout?.children?.map((sector) => {
           const st = sectorStats.get(sector.data.name);
@@ -238,9 +240,9 @@ export default function HeatmapPage() {
                 return (
                   <button
                     key={it.symbol}
-                    className="absolute flex flex-col items-center justify-center overflow-hidden text-white transition-[filter] hover:brightness-125"
+                    className={`absolute flex flex-col items-center justify-center overflow-hidden text-white transition-[filter] hover:brightness-125 ${picked?.symbol === it.symbol ? 'z-[1] outline outline-2 outline-white' : ''}`}
                     style={{ left: leaf.x0, top: leaf.y0, width: w, height: h, background: heatColor(m, colorScale) }}
-                    onClick={() => nav(`/symbol/${encodeURIComponent(it.symbol)}`)}
+                    onClick={() => (mobile && picked?.symbol !== it.symbol ? setPicked(it) : nav(`/symbol/${encodeURIComponent(it.symbol)}`))}
                     onMouseMove={(e) => setHover({ item: it, x: e.clientX, y: e.clientY })}
                   >
                     {showText && (
@@ -263,11 +265,29 @@ export default function HeatmapPage() {
         })}
         {data.error && <div className="absolute inset-0 flex items-center justify-center text-sm text-white/70">{data.error}</div>}
       </div>
-      <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-t border-line px-3 py-1.5">
+      {mobile && picked && (
+        <button className="flex shrink-0 items-center gap-2.5 border-t border-line bg-panel2 px-3 py-2 text-left" onClick={() => nav(`/symbol/${encodeURIComponent(picked.symbol)}`)}>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-baseline gap-1.5">
+              <span className="font-semibold">{displaySymbol(picked.symbol)}</span>
+              <span className="truncate text-xs text-muted">{picked.name}</span>
+            </div>
+            <div className="text-[11px] text-muted">
+              {picked.sector} · {source === 'etfs' ? 'Assets' : 'Mkt cap'} {fmtCompact(picked.marketCap)}
+            </div>
+          </div>
+          <div className="tabular text-right leading-tight">
+            <div className="text-sm font-semibold">{fmtPrice(quotes[picked.symbol]?.price ?? picked.price)}</div>
+            <div className={`text-xs ${(metric(picked) ?? 0) >= 0 ? 'up' : 'down'}`}>{fmtPct(metric(picked))}</div>
+          </div>
+          <span className="text-sm font-semibold text-accent">Open ›</span>
+        </button>
+      )}
+      <div className="flex shrink-0 items-center justify-center gap-2 border-t border-line px-2 py-1.5 md:gap-3 md:px-3">
         {breadth.total > 0 && (
           <div className="flex items-center gap-2 text-[11px]">
             <span className="tabular font-medium text-up">▲ {breadth.up}</span>
-            <div className="flex h-2 w-24 overflow-hidden rounded-full bg-panel2">
+            <div className="flex h-2 w-12 overflow-hidden rounded-full bg-panel2 md:w-24">
               <div className="bg-up" style={{ width: `${(breadth.up / breadth.total) * 100}%` }} />
               <div className="bg-down" style={{ width: `${(breadth.down / breadth.total) * 100}%` }} />
             </div>
@@ -276,14 +296,14 @@ export default function HeatmapPage() {
         )}
         <div className="flex items-center gap-0">
           {STOPS.map(([v, c]) => (
-            <span key={v} className="px-2 py-0.5 text-[11px] text-white" style={{ background: c }}>
+            <span key={v} className="px-1 py-0.5 text-[10px] text-white md:px-2 md:text-[11px]" style={{ background: c }}>
               {v > 0 ? '+' : ''}
               {v * colorScale}%
             </span>
           ))}
         </div>
       </div>
-      {hover && (
+      {hover && !mobile && (
         <div className="pointer-events-none fixed z-50 w-56 rounded-lg border border-line bg-panel p-3 text-sm shadow-xl" style={{ left: Math.min(hover.x + 14, innerWidth - 240), top: Math.min(hover.y + 14, innerHeight - 140) }}>
           <div className="font-semibold">{displaySymbol(hover.item.symbol)}</div>
           <div className="truncate text-xs text-muted">{hover.item.name}</div>

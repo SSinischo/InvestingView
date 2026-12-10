@@ -171,6 +171,9 @@ const COLUMN_SETS: Record<string, ColId[]> = {
 
 const PAGE = 100;
 
+/** Phones show one value column: whatever the list is sorted by (price & change are always visible). */
+const MOBILE_SORTS: ColId[] = ['mcap', 'chg', 'vol', 'relvol', 'price', 'pe', 'dy', 'w52', 'hi52', 'sma200', 'eps'];
+
 function toFilters(vals: Record<string, FilterVal>, asset: Asset): ScreenerFilter[] {
   const out: ScreenerFilter[] = [];
   for (const [id, val] of Object.entries(vals)) {
@@ -310,9 +313,9 @@ export default function ScreenerPage() {
   return (
     <div className="flex h-full flex-col">
       <div className="pt-safe shrink-0 border-b border-line">
-        <div className="flex items-center gap-2 px-3 pt-2">
+        <div className="flex items-center gap-1 px-3 pt-1.5">
           <h1 className="text-lg font-bold">Screener</h1>
-          <button className="flex items-center gap-1 rounded px-2 py-1 text-sm text-muted hover:bg-hover" onClick={(e) => savedMenu.show(e.currentTarget)}>
+          <button className="flex min-w-0 items-center gap-1 rounded px-2 py-1 text-sm text-muted hover:bg-hover" onClick={(e) => savedMenu.show(e.currentTarget)}>
             {screens.screens.find((s) => s.id === savedId)?.name ?? 'Unsaved screen'} <ChevronDown size={14} />
           </button>
           <div className="flex-1" />
@@ -347,10 +350,10 @@ export default function ScreenerPage() {
             { id: 'PREDEFINED', label: 'Pre-built screens' },
           ]}
         />
-        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-3 py-2">
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-3 py-1.5">
           {asset === 'PREDEFINED' ? (
             PREDEFINED.map(([id, label]) => (
-              <button key={id} className={`chip ${predef === id ? 'active' : ''}`} onClick={() => setPredef(id)}>
+              <button key={id} className={`chip shrink-0 ${predef === id ? 'active' : ''}`} onClick={() => setPredef(id)}>
                 {label}
               </button>
             ))
@@ -358,7 +361,7 @@ export default function ScreenerPage() {
             <span className="text-xs text-muted">All cryptocurrencies priced in USD, sortable by any column</span>
           ) : (
             <>
-              <select className="chip bg-panel pr-1" value={region} onChange={(e) => setRegion(e.target.value)}>
+              <select className="chip shrink-0 bg-panel pr-1" value={region} onChange={(e) => setRegion(e.target.value)}>
                 {REGIONS.map(([v, l]) => (
                   <option key={v} value={v}>
                     {l}
@@ -368,7 +371,7 @@ export default function ScreenerPage() {
               {activeFields
                 .filter((f) => filters[f.id] !== undefined)
                 .map((f) => (
-                  <span key={f.id} className="chip active">
+                  <span key={f.id} className="chip active shrink-0">
                     <button onClick={(e) => setEditing({ id: f.id, el: e.currentTarget.parentElement as HTMLElement })}>
                       {f.label}: {describe(f, filters[f.id])}
                     </button>
@@ -377,7 +380,7 @@ export default function ScreenerPage() {
                     </button>
                   </span>
                 ))}
-              <button className="chip" onClick={(e) => addMenu.show(e.currentTarget)}>
+              <button className="chip shrink-0" onClick={(e) => addMenu.show(e.currentTarget)}>
                 <Plus size={13} /> Filter
               </button>
               {Object.keys(filters).length > 0 && (
@@ -388,16 +391,28 @@ export default function ScreenerPage() {
             </>
           )}
         </div>
-        <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-3 pb-2">
-          {Object.keys(COLUMN_SETS).map((k) => (
+        <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-3 pb-1.5">
+          {mobile && <span className="shrink-0 text-xs text-muted">Sort</span>}
+          {mobile &&
+            MOBILE_SORTS.filter((c) => !(asset === 'CRYPTO' && ['pe', 'dy', 'eps', 'sma200'].includes(c))).map((c) => (
+              <button
+                key={c}
+                className={`shrink-0 whitespace-nowrap rounded px-2 py-1 text-xs font-medium ${sort.col === c ? 'bg-accent/15 text-accent' : 'text-muted'}`}
+                onClick={() => setSort((st) => ({ col: c, dir: st.col === c && st.dir === 'DESC' ? 'ASC' : 'DESC' }))}
+              >
+                {asset === 'ETF' && c === 'mcap' ? 'Net assets' : COLS[c].label}
+                {sort.col === c ? (sort.dir === 'DESC' ? ' ↓' : ' ↑') : ''}
+              </button>
+            ))}
+          {!mobile && Object.keys(COLUMN_SETS).map((k) => (
             <button key={k} className={`rounded px-2 py-1 text-xs font-medium ${colSet === k ? 'bg-hover text-fg' : 'text-muted hover:text-fg'}`} onClick={() => setColSet(k)}>
               {k}
             </button>
           ))}
           <span className="flex-1" />
-          <span className="whitespace-nowrap text-xs text-muted">
+          <span className="shrink-0 whitespace-nowrap pl-2 text-xs text-muted">
             {loading && <Loader2 size={12} className="mr-1 inline animate-spin" />}
-            {fmtNum(total, 0)} matches
+            {fmtNum(total, 0)} {mobile ? '' : 'matches'}
           </span>
         </div>
       </div>
@@ -406,32 +421,20 @@ export default function ScreenerPage() {
         {error && <div className="m-3 rounded bg-down/10 p-3 text-sm text-down">{error}</div>}
         {mobile ? (
           <div>
-            <div className="no-scrollbar flex gap-1 overflow-x-auto border-b border-line px-3 py-1.5 text-xs">
-              <span className="py-1 text-muted">Sort:</span>
-              {cols.map((c) => (
-                <button
-                  key={c.id}
-                  className={`rounded px-2 py-1 ${sort.col === c.id ? 'bg-accent/15 text-accent' : 'text-muted'}`}
-                  onClick={() => setSort((s) => ({ col: c.id, dir: s.col === c.id && s.dir === 'DESC' ? 'ASC' : 'DESC' }))}
-                >
-                  {c.label} {sort.col === c.id ? (sort.dir === 'DESC' ? '↓' : '↑') : ''}
-                </button>
-              ))}
-            </div>
             {display.map((q) => {
-              const second = cols.find((c) => c.id !== 'price' && c.id !== 'chg') ?? cols[0];
+              const second = COLS[sort.col === 'price' || sort.col === 'chg' ? 'vol' : sort.col];
               return (
-                <button key={q.symbol} className="flex w-full items-center gap-3 border-b border-line px-3 py-2.5 text-left active:bg-hover" onClick={() => nav(`/symbol/${encodeURIComponent(q.symbol)}`)}>
-                  <SymbolLogo symbol={q.symbol} size={32} />
+                <button key={q.symbol} className="flex w-full items-center gap-2.5 border-b border-line px-3 py-2 text-left active:bg-hover" onClick={() => nav(`/symbol/${encodeURIComponent(q.symbol)}`)}>
+                  <SymbolLogo symbol={q.symbol} size={28} />
                   <div className="min-w-0 flex-1">
-                    <div className="text-[14px] font-semibold">{displaySymbol(q.symbol)}</div>
+                    <div className="text-[14px] font-semibold leading-tight">{displaySymbol(q.symbol)}</div>
                     <div className="truncate text-xs text-muted">{q.shortName ?? q.name}</div>
                   </div>
-                  <div className="text-right text-xs text-muted">
-                    <div>{second.label}</div>
+                  <div className="w-[72px] shrink-0 text-right text-[11px] leading-tight text-muted">
+                    <div className="truncate">{asset === 'ETF' && second.id === 'mcap' ? 'Net assets' : second.label}</div>
                     <div className={`tabular text-[13px] text-fg ${second.cls?.(n(second.get(q))) ?? ''}`}>{second.fmt(second.get(q), q)}</div>
                   </div>
-                  <div className="w-24 text-right">
+                  <div className="w-[84px] shrink-0 text-right leading-tight">
                     <div className="tabular text-[14px] font-medium">{fmtPrice(q.price, q.priceHint)}</div>
                     <div className={`tabular text-[12px] ${changeClass(q.changePercent)}`}>{fmtPct(q.changePercent)}</div>
                   </div>
@@ -489,6 +492,7 @@ export default function ScreenerPage() {
 
       <Menu
         {...addMenu}
+        title="Add filter"
         items={activeFields
           .filter((f) => filters[f.id] === undefined)
           .map((f) => ({
@@ -541,9 +545,9 @@ function FilterEditor({ def, anchor, value, onChange, onClose }: { def: FieldDef
   const [max, setMax] = useState(isNum(range.max) ? String(range.max) : '');
   const multi = Array.isArray(value) ? value : [];
   return (
-    <Popover anchor={anchor} open onClose={onClose}>
-      <div className="w-64 p-3">
-        <div className="mb-2 text-sm font-semibold">{def.label}</div>
+    <Popover anchor={anchor} open onClose={onClose} title={def.label}>
+      <div className="w-64 p-3 pt-1 md:pt-3">
+        <div className="mb-2 hidden text-sm font-semibold md:block">{def.label}</div>
         {def.kind === 'multi' ? (
           <div className="max-h-72 space-y-1 overflow-auto">
             {def.options!.map((o) => (

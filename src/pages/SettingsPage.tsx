@@ -6,11 +6,12 @@ import { Toggle, toast, confirmDialog } from '../components/ui';
 import { useAsync } from '../hooks/common';
 import { api } from '../lib/api';
 import { downloadFile, timeAgo } from '../lib/format';
+import { PageHeader } from '../components/PageHeader';
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="mb-4 rounded-lg border border-line p-4">
-      <h2 className="mb-2 font-semibold">{title}</h2>
+    <section className="mb-3 rounded-lg border border-line p-3 md:mb-4 md:p-4">
+      <h2 className="mb-1.5 font-semibold">{title}</h2>
       {children}
     </section>
   );
@@ -113,9 +114,10 @@ export default function SettingsPage() {
       location.reload();
     });
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="pt-safe mx-auto max-w-3xl p-3 md:p-6">
-        <h1 className="mb-4 text-xl font-bold">Settings</h1>
+    <div className="flex h-full flex-col">
+      <PageHeader title="Settings" back />
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div className="mx-auto max-w-3xl p-3 md:p-6">
         <Account />
         <Card title="Appearance">
           <div className="mb-2 flex gap-2">
@@ -229,6 +231,7 @@ export default function SettingsPage() {
         <p className="pb-8 text-center text-xs text-muted">
           StockView · charts powered by TradingView Lightweight Charts™ · data from Yahoo Finance. Not investment advice.
         </p>
+      </div>
       </div>
     </div>
   );

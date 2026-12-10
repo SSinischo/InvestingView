@@ -7,6 +7,8 @@ import { useQuote, useQuoteStore } from '../lib/stream';
 import { changeClass, displaySymbol, fmtNum, fmtPct, fmtPrice, timeAgo } from '../lib/format';
 import { SymbolLogo } from '../components/SymbolLogo';
 import { Tabs, Empty, confirmDialog, promptText } from '../components/ui';
+import { PageHeader } from '../components/PageHeader';
+import { useIsMobile } from '../hooks/common';
 import { openOrderTicket } from '../components/OrderTicket';
 import { resolvedDark, useSettings } from '../store/settings';
 
@@ -43,13 +45,14 @@ function EquityChart() {
     chart.timeScale().fitContent();
     return () => chart.remove();
   }, [history, start, dark]);
-  if (history.length < 2) return <div className="flex h-40 items-center justify-center text-sm text-muted">Equity history appears after your first trades.</div>;
-  return <div ref={ref} className="h-48 w-full" />;
+  if (history.length < 2) return <div className="flex h-14 items-center justify-center text-xs text-muted">Your equity curve appears here after your first trades.</div>;
+  return <div ref={ref} className="h-40 w-full md:h-48" />;
 }
 
 export default function PortfolioPage() {
   const paper = usePaper();
   const nav = useNavigate();
+  const mobile = useIsMobile();
   const [tab, setTab] = useState<'positions' | 'working' | 'history'>('positions');
   useQuoteStore((s) => s.quotes); // re-render on price changes for live P&L
   const equity = equityOf(paper);
@@ -60,27 +63,30 @@ export default function PortfolioPage() {
   const history = paper.orders.filter((o) => o.status !== 'open');
   const total = equity - paper.startingCash;
 
+  const resetAccount = async () => {
+    const v = await promptText('Reset account — starting balance ($)', String(paper.startingCash));
+    if (v && Number(v) > 0 && (await confirmDialog('Reset the paper account? All positions and orders will be cleared.'))) paper.reset(Number(v));
+  };
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="pt-safe mx-auto max-w-6xl p-3 md:p-6">
-        <div className="mb-4 flex flex-wrap items-center gap-2">
-          <h1 className="text-xl font-bold">Paper Trading</h1>
-          <span className="rounded bg-panel2 px-2 py-0.5 text-xs text-muted">Simulated account · no limits</span>
-          <div className="flex-1" />
-          <button className="btn-primary" onClick={() => openOrderTicket({ symbol: positions[0]?.symbol ?? 'AAPL' })}>
-            <Plus size={16} /> New order
-          </button>
-          <button
-            className="btn-outline"
-            onClick={async () => {
-              const v = await promptText('Reset account — starting balance ($)', String(paper.startingCash));
-              if (v && Number(v) > 0 && (await confirmDialog('Reset the paper account? All positions and orders will be cleared.'))) paper.reset(Number(v));
-            }}
-          >
-            <RotateCcw size={15} /> Reset
-          </button>
-        </div>
-        <div className="grid grid-cols-2 gap-2 md:grid-cols-6">
+    <div className="flex h-full flex-col">
+      <PageHeader
+        title="Paper Trading"
+        sub="Simulated account · no limits"
+        back
+        right={
+          <>
+            <button className="btn-primary h-8 px-2.5" onClick={() => openOrderTicket({ symbol: positions[0]?.symbol ?? 'AAPL' })}>
+              <Plus size={16} /> Order
+            </button>
+            <button className="icon-btn h-8 w-8" title="Reset account" aria-label="Reset account" onClick={resetAccount}>
+              <RotateCcw size={16} />
+            </button>
+          </>
+        }
+      />
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div className="mx-auto max-w-6xl p-3 md:p-6">
+        <div className="grid grid-cols-3 gap-1.5 md:grid-cols-6 md:gap-2">
           {[
             ['Equity', `$${fmtNum(equity)}`, ''],
             ['Cash', `$${fmtNum(paper.cash)}`, ''],
@@ -89,19 +95,19 @@ export default function PortfolioPage() {
             ['Realized P&L', `${paper.realized >= 0 ? '+' : ''}${fmtNum(paper.realized)}`, changeClass(paper.realized)],
             ['Total return', `${fmtPct((total / paper.startingCash) * 100)}`, changeClass(total)],
           ].map(([k, v, c]) => (
-            <div key={k} className="rounded-lg border border-line p-3">
-              <div className="text-xs text-muted">{k}</div>
-              <div className={`tabular text-lg font-semibold ${c}`}>{v}</div>
+            <div key={k} className="min-w-0 rounded-lg border border-line px-2 py-1.5 md:p-3">
+              <div className="truncate text-[10px] text-muted md:text-xs">{k}</div>
+              <div className={`tabular truncate text-[13px] font-semibold md:text-lg ${c}`}>{v}</div>
             </div>
           ))}
         </div>
-        <div className="mt-4 rounded-lg border border-line p-2">
+        <div className="mt-2 rounded-lg border border-line p-1.5 md:mt-4 md:p-2">
           <EquityChart />
         </div>
-        <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-muted">
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
           <label className="flex items-center gap-1">
-            Commission per order $
-            <input className="input h-7 w-20" type="number" min={0} step={0.01} value={paper.commission} onChange={(e) => paper.setConfig({ commission: Number(e.target.value) })} />
+            Commission $
+            <input className="input h-7 w-16" type="number" min={0} step={0.01} value={paper.commission} onChange={(e) => paper.setConfig({ commission: Number(e.target.value) })} />
           </label>
           <label className="flex items-center gap-1">
             Leverage
@@ -115,17 +121,24 @@ export default function PortfolioPage() {
           </label>
         </div>
         <Tabs
-          className="mt-4"
+          className="mt-3"
           value={tab}
           onChange={setTab}
           tabs={[
             { id: 'positions', label: `Positions (${positions.length})` },
-            { id: 'working', label: `Working orders (${working.length})` },
+            { id: 'working', label: `${mobile ? 'Orders' : 'Working orders'} (${working.length})` },
             { id: 'history', label: `History (${history.length})` },
           ]}
         />
         {tab === 'positions' &&
           (positions.length ? (
+            mobile ? (
+              <div>
+                {positions.map((p) => (
+                  <PositionCard key={p.symbol} symbol={p.symbol} qty={p.qty} avg={p.avgPrice} onOpen={() => nav(`/symbol/${encodeURIComponent(p.symbol)}`)} onClose={() => paper.closePosition(p.symbol)} />
+                ))}
+              </div>
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[640px] text-[13px]">
                 <thead className="text-xs text-muted">
@@ -147,6 +160,7 @@ export default function PortfolioPage() {
                 </tbody>
               </table>
             </div>
+            )
           ) : (
             <Empty>No open positions. Place an order from any chart, symbol page or with “New order”.</Empty>
           ))}
@@ -190,6 +204,40 @@ export default function PortfolioPage() {
             <Empty>No order history.</Empty>
           ))}
       </div>
+      </div>
+    </div>
+  );
+}
+
+function PositionCard({ symbol, qty, avg, onOpen, onClose }: { symbol: string; qty: number; avg: number; onOpen: () => void; onClose: () => void }) {
+  const q = useQuote(symbol);
+  const last = q?.price ?? avg;
+  const pnl = (last - avg) * qty;
+  const pct = ((last - avg) / avg) * 100 * Math.sign(qty);
+  return (
+    <div className="flex items-center gap-2.5 border-b border-line py-2">
+      <button className="flex min-w-0 flex-1 items-center gap-2.5 text-left" onClick={onOpen}>
+        <SymbolLogo symbol={symbol} size={30} />
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[14px] font-semibold">{displaySymbol(symbol)}</span>
+            <span className={`rounded px-1 text-[9px] font-semibold ${qty > 0 ? 'bg-up/20 text-up' : 'bg-down/20 text-down'}`}>{qty > 0 ? 'LONG' : 'SHORT'}</span>
+          </div>
+          <div className="tabular truncate text-[11px] text-muted">
+            {fmtNum(Math.abs(qty), Math.abs(qty) % 1 ? 4 : 0)} @ {fmtPrice(avg)} · Last {fmtPrice(last, q?.priceHint)}
+          </div>
+        </div>
+      </button>
+      <div className="tabular text-right leading-tight">
+        <div className={`text-[14px] font-semibold ${changeClass(pnl)}`}>
+          {pnl >= 0 ? '+' : ''}
+          {fmtNum(pnl)}
+        </div>
+        <div className={`text-[11px] ${changeClass(pct)}`}>{fmtPct(pct)}</div>
+      </div>
+      <button className="btn-outline h-8 px-2 text-xs" onClick={onClose}>
+        Close
+      </button>
     </div>
   );
 }
