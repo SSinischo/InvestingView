@@ -8,7 +8,7 @@ import { changeClass, displaySymbol, fmtChange, fmtCompact, fmtDate, fmtNum, fmt
 import { SymbolLogo } from '../components/SymbolLogo';
 import { Sparkline } from '../components/Sparkline';
 import { friendlyName } from '../components/MarketStrip';
-import { ChartWidget } from '../components/chart/ChartWidget';
+import { ChartWidget, type RangeSpec } from '../components/chart/ChartWidget';
 import { MobileDrawingButton } from '../components/chart/DrawingToolbar';
 import { ChartSettingsDialog, ChartTypeIcon } from '../components/chart/ChartToolbar';
 import { openIndicatorPicker } from '../components/chart/IndicatorDialogs';
@@ -27,8 +27,8 @@ import { AnalysisTab, FinancialsTab, HoldersTab, OptionsTab, ProfileTab, Section
 
 const COMPARE_COLORS = ['#ff9800', '#9c27b0', '#00bcd4', '#e91e63', '#4caf50', '#795548', '#3f51b5'];
 
-const RANGES: { id: string; interval: string; range: number | 'ytd' | 'all' }[] = [
-  { id: '1D', interval: '2m', range: 86400 },
+const RANGES: { id: string; interval: string; range: RangeSpec }[] = [
+  { id: '1D', interval: '2m', range: 'session' },
   { id: '5D', interval: '15m', range: 5 * 86400 },
   { id: '1M', interval: '1h', range: 31 * 86400 },
   { id: '6M', interval: '1D', range: 183 * 86400 },
@@ -55,7 +55,7 @@ export default function SymbolPage() {
   const [compare, setCompare] = useState<{ symbol: string; color: string }[]>([]);
   const chart: ChartState = useMemo(() => ({ ...detail, symbol, id: 'detail', compare }), [detail, symbol, compare]);
   const [rangeId, setRangeId] = useState<string>(() => localStorage.getItem('sv-detail-range') ?? '1D');
-  const [rangeReq, setRangeReq] = useState<{ range: number | 'ytd' | 'all'; nonce: number }>(() => ({ range: RANGES.find((r) => r.id === rangeId)?.range ?? 86400, nonce: 0 }));
+  const [rangeReq, setRangeReq] = useState<{ range: RangeSpec; nonce: number }>(() => ({ range: RANGES.find((r) => r.id === rangeId)?.range ?? 'session', nonce: 0 }));
   const [tool, setTool] = useState<DrawingType | null>(null);
   const [tab, setTab] = useState<TabId>('overview');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -69,7 +69,7 @@ export default function SymbolPage() {
     setTab('overview');
     setCompare([]);
     // Re-apply the selected range when switching symbols
-    setRangeReq((p) => ({ range: RANGES.find((r) => r.id === rangeId)?.range ?? 86400, nonce: p.nonce + 1 }));
+    setRangeReq((p) => ({ range: RANGES.find((r) => r.id === rangeId)?.range ?? 'session', nonce: p.nonce + 1 }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [symbol]);
   useEffect(() => {
@@ -654,7 +654,7 @@ function Overview({ symbol, sum, onTab }: { symbol: string; sum: any; onTab: (t:
           </button>
         }
       >
-        <NewsList symbols={[symbol]} count={8} />
+        <NewsList symbols={[symbol]} count={8} compact />
       </Section>
     </div>
   );

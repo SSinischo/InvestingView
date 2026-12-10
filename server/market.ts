@@ -320,16 +320,19 @@ export async function getNews(query: string, count = 30): Promise<NewsItem[]> {
     const base = query.replace(/^\^/, '').replace(/=[FX]$/, '').replace(/-(USD|USDT|EUR|GBP)$/, '');
     if (!items.length && base && base !== query) items = await run(base);
     return items;
-  });
+  }, 600_000);
 }
 
-export async function getNewsMulti(queries: string[], count = 15): Promise<NewsItem[]> {
+export async function getNewsMulti(queries: string[], count = 15, limit = 100): Promise<NewsItem[]> {
   const lists = await Promise.all(queries.map((q) => getNews(q, count).catch(() => [] as NewsItem[])));
   const seen = new Set<string>();
+  // Syndicated stories often appear under several tickers with different ids: de-duplicate by title too.
+  const key = (n: NewsItem) => n.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   return lists
     .flat()
-    .filter((n) => (seen.has(n.id) ? false : (seen.add(n.id), true)))
-    .sort((a, b) => b.time - a.time);
+    .filter((n) => (seen.has(n.id) || seen.has(key(n)) ? false : (seen.add(n.id), seen.add(key(n)), true)))
+    .sort((a, b) => b.time - a.time)
+    .slice(0, limit);
 }
 
 // ---------------------------------------------------------------- spark (mini charts)
@@ -405,7 +408,7 @@ export async function getSummary(symbol: string, modules?: string[]) {
     if (!r) throw new YahooError('No summary data', 404);
     if (r.upgradeDowngradeHistory?.history) r.upgradeDowngradeHistory.history = r.upgradeDowngradeHistory.history.slice(0, 60);
     return r;
-  });
+  }, 1_800_000);
 }
 
 const FIN_TYPES = {
@@ -517,7 +520,7 @@ export async function getFinancials(symbol: string): Promise<FinancialStatements
       return out;
     };
     return { annual: build('annual'), quarterly: build('quarterly') };
-  });
+  }, 21_600_000);
 }
 
 export async function getOptions(symbol: string, date?: number) {
@@ -542,14 +545,14 @@ export async function getRecommendations(symbol: string): Promise<string[]> {
   return cached(`rec:${symbol}`, 3600_000, async () => {
     const j = await yahoo.request(`/v6/finance/recommendationsbysymbol/${encodeURIComponent(symbol)}`);
     return (j?.finance?.result?.[0]?.recommendedSymbols ?? []).map((x: any) => x.symbol);
-  });
+  }, 21_600_000);
 }
 
 export async function getTrending(region = 'US'): Promise<string[]> {
   return cached(`trending:${region}`, 300_000, async () => {
     const j = await yahoo.request(`/v1/finance/trending/${region}`, { params: { count: 25 } });
     return (j?.finance?.result?.[0]?.quotes ?? []).map((x: any) => x.symbol);
-  });
+  }, 1_800_000);
 }
 
 // ---------------------------------------------------------------- screener
@@ -561,7 +564,7 @@ export async function getPredefinedScreener(id: string, count = 100, offset = 0)
     const r = j?.finance?.result?.[0];
     if (!r) throw new YahooError('Unknown screener', 404);
     return { total: r.total ?? r.count ?? 0, quotes: (r.quotes ?? []).map(normQuote) };
-  });
+  }, 300_000);
 }
 
 export async function runScreener(req: ScreenerRequest): Promise<ScreenerResponse> {
@@ -641,7 +644,7 @@ export async function getHeatmap(perSector = 60, region = 'us'): Promise<Heatmap
       }),
     );
     return lists.flat().filter((x) => x.marketCap > 0);
-  });
+  }, 600_000);
 }
 
 // ---------------------------------------------------------------- calendars
@@ -736,5 +739,5 @@ export async function getCalendar(
       Object.fromEntries(columns.map((c: any, i: number) => [c.id, row[i] ?? null])),
     );
     return { columns, rows, total: res?.total ?? rows.length };
-  });
+  }, 1_800_000);
 }

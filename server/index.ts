@@ -133,7 +133,7 @@ api.get(
   h(async (req) => {
     const symbols = list(req.query.symbols);
     const count = Math.min(int(req.query.count) ?? 20, 100);
-    if (symbols.length) return getNewsMulti(symbols.slice(0, 30), count);
+    if (symbols.length) return getNewsMulti(symbols.slice(0, 30), count, Math.min(int(req.query.limit) ?? 100, 200));
     return getNews(str(req.query.q) ?? 'stock market', count);
   }, 60),
 );

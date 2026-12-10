@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { MarketStrip } from '../components/MarketStrip';
 import { QuoteList } from '../components/QuoteList';
-import { NewsList } from '../components/NewsList';
+import { NEWS_FEEDS, NewsList } from '../components/NewsList';
 import { Tabs } from '../components/ui';
 import { useAsync, useIsMobile } from '../hooks/common';
 import { fetchPredefined, fetchTrending } from '../lib/api';
@@ -191,7 +191,7 @@ export default function MarketsPage() {
           </Card>
           <Card title="Top stories" className="xl:col-span-2" right={<button className="text-xs text-accent" onClick={() => nav('/news')}>All news →</button>}>
             <div className="px-3">
-              <NewsList query="stock market" count={12} />
+              <NewsList symbols={[...NEWS_FEEDS.top]} count={10} limit={12} compact />
             </div>
           </Card>
         </div>

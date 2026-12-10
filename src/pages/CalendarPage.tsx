@@ -6,6 +6,8 @@ import { useAsync } from '../hooks/common';
 import { changeClass, fmtCompact, fmtNum, fmtPct, fmtPrice, isNum } from '../lib/format';
 import { SymbolLogo } from '../components/SymbolLogo';
 import { Tabs, Toggle, Empty } from '../components/ui';
+import { PageHeader } from '../components/PageHeader';
+import { useIsMobile } from '../hooks/common';
 import { useWatchlists, isSection } from '../store/watchlists';
 
 type Cal = 'earnings' | 'economic' | 'ipo' | 'splits';
@@ -17,10 +19,20 @@ function weekStart(d: Date) {
   return x;
 }
 
+/** Earnings timing: before open, after close, or not announced yet. */
+function earnTime(r: Record<string, unknown>, withDate = false) {
+  const t = r.startdatetimetype;
+  const label = t === 'BMO' ? '☀ Before open' : t === 'AMC' ? '☾ After close' : 'Time TBD';
+  if (!withDate) return label;
+  const d = new Date(String(r.startdatetime)).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return `${d} · ${label}`;
+}
+
 const FLAG: Record<string, string> = { US: '🇺🇸', GB: '🇬🇧', EU: '🇪🇺', DE: '🇩🇪', FR: '🇫🇷', JP: '🇯🇵', CN: '🇨🇳', CA: '🇨🇦', AU: '🇦🇺', IT: '🇮🇹', ES: '🇪🇸', CH: '🇨🇭', IN: '🇮🇳', BR: '🇧🇷', KR: '🇰🇷', NZ: '🇳🇿', MX: '🇲🇽', HK: '🇭🇰', SG: '🇸🇬', ZA: '🇿🇦', SE: '🇸🇪', NO: '🇳🇴' };
 
 export default function CalendarPage() {
   const nav = useNavigate();
+  const mobile = useIsMobile();
   const [cal, setCal] = useState<Cal>('earnings');
   const [week, setWeek] = useState(() => weekStart(new Date()));
   const [day, setDay] = useState<string | null>(iso(new Date()));
@@ -67,11 +79,7 @@ export default function CalendarPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="pt-safe shrink-0 border-b border-line">
-        <div className="flex items-center gap-2 px-3 pt-2">
-          <h1 className="text-lg font-bold">Calendars</h1>
-          {data.loading && <Loader2 size={14} className="animate-spin text-muted" />}
-        </div>
+      <PageHeader title="Calendars" back right={data.loading ? <Loader2 size={15} className="mr-2 animate-spin text-muted" /> : undefined}>
         <Tabs
           className="px-1"
           value={cal}
@@ -83,7 +91,7 @@ export default function CalendarPage() {
             { id: 'splits', label: 'Splits' },
           ]}
         />
-        <div className="flex items-center gap-1 px-2 py-2">
+        <div className="flex items-center gap-1 px-1 py-1.5">
           <button className="icon-btn" onClick={() => setWeek(new Date(week.getTime() - 7 * 86400000))}>
             <ChevronLeft size={18} />
           </button>
@@ -94,7 +102,7 @@ export default function CalendarPage() {
             {days.map((d) => {
               const k = iso(d);
               return (
-                <button key={k} className={`chip flex-col !h-auto py-1 ${day === k ? 'active' : ''}`} onClick={() => setDay(k)}>
+                <button key={k} className={`chip flex-col !h-auto !px-2.5 py-0.5 ${day === k ? 'active' : ''} ${k === iso(new Date()) && day !== k ? 'border-accent/60' : ''}`} onClick={() => setDay(k)}>
                   <span className="text-[10px] uppercase">{d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })}</span>
                   <span className="font-semibold">{d.getUTCDate()}</span>
                   {counts[k] ? <span className="text-[9px] text-muted">{counts[k]}</span> : null}
@@ -106,7 +114,7 @@ export default function CalendarPage() {
             <ChevronRight size={18} />
           </button>
         </div>
-        <div className="flex items-center gap-3 px-3 pb-2 text-sm">
+        <div className="flex items-center gap-3 px-3 pb-1.5 text-sm">
           {cal === 'economic' ? (
             <select className="input h-7 text-xs" value={country} onChange={(e) => setCountry(e.target.value)}>
               <option value="ALL">All countries</option>
@@ -123,10 +131,44 @@ export default function CalendarPage() {
           )}
           <span className="ml-auto text-xs text-muted">{rows.length} events</span>
         </div>
-      </div>
+      </PageHeader>
       <div className="min-h-0 flex-1 overflow-auto">
         {!rows.length && !data.loading && <Empty>No events for this selection.</Empty>}
-        {cal === 'earnings' && (
+        {cal === 'earnings' && mobile && (
+          <div>
+            {rows.map((r, i) => (
+              <button key={i} className="flex w-full items-center gap-2.5 border-b border-line px-3 py-2 text-left active:bg-hover" onClick={() => nav(`/symbol/${encodeURIComponent(String(r.ticker))}`)}>
+                <SymbolLogo symbol={String(r.ticker)} size={28} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-[14px] font-semibold">{String(r.ticker)}</span>
+                    <span className="truncate text-[11px] text-muted">{earnTime(r, day === null)}</span>
+                  </div>
+                  <div className="truncate text-xs text-muted">
+                    {String(r.companyshortname ?? '')}
+                    {isNum(r.intradaymarketcap) ? ` · ${fmtCompact(r.intradaymarketcap as number)}` : ''}
+                  </div>
+                </div>
+                <div className="tabular shrink-0 text-right text-[12px] leading-tight">
+                  <div>
+                    <span className="text-muted">Est </span>
+                    {fmtNum(r.epsestimate as number)}
+                  </div>
+                  {isNum(r.epsactual) ? (
+                    <div>
+                      <span className="text-muted">Act </span>
+                      <span className="font-semibold">{fmtNum(r.epsactual as number)}</span>
+                      {isNum(r.epssurprisepct) && <span className={`ml-1 ${changeClass(r.epssurprisepct as number)}`}>{fmtPct(r.epssurprisepct as number, 1)}</span>}
+                    </div>
+                  ) : (
+                    <div className="text-muted">Not reported</div>
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+        {cal === 'earnings' && !mobile && (
           <table className="w-full min-w-[640px] text-[13px]">
             <thead className="sticky top-0 bg-panel text-xs text-muted">
               <tr className="border-b border-line">
@@ -150,9 +192,7 @@ export default function CalendarPage() {
                       </div>
                     </div>
                   </td>
-                  <td className="px-2 text-xs">
-                    {r.startdatetimetype === 'BMO' ? '☀ Pre-market' : r.startdatetimetype === 'AMC' ? '☾ After close' : new Date(String(r.startdatetime)).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                  </td>
+                  <td className="whitespace-nowrap px-2 text-xs">{earnTime(r, day === null)}</td>
                   <td className="tabular px-2 text-right">{fmtNum(r.epsestimate as number)}</td>
                   <td className="tabular px-2 text-right">{fmtNum(r.epsactual as number)}</td>
                   <td className={`tabular px-2 text-right ${changeClass(r.epssurprisepct as number)}`}>{isNum(r.epssurprisepct) ? fmtPct(r.epssurprisepct as number) : '—'}</td>
@@ -162,7 +202,35 @@ export default function CalendarPage() {
             </tbody>
           </table>
         )}
-        {cal === 'economic' && (
+        {cal === 'economic' && mobile && (
+          <div>
+            {rows.map((r, i) => (
+              <div key={i} className="flex items-center gap-2.5 border-b border-line px-3 py-2">
+                <div className="w-14 shrink-0 text-[11px] leading-tight text-muted">
+                  {new Date(String(r.startdatetime)).toLocaleString('en-US', { weekday: 'short' })}
+                  <br />
+                  {new Date(String(r.startdatetime)).toLocaleString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="line-clamp-2 text-[13px] leading-snug">
+                    <span className="mr-1">{FLAG[String(r.country_code)] ?? r.country_code}</span>
+                    {String(r.econ_release ?? '')}
+                  </div>
+                  <div className="text-[11px] text-muted">{String(r.period ?? '')}</div>
+                </div>
+                <div className="tabular shrink-0 text-right text-[11px] leading-tight text-muted">
+                  <div>
+                    Act <span className="text-[13px] font-semibold text-fg">{String(r.after_release_actual ?? '—')}</span>
+                  </div>
+                  <div>
+                    Fcst {String(r.consensus_estimate ?? '—')} · Prior {String(r.prior_release_actual ?? '—')}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {cal === 'economic' && !mobile && (
           <table className="w-full min-w-[600px] text-[13px]">
             <thead className="sticky top-0 bg-panel text-xs text-muted">
               <tr className="border-b border-line">
@@ -191,7 +259,28 @@ export default function CalendarPage() {
             </tbody>
           </table>
         )}
-        {cal === 'ipo' && (
+        {cal === 'ipo' && mobile && (
+          <div>
+            {rows.map((r, i) => (
+              <button key={i} className="flex w-full items-center gap-2.5 border-b border-line px-3 py-2 text-left active:bg-hover" onClick={() => r.ticker && nav(`/symbol/${encodeURIComponent(String(r.ticker))}`)}>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-[14px] font-semibold">{String(r.ticker ?? '—')}</span>
+                    <span className="text-[11px] text-muted">
+                      {String(r.exchange_short_name ?? '')} · {String(r.startdatetime ?? '').slice(5, 10)}
+                    </span>
+                  </div>
+                  <div className="truncate text-xs text-muted">{String(r.companyshortname ?? '')}</div>
+                </div>
+                <div className="tabular shrink-0 text-right text-[12px] leading-tight">
+                  <div>{isNum(r.offerprice) ? fmtPrice(r.offerprice as number) : isNum(r.pricefrom) ? `${fmtPrice(r.pricefrom as number)}–${fmtPrice(r.priceto as number)}` : '—'}</div>
+                  <div className="text-muted">{String(r.dealtype ?? '')}</div>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+        {cal === 'ipo' && !mobile && (
           <table className="w-full min-w-[600px] text-[13px]">
             <thead className="sticky top-0 bg-panel text-xs text-muted">
               <tr className="border-b border-line">
@@ -221,7 +310,7 @@ export default function CalendarPage() {
           </table>
         )}
         {cal === 'splits' && (
-          <table className="w-full min-w-[480px] text-[13px]">
+          <table className="w-full text-[13px] md:min-w-[480px]">
             <thead className="sticky top-0 bg-panel text-xs text-muted">
               <tr className="border-b border-line">
                 <th className="px-3 py-2 text-left font-medium">Company</th>

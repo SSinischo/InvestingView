@@ -72,8 +72,8 @@ export const fetchOptions = (symbol: string, date?: number) =>
     `/options/${encodeURIComponent(symbol)}?${q({ date })}`,
   );
 
-export const fetchNews = (p: { symbols?: string[]; q?: string; count?: number }) =>
-  api<NewsItem[]>(`/news?${q({ symbols: p.symbols?.join(','), q: p.q, count: p.count })}`);
+export const fetchNews = (p: { symbols?: string[]; q?: string; count?: number; limit?: number }) =>
+  api<NewsItem[]>(`/news?${q({ symbols: p.symbols?.join(','), q: p.q, count: p.count, limit: p.limit })}`);
 
 export const fetchTrending = () => api<string[]>('/trending');
 export const fetchRecommendations = (symbol: string) => api<string[]>(`/recommendations/${encodeURIComponent(symbol)}`);

@@ -21,6 +21,7 @@ import { openIndicatorSettings } from './IndicatorDialogs';
 import { openOrderTicket } from '../OrderTicket';
 import { syncBus } from './syncBus';
 import { useIsMobile } from '../../hooks/common';
+import { localDateUtc, tzOffset } from '../../../shared/tz';
 
 export interface ChartWidgetProps {
   chart: ChartState;
@@ -37,9 +38,12 @@ export interface ChartWidgetProps {
   keepDrawing?: boolean;
   border?: boolean;
   /** External request to show a range (e.g. symbol page range buttons). Change `nonce` to re-apply. */
-  rangeRequest?: { range: number | 'ytd' | 'all'; nonce: number };
+  rangeRequest?: { range: RangeSpec; nonce: number };
   hideLegendName?: boolean;
 }
+
+/** Seconds back from now, year-to-date, everything, or the latest trading session ("1D"). */
+export type RangeSpec = number | 'ytd' | 'all' | 'session';
 
 function useDark() {
   const theme = useSettings((s) => s.theme);
@@ -76,7 +80,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   const replay = useChartUi((s) => s.replay[chart.id]);
   const setReplay = useChartUi((s) => s.setReplay);
   const fitKey = useRef('');
-  const pendingRange = useRef<number | 'ytd' | 'all' | null>(null);
+  const pendingRange = useRef<RangeSpec | null>(null);
 
   const theme: EngineTheme = useMemo(
     () => ({
@@ -220,12 +224,22 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   }, [engine, alerts, position, orders, chart.symbol, quote?.price, settings.upColor, settings.downColor]);
 
   // ---------------------------------------------------------------- events
+  const sessionRef = useRef({ bars: data.bars, tz: data.meta.timezone, gmtOffset: data.meta.gmtOffset, allDay: false });
+  sessionRef.current = { bars: data.bars, tz: data.meta.timezone, gmtOffset: data.meta.gmtOffset, allDay: quote?.type === 'CRYPTOCURRENCY' || quote?.type === 'CURRENCY' };
   const applyRange = useCallback(
-    (r: number | 'ytd' | 'all') => {
+    (r: RangeSpec) => {
       if (!engine || !engine.barCount) return;
       if (r === 'all') engine.fit();
       else if (r === 'ytd') engine.showRange(Date.UTC(new Date().getUTCFullYear(), 0, 1) / 1000);
-      else engine.showRange(Date.now() / 1000 - r);
+      else if (r === 'session') {
+        // TradingView-style 1D: the latest trading day (including extended hours when shown), not a rolling 24h
+        // window that drags in yesterday's afternoon. Round-the-clock markets keep the rolling 24 hours.
+        const { bars, tz, gmtOffset, allDay } = sessionRef.current;
+        const last = bars[bars.length - 1]?.t;
+        if (last === undefined) return;
+        if (allDay) engine.showRange(last - 86400);
+        else engine.showRange(localDateUtc(last, tz, gmtOffset) - (tz ? tzOffset(last, tz) : gmtOffset));
+      } else engine.showRange(Date.now() / 1000 - r);
     },
     [engine],
   );
@@ -606,7 +620,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
           onToggleExt={() => settings.set({ extendedHours: !settings.extendedHours })}
           onRange={(p) => {
             const preset = RANGE_PRESETS.find((x) => x.id === p)!;
-            const r = preset.all ? 'all' : preset.ytd ? 'ytd' : preset.seconds!;
+            const r: RangeSpec = preset.all ? 'all' : preset.ytd ? 'ytd' : preset.id === '1D' ? 'session' : preset.seconds!;
             if (preset.interval !== chart.interval) {
               pendingRange.current = r;
               onChange({ interval: preset.interval });
