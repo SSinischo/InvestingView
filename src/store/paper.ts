@@ -162,6 +162,14 @@ export const usePaper = create<PaperState>()(
         else positions[o.symbol] = { ...pos, qty, avgPrice, realized: pos.realized + realized };
         let orders = s.orders.map((x) => (x.id === o.id ? { ...x, status: 'filled' as const, filledAt: Date.now(), fillPrice: price } : x));
         if (o.oco) orders = orders.map((x) => (x.oco === o.oco && x.id !== o.id && x.status === 'open' ? { ...x, status: 'cancelled' as const } : x));
+        // Bracket exits must only ever reduce the current position: cancel or shrink them after manual closes.
+        const posAfter = positions[o.symbol]?.qty ?? 0;
+        orders = orders.map((x) => {
+          if (x.status !== 'open' || x.symbol !== o.symbol || !x.oco || x.id === o.id) return x;
+          const reduces = (x.side === 'sell' && posAfter > 0) || (x.side === 'buy' && posAfter < 0);
+          if (!reduces) return { ...x, status: 'cancelled' as const, reason: 'Position closed' };
+          return x.qty > Math.abs(posAfter) ? { ...x, qty: Math.abs(posAfter) } : x;
+        });
         // Bracket: create OCO take-profit / stop-loss exits.
         const exits: Order[] = [];
         const group = uid();

@@ -1,4 +1,4 @@
-import type { Server } from 'node:http';
+import type { IncomingMessage, Server } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { decodePricingData, pricingToTick } from './protobuf.ts';
 import { getQuotes } from './market.ts';
@@ -211,6 +211,8 @@ interface ClientState {
   pending: Map<string, Tick>;
 }
 
+const MAX_SYMBOLS_PER_CLIENT = Number(process.env.MAX_SYMBOLS_PER_CLIENT ?? 3000);
+
 export class StreamHub {
   private clients = new Map<WebSocket, ClientState>();
   private refs = new Map<string, number>();
@@ -234,8 +236,8 @@ export class StreamHub {
     return { clients: this.clients.size, symbols: this.refs.size, providers: this.providers.map((p) => p.name) };
   }
 
-  attach(server: Server) {
-    const wss = new WebSocketServer({ server, path: '/ws' });
+  attach(server: Server, authorize: (req: IncomingMessage) => boolean = () => true) {
+    const wss = new WebSocketServer({ server, path: '/ws', verifyClient: (info: { req: IncomingMessage }) => authorize(info.req) });
     wss.on('connection', (ws) => {
       const state: ClientState = { symbols: new Set(), pending: new Map() };
       this.clients.set(ws, state);
@@ -267,7 +269,9 @@ export class StreamHub {
   }
 
   private subscribe(ws: WebSocket, state: ClientState, symbols: string[]) {
-    const fresh = symbols.filter((s) => !state.symbols.has(s));
+    // Bound the total per connection so one client can't inflate upstream subscriptions indefinitely.
+    const room = Math.max(0, MAX_SYMBOLS_PER_CLIENT - state.symbols.size);
+    const fresh = symbols.filter((s) => !state.symbols.has(s) && /^[A-Z0-9^=.\-]{1,24}$/.test(s)).slice(0, room);
     for (const s of fresh) {
       state.symbols.add(s);
       this.refs.set(s, (this.refs.get(s) ?? 0) + 1);

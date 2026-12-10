@@ -30,7 +30,12 @@ function AlertDialog({ opts, onClose }: { opts: DialogOpts; onClose: () => void 
   const [value2, setValue2] = useState<string>(existing?.value2 !== undefined ? String(existing.value2) : '');
   const [trigger, setTrigger] = useState<'once' | 'every'>(existing?.trigger ?? 'once');
   const [message, setMessage] = useState(existing?.message ?? '');
-  const [expiry, setExpiry] = useState(existing?.expiresAt ? new Date(existing.expiresAt).toISOString().slice(0, 16) : '');
+  const [expiry, setExpiry] = useState(() => {
+    if (!existing?.expiresAt) return '';
+    // datetime-local expects local wall-clock time, not UTC.
+    const d = new Date(existing.expiresAt);
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  });
   const add = useAlerts((s) => s.add);
   const update = useAlerts((s) => s.update);
 

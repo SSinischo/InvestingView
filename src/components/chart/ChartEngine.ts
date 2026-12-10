@@ -66,6 +66,11 @@ export interface EngineData {
   dividends: { t: number; amount: number }[];
   splits: { t: number; ratio: string }[];
   regular?: [number, number]; // regular session [start,end) time-of-day seconds, exchange-local
+  exchangeTz?: string;
+  /** Identifies the dataset (symbol/interval/session). A change forces a full redraw. */
+  key?: string;
+  /** Bumped by the data layer whenever existing bars may have changed (not just the live bar). */
+  rev?: number;
 }
 
 export interface PriceLineSpec {
@@ -271,8 +276,10 @@ export class ChartEngine {
       crosshair: { vertLine: { color: theme.crosshair }, horzLine: { color: theme.crosshair } },
     });
     if (changed) {
+      const lines = [...this.priceLines.values()].map((x) => x.spec);
       this.createMain();
       this.render(true);
+      this.setPriceLines(lines);
     }
     this.updateWatermark();
   }
@@ -285,9 +292,11 @@ export class ChartEngine {
     });
     this.applyScale();
     if (prev.chartType !== display.chartType || prev.candleBorders !== display.candleBorders || prev.timezone !== display.timezone) {
+      // createMain() drops price lines with the old series, so capture them first.
+      const lines = [...this.priceLines.values()].map((x) => x.spec);
       if (prev.chartType !== display.chartType || prev.candleBorders !== display.candleBorders) this.createMain();
       this.render(true);
-      this.setPriceLines([...this.priceLines.values()].map((x) => x.spec));
+      this.setPriceLines(lines);
     } else {
       this.renderVolume();
       this.renderMarkers();
@@ -318,15 +327,21 @@ export class ChartEngine {
     this.data = data;
     const pb = prev.bars,
       nb = data.bars;
+    const sameKey = prev.key === data.key;
+    const sameRev = sameKey && prev.rev === data.rev;
     const sameStart = pb.length > 0 && nb.length > 0 && pb[0].t === nb[0].t;
     const incremental =
-      sameStart && prev.intervalSec === data.intervalSec && (nb.length === pb.length || (nb.length === pb.length + 1 && nb[nb.length - 2].t === pb[pb.length - 1].t));
+      sameRev &&
+      sameStart &&
+      prev.intervalSec === data.intervalSec &&
+      (nb.length === pb.length || (nb.length === pb.length + 1 && nb[nb.length - 2].t === pb[pb.length - 1].t));
     if (incremental && nb.length === pb.length && nb[nb.length - 1].t === pb[pb.length - 1].t) {
       this.updateLast();
     } else {
       this.chart.applyOptions({ timeScale: { timeVisible: data.intraday } });
       this.main.applyOptions({ priceFormat: this.priceFormat() });
-      this.render(!incremental);
+      // Keep the user's view when the same dataset is merely refreshed or extended.
+      this.render(!sameKey);
     }
   }
 
@@ -442,8 +457,11 @@ export class ChartEngine {
       return;
     }
     const [s, e] = regular;
+    const tz = this.data.exchangeTz;
     const flags = bars.map((b) => {
-      const tod = (((b.t + gmtOffset) % 86400) + 86400) % 86400;
+      // Use the offset at each bar's own time so DST transitions don't shift the session window.
+      const off = tz ? tzOffset(b.t, tz) : gmtOffset;
+      const tod = (((b.t + off) % 86400) + 86400) % 86400;
       return tod < s || tod >= e;
     });
     this.shade.setData(this.times, flags, this.theme.dark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)');
@@ -471,13 +489,23 @@ export class ChartEngine {
     const m: SeriesMarker<Time>[] = [];
     const bars = this.data.bars;
     const idxOf = (t: number) => {
-      // first bar whose time >= t (dividend/split dates are day-level)
+      // Daily+ charts: the bar (period) containing the event date. Intraday: first bar at/after the event.
       let lo = 0,
         hi = bars.length - 1,
         ans = -1;
+      if (!this.data.intraday) {
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (bars[mid].t <= t) {
+            ans = mid;
+            lo = mid + 1;
+          } else hi = mid - 1;
+        }
+        return ans;
+      }
       while (lo <= hi) {
         const mid = (lo + hi) >> 1;
-        if (bars[mid].t >= t - 43200) {
+        if (bars[mid].t >= t) {
           ans = mid;
           hi = mid - 1;
         } else lo = mid + 1;

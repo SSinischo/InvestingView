@@ -1,5 +1,6 @@
 import { yahoo, YahooError } from './yahoo.ts';
 import { cached } from './cache.ts';
+import { localDateUtc } from '../shared/tz.ts';
 import type {
   CalendarResponse,
   HeatmapItem,
@@ -221,8 +222,8 @@ export async function getHistory(opts: {
         if (c == null || o == null || h == null || l == null) continue;
         let t = ts[i];
         if (!isIntraday) {
-          // Normalize daily+ bars to the exchange-local calendar date (00:00 UTC of that date).
-          t = Math.floor((t + gmt) / 86400) * 86400;
+          // Normalize daily+ bars to the exchange-local calendar date (00:00 UTC of that date), DST-aware per bar.
+          t = localDateUtc(t, meta.exchangeTimezoneName, gmt);
         } else if (out.t.length) {
           const prev = out.t[out.t.length - 1];
           if (t > prev && (t - prev) % step !== 0) t = prev + Math.floor((t - prev) / step) * step;
@@ -252,9 +253,11 @@ export async function getHistory(opts: {
         out.v.push(q.volume?.[i] ?? 0);
       }
       const ev = r.events ?? {};
-      for (const d of Object.values<any>(ev.dividends ?? {})) out.dividends.push({ t: d.date, amount: d.amount });
+      // Event dates use the same calendar-date normalization as daily bars so markers line up.
+      const evT = (x: number) => (isIntraday ? x : localDateUtc(x, meta.exchangeTimezoneName, gmt));
+      for (const d of Object.values<any>(ev.dividends ?? {})) out.dividends.push({ t: evT(d.date), amount: d.amount });
       for (const s of Object.values<any>(ev.splits ?? {}))
-        out.splits.push({ t: s.date, ratio: s.splitRatio ?? `${s.numerator}:${s.denominator}` });
+        out.splits.push({ t: evT(s.date), ratio: s.splitRatio ?? `${s.numerator}:${s.denominator}` });
     }
     out.dividends.sort((a, b) => a.t - b.t);
     out.splits.sort((a, b) => a.t - b.t);

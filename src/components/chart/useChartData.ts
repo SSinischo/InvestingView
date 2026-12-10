@@ -27,6 +27,8 @@ export interface ChartData {
   loadingOlder: boolean;
   loadOlder: () => void;
   reload: () => void;
+  /** Increments whenever existing bars may have changed (load, refresh, older history). */
+  rev: number;
 }
 
 const toBars = (h: HistoryResponse): Bar[] => h.t.map((t, i) => ({ t, o: h.o[i], h: h.h[i], l: h.l[i], c: h.c[i], v: h.v[i] ?? 0 }));
@@ -56,6 +58,7 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
   const metaRef = useRef(meta);
   const dayVol = useRef<number | undefined>(undefined);
   const reqId = useRef(0);
+  const [rev, setRev] = useState(0);
 
   useSubscribe(enabled ? [symbol] : []);
 
@@ -63,6 +66,10 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
   useEffect(() => {
     if (!enabled) return;
     const id = ++reqId.current;
+    // Drop the previous dataset so ticks/refreshes can't touch it while the new one loads.
+    baseRef.current = [];
+    setBase([]);
+    setRev((r) => r + 1);
     setLoading(true);
     setError(undefined);
     setNoOlder(false);
@@ -84,6 +91,7 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
         metaRef.current = m;
         setMeta(m);
         setBase(bars);
+        setRev((r) => r + 1);
         setNoOlder(!!h.noOlder);
         if (!bars.length) setError('No data available for this symbol and interval');
       })
@@ -148,13 +156,16 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
       const bars = baseRef.current;
       if (!bars.length || document.visibilityState !== 'visible') return;
       const from = bars[Math.max(0, bars.length - (intraday ? 120 : 10))].t;
+      const gen = reqId.current;
       fetchHistory({ symbol, interval: iv.base, prepost, period1: from })
         .then((h) => {
+          if (gen !== reqId.current) return; // dataset changed while the request was in flight
           const fresh = toBars(h);
           if (!fresh.length) return;
           const merged = mergeBars(baseRef.current, fresh);
           baseRef.current = merged;
           setBase(merged);
+          setRev((r) => r + 1);
         })
         .catch(() => {});
     }, every);
@@ -166,23 +177,26 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
     const first = baseRef.current[0].t;
     const span = iv.base === '1m' ? 7 * 86400 : iv.base === '60m' ? 365 * 86400 : 60 * 86400;
     setLoadingOlder(true);
+    const gen = reqId.current;
     fetchHistory({ symbol, interval: iv.base, prepost, period1: first - span, period2: first - 1 })
       .then((h) => {
+        if (gen !== reqId.current) return;
         const older = toBars(h);
         if (h.noOlder || !older.length) setNoOlder(true);
         if (older.length) {
           const merged = mergeBars(older, baseRef.current);
           baseRef.current = merged;
           setBase(merged);
+          setRev((r) => r + 1);
         }
       })
-      .catch(() => setNoOlder(true))
+      .catch(() => gen === reqId.current && setNoOlder(true))
       .finally(() => setLoadingOlder(false));
   }, [symbol, iv.base, prepost, noOlder, loadingOlder]);
 
   const bars = useMemo(() => resample(base, iv, meta.gmtOffset), [base, iv, meta.gmtOffset]);
 
-  return { bars, iv, meta, loading, error, noOlder, loadingOlder, loadOlder, reload: () => setNonce((n) => n + 1) };
+  return { bars, iv, meta, loading, error, noOlder, loadingOlder, loadOlder, reload: () => setNonce((n) => n + 1), rev };
 }
 
 /** Load history for comparison overlays (no live updates beyond periodic refresh). */

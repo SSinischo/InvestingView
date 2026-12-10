@@ -2,6 +2,7 @@ import './env.ts';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import compression from 'compression';
 import { createServer } from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -33,19 +34,41 @@ app.use(compression());
 app.use(express.json({ limit: '25mb' }));
 
 // Optional site-wide password (HTTP basic auth) for private deployments.
-if (process.env.SITE_PASSWORD) {
-  const expected = process.env.SITE_PASSWORD;
+const SITE_PASSWORD = process.env.SITE_PASSWORD;
+
+/** True if the request carries the site password (Basic auth) or a valid session token. */
+function hasSiteAccess(authorization: string | undefined, tokenParam?: string | null): boolean {
+  if (!SITE_PASSWORD) return true;
+  const h = authorization ?? '';
+  if (h.startsWith('Basic ')) {
+    const decoded = Buffer.from(h.slice(6), 'base64').toString();
+    const pass = Buffer.from(decoded.slice(decoded.indexOf(':') + 1));
+    const expected = Buffer.from(SITE_PASSWORD);
+    if (pass.length === expected.length && timingSafeEqual(pass, expected)) return true;
+  }
+  if (h.startsWith('Bearer ') && userFromToken(h.slice(7))) return true;
+  if (tokenParam && userFromToken(tokenParam)) return true;
+  return false;
+}
+
+if (SITE_PASSWORD) {
   app.use((req, res, next) => {
-    const h = req.headers.authorization ?? '';
-    if (h.startsWith('Basic ')) {
-      const [, pass] = Buffer.from(h.slice(6), 'base64').toString().split(':');
-      if (pass === expected) return next();
-    }
-    // Allow bearer-token API calls from logged-in sessions through as well.
-    if (h.startsWith('Bearer ') && userFromToken(h.slice(7))) return next();
+    if (hasSiteAccess(req.headers.authorization)) return next();
     res.setHeader('WWW-Authenticate', 'Basic realm="StockView"');
     res.status(401).send('Authentication required');
   });
+}
+
+// Simple fixed-window rate limit for auth endpoints (per IP).
+const authHits = new Map<string, { n: number; reset: number }>();
+function authRateLimit(req: Request, res: Response, next: NextFunction) {
+  const key = req.ip ?? 'unknown';
+  const now = Date.now();
+  const e = authHits.get(key);
+  if (!e || e.reset < now) authHits.set(key, { n: 1, reset: now + 60_000 });
+  else if (++e.n > 10) return res.status(429).json({ error: 'Too many attempts, try again in a minute' });
+  if (authHits.size > 10_000) for (const [k, v] of authHits) if (v.reset < now) authHits.delete(k);
+  next();
 }
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
@@ -168,8 +191,8 @@ api.get(
       ((process.env.ALLOW_REGISTRATION ?? 'first') === 'first' && userCount() === 0),
   })),
 );
-api.post('/auth/register', h(async (req) => register(req.body?.username, req.body?.password)));
-api.post('/auth/login', h(async (req) => login(req.body?.username, req.body?.password)));
+api.post('/auth/register', authRateLimit, h(async (req) => register(req.body?.username, req.body?.password)));
+api.post('/auth/login', authRateLimit, h(async (req) => login(req.body?.username, req.body?.password)));
 api.post(
   '/auth/logout',
   h(async (req) => {
@@ -210,7 +233,7 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 
 const server = createServer(app);
 const hub = new StreamHub();
-hub.attach(server);
+hub.attach(server, (req) => hasSiteAccess(req.headers.authorization, new URL(req.url ?? '/', 'http://x').searchParams.get('token')));
 
 const port = Number(process.env.PORT ?? 3001);
 server.listen(port, () => console.log(`StockView server listening on http://localhost:${port}`));

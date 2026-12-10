@@ -137,30 +137,7 @@ export function tickBarTime(lastBar: Bar, tSec: number, iv: IntervalDef, gmtOffs
   return diff >= months ? month : lastBar.t;
 }
 
-/** Timezone offset (seconds) of `tz` at UTC time `t` (seconds). Cached per hour. */
-const tzCache = new Map<string, number>();
-const fmtCache = new Map<string, Intl.DateTimeFormat>();
-export function tzOffset(t: number, tz: string): number {
-  if (!tz || tz === 'UTC' || tz === 'Etc/UTC') return 0;
-  const hourKey = `${tz}|${Math.floor(t / 3600)}`;
-  const hit = tzCache.get(hourKey);
-  if (hit !== undefined) return hit;
-  let f = fmtCache.get(tz);
-  if (!f) {
-    try {
-      f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
-    } catch {
-      return 0;
-    }
-    fmtCache.set(tz, f);
-  }
-  const p = Object.fromEntries(f.formatToParts(new Date(t * 1000)).map((x) => [x.type, x.value]));
-  const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) / 1000;
-  const off = Math.round((asUtc - t) / 60) * 60;
-  if (tzCache.size > 50000) tzCache.clear();
-  tzCache.set(hourKey, off);
-  return off;
-}
+export { tzOffset } from '../../shared/tz';
 
 export function heikinAshi(bars: Bar[]): Bar[] {
   const out: Bar[] = [];

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { useEffect, useMemo } from 'react';
 import type { Quote, Tick } from '../../shared/types';
-import { fetchQuotes } from './api';
+import { fetchQuotes, TOKEN_KEY } from './api';
 
 export type LiveQuote = Quote & { dir?: 1 | -1; tickAt?: number };
 
@@ -92,7 +92,8 @@ class StreamClient {
   private connect() {
     if (this.ws && this.ws.readyState <= 1) return;
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const ws = new WebSocket(`${proto}://${location.host}/ws`);
+    const token = localStorage.getItem(TOKEN_KEY);
+    const ws = new WebSocket(`${proto}://${location.host}/ws${token ? `?token=${encodeURIComponent(token)}` : ''}`);
     this.ws = ws;
     ws.onopen = () => {
       this.backoff = 1000;

@@ -161,6 +161,9 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
       dividends: data.meta.dividends,
       splits: data.meta.splits,
       regular: quote?.type === 'EQUITY' || quote?.type === 'ETF' ? regular : undefined,
+      exchangeTz: data.meta.timezone,
+      key: `${chart.symbol}|${chart.interval}|${settings.extendedHours}`,
+      rev: data.rev,
     });
     const key = `${chart.symbol}|${chart.interval}|${replay?.active ? 'r' : ''}`;
     if (shownBars.length && fitKey.current !== key) {
@@ -172,7 +175,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
     }
     setVersion((v) => v + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, shownBars, data.iv, data.meta, quote?.prevClose, quote?.priceHint, quote?.type, regular]);
+  }, [engine, shownBars, data.iv, data.meta, data.rev, quote?.prevClose, quote?.priceHint, quote?.type, regular]);
 
   useEffect(() => {
     engine?.setIndicators(chart.indicators);
