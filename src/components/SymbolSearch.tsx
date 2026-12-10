@@ -30,7 +30,7 @@ export function pushRecent(item: SearchResult) {
     /* ignore */
   }
 }
-const getRecent = (): SearchResult[] => {
+export const getRecent = (): SearchResult[] => {
   try {
     return JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
   } catch {

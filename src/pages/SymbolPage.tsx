@@ -12,7 +12,7 @@ import { ChartWidget, type RangeSpec } from '../components/chart/ChartWidget';
 import { MobileDrawingButton } from '../components/chart/DrawingToolbar';
 import { ChartSettingsDialog, ChartTypeIcon } from '../components/chart/ChartToolbar';
 import { openIndicatorPicker } from '../components/chart/IndicatorDialogs';
-import { openSymbolSearch } from '../components/SymbolSearch';
+import { openSymbolSearch, pushRecent } from '../components/SymbolSearch';
 import { CHART_TYPES, useCharts, type ChartState } from '../store/charts';
 import { isSection, useActiveList, useWatchlists } from '../store/watchlists';
 import { useSettings } from '../store/settings';
@@ -74,6 +74,12 @@ export default function SymbolPage() {
     setRangeReq((p) => ({ range: RANGES.find((r) => r.id === rangeId)?.range ?? 'session', nonce: p.nonce + 1 }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [symbol]);
+  // Remember viewed symbols for "Recently viewed" (More page) and the search dialog's recents.
+  const named = !!q?.name;
+  useEffect(() => {
+    const cur = useQuoteStore.getState().quotes[symbol];
+    if (cur?.name) pushRecent({ symbol, name: cur.name, exchange: cur.exchange, type: cur.type });
+  }, [symbol, named]);
   useEffect(() => {
     if (q?.price) document.title = `${displaySymbol(symbol)} ${fmtPrice(q.price, q.priceHint)} ${fmtPct(q.changePercent)} | StockView`;
     return () => {
