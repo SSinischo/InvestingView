@@ -9,10 +9,23 @@
     "build": "npx @aws-amplifygen3/adapter-nodejs build --entrypoint build/server.cjs --route /api --static-dir dist",
     "output_directory": ".amplify"
   },
-  // Symbols can contain dots (BRK.B), which spa_fallback leaves as 404s, so these client routes are rewritten explicitly.
+  // Client-side routes (src/App.tsx) get the app shell, so a reload or bookmark on any page works. They are listed
+  // one by one because the Node.js adapter's static-with-api output ignores spa_fallback (a direct load of /settings
+  // returned 404 with it). Add a line here for each new top-level route.
   "routes": {
+    "/watchlist": { "to": "/index.html" },
+    "/markets": { "to": "/index.html" },
+    "/chart": { "to": "/index.html" },
+    "/chart/*": { "to": "/index.html" },
     "/symbol/*": { "to": "/index.html" },
-    "/chart/*": { "to": "/index.html" }
+    "/screener": { "to": "/index.html" },
+    "/heatmap": { "to": "/index.html" },
+    "/calendar": { "to": "/index.html" },
+    "/news": { "to": "/index.html" },
+    "/portfolio": { "to": "/index.html" },
+    "/alerts": { "to": "/index.html" },
+    "/settings": { "to": "/index.html" },
+    "/more": { "to": "/index.html" }
   },
   "spa_fallback": "/index.html"
 }
