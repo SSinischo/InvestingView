@@ -1,5 +1,7 @@
 import * as ta from './ta';
 import type { Arr } from './ta';
+import { spanMa, type SpanUnit } from './spanMa';
+import { tzOffset } from '../../shared/tz';
 
 export interface Bar {
   t: number;
@@ -23,6 +25,10 @@ export interface Ctx {
   periodKey: (i: number, period: 'D' | 'W' | 'M' | 'Q' | 'Y') => number;
   intervalSec: number;
   intraday: boolean;
+  /** Bar times in exchange-local seconds (DST-aware when the exchange time zone is known). Same as `t` for daily+ bars. */
+  local: () => Arr;
+  /** Regular session [start, end) as exchange-local time-of-day seconds, for markets with extended hours. */
+  regular?: [number, number];
 }
 
 export type InputDef =
@@ -63,6 +69,8 @@ export interface Output {
   plots: Record<string, Arr>;
   colors?: Record<string, (string | undefined)[]>;
   markers?: Marker[];
+  /** First bar whose look-back is complete. Set by indicators whose look-back is a span of time: the chart loads older history while this is past the first visible bar. */
+  warmup?: number;
 }
 
 export type Inputs = Record<string, number | string | boolean>;
@@ -82,6 +90,8 @@ export interface IndicatorDef {
   minMax?: [number, number];
   calc: (ctx: Ctx, inp: Inputs) => Output;
   description?: string;
+  /** Legend text after the short name; defaults to the numeric and source inputs. */
+  legend?: (inp: Inputs) => string;
 }
 
 const SRC = (d = 'close'): InputDef => ({ id: 'source', label: 'Source', type: 'source', default: d });
@@ -89,6 +99,7 @@ const LEN = (d: number, id = 'length', label = 'Length'): InputDef => ({ id, lab
 const FLT = (id: string, label: string, d: number, step = 0.1): InputDef => ({ id, label, type: 'float', default: d, step });
 const n = (v: unknown) => Number(v);
 const MA_TYPES = ['SMA', 'EMA', 'WMA', 'RMA', 'HMA', 'VWMA', 'DEMA', 'TEMA'];
+const SPAN_UNITS: Record<string, SpanUnit> = { Minutes: 'm', Hours: 'h', Days: 'D', Weeks: 'W', Months: 'M' };
 
 export function maByType(type: string, src: Arr, len: number, vol?: Arr): Arr {
   switch (type) {
@@ -166,6 +177,41 @@ export const INDICATORS: IndicatorDef[] = [
     inputs: [LEN(10), LEN(2, 'fast', 'Fast'), LEN(30, 'slow', 'Slow'), SRC()],
     plots: [{ id: 'ma', label: 'KAMA', color: '#ff6d00' }],
     calc: (c, i) => ({ plots: { ma: ta.kama(c.src(String(i.source)), n(i.length), n(i.fast), n(i.slow)) } }),
+  },
+  {
+    id: 'tfma',
+    name: 'Moving Average (Fixed Timeframe)',
+    short: 'TF MA',
+    category: 'Moving averages',
+    overlay: true,
+    description:
+      'Averages a fixed span of time, such as 5 days, so the line is the same on 1m, 5m or daily charts. Days count trading sessions. Minutes and hours count trading time. Weeks and months are calendar spans. Gaps in sparse pre/post-market bars count as an unchanged price.',
+    inputs: [
+      LEN(5, 'length', 'Timeframe length'),
+      { id: 'unit', label: 'Timeframe unit', type: 'select', default: 'Days', options: Object.keys(SPAN_UNITS) },
+      { id: 'type', label: 'MA type', type: 'select', default: 'SMA', options: ['SMA', 'EMA'] },
+      SRC(),
+      { id: 'ext', label: 'Include extended hours', type: 'bool', default: true },
+    ],
+    plots: [{ id: 'ma', label: 'MA', color: '#ff9800', width: 2 }],
+    legend: (i) => `${n(i.length)}${SPAN_UNITS[String(i.unit)] ?? 'D'} ${i.type} ${i.source}`,
+    calc: (c, i) => {
+      const reg = i.ext ? undefined : c.regular;
+      const local = c.local();
+      const use = reg
+        ? (k: number) => {
+            const tod = ((local[k] % 86400) + 86400) % 86400;
+            return tod >= reg[0] && tod < reg[1];
+          }
+        : undefined;
+      const { ma, firstValid } = spanMa(
+        { src: c.src(String(i.source)), t: c.t, local, intervalSec: c.intervalSec, intraday: c.intraday, use },
+        n(i.length),
+        SPAN_UNITS[String(i.unit)] ?? 'D',
+        i.type === 'EMA' ? 'EMA' : 'SMA',
+      );
+      return { plots: { ma }, warmup: firstValid };
+    },
   },
   {
     id: 'macross',
@@ -1459,7 +1505,7 @@ export function defaultInputs(def: IndicatorDef): Inputs {
 
 export const SOURCES = ['open', 'high', 'low', 'close', 'hl2', 'hlc3', 'ohlc4', 'hlcc4'];
 
-export function buildCtx(bars: Bar[], intervalSec: number, intraday: boolean, gmtOffsetSec: number): Ctx {
+export function buildCtx(bars: Bar[], intervalSec: number, intraday: boolean, gmtOffsetSec: number, opts: { tz?: string; regular?: [number, number] } = {}): Ctx {
   const t = bars.map((b) => b.t),
     o = bars.map((b) => b.o),
     h = bars.map((b) => b.h),
@@ -1510,7 +1556,9 @@ export function buildCtx(bars: Bar[], intervalSec: number, intraday: boolean, gm
     if (period === 'Q') return d.getUTCFullYear() * 4 + Math.floor(d.getUTCMonth() / 3);
     return d.getUTCFullYear();
   };
-  return { n: bars.length, t, o, h, l, c, v, src, periodKey, intervalSec, intraday };
+  let localCache: Arr | undefined;
+  const local = () => (localCache ??= intraday ? t.map((x) => x + (opts.tz ? tzOffset(x, opts.tz) : gmtOffsetSec)) : t);
+  return { n: bars.length, t, o, h, l, c, v, src, periodKey, intervalSec, intraday, local, regular: intraday ? opts.regular : undefined };
 }
 
 export function runIndicator(def: IndicatorDef, ctx: Ctx, inputs: Inputs): Output {

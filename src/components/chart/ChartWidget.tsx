@@ -11,7 +11,7 @@ import { resolvedDark, useSettings } from '../../store/settings';
 import { useQuote } from '../../lib/stream';
 import { useAlerts } from '../../store/alerts';
 import { usePaper } from '../../store/paper';
-import { INDICATOR_MAP } from '../../indicators/registry';
+import { INDICATOR_MAP, defaultInputs } from '../../indicators/registry';
 import { changeClass, displaySymbol, fmtCompact, fmtPct, fmtPrice, isNum } from '../../lib/format';
 import { providerLimitNote, RANGE_PRESETS } from '../../lib/intervals';
 import { SymbolLogo } from '../SymbolLogo';
@@ -194,6 +194,12 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
     setVersion((v) => v + 1);
   }, [engine, chart.indicators]);
 
+  // Indicators whose look-back is a span of time (e.g. a 5-day average on a 1m chart) may need more than the first load.
+  useEffect(() => {
+    if (engine?.needsHistory() && !data.noOlder && !data.loadingOlder) data.loadOlder();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engine, version, data.noOlder, data.loadingOlder]);
+
   useEffect(() => {
     engine?.setCompare(chart.compare, compareData);
   }, [engine, chart.compare, compareData]);
@@ -280,7 +286,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   useEffect(() => {
     if (!engine) return;
     engine.onRange = (r) => {
-      if (r && r.from < 20 && !noOlder) loadOlder();
+      if (r && (r.from < 20 || engine.needsHistory()) && !noOlder) loadOlder();
       if (props.syncTime && props.active && r) syncBus.emit('range', { from: chart.id, t1: engine.logicalToTime(r.from), t2: engine.logicalToTime(r.to) });
     };
     engine.onCrosshair = (info: CrosshairInfo) => {
@@ -406,7 +412,9 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
     const def = inst.type === 'script' ? null : INDICATOR_MAP[inst.type];
     const v = indValues.find((x) => x.id === inst.id);
     const name = def ? def.short : String(inst.inputs.name ?? 'Script');
-    const params = def
+    const params = def?.legend
+      ? def.legend({ ...defaultInputs(def), ...inst.inputs })
+      : def
       ? def.inputs
           .filter((i) => i.type === 'int' || i.type === 'float' || i.type === 'source')
           .slice(0, 4)

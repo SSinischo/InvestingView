@@ -129,6 +129,8 @@ export class ChartEngine {
   private paneHeights: number[] = [];
   onCrosshair?: (info: CrosshairInfo) => void;
   onRange?: (range: LogicalRange | null) => void;
+  /** Latest first bar with a complete look-back among indicators that report one (-1: none). */
+  private warmup = -1;
   onClick?: (info: CrosshairInfo & { shift: boolean }) => void;
   onDblClick?: (info: CrosshairInfo) => void;
 
@@ -340,8 +342,10 @@ export class ChartEngine {
     } else {
       this.chart.applyOptions({ timeScale: { timeVisible: data.intraday } });
       this.main.applyOptions({ priceFormat: this.priceFormat() });
-      // Keep the user's view when the same dataset is merely refreshed or extended.
-      this.render(!sameKey);
+      // Keep the user's view when the same dataset is merely refreshed or extended. Older history shifts bar
+      // indices, so the view moves by the number of bars put in front.
+      const prepended = sameKey && pb.length && nb.length && nb[0].t < pb[0].t ? nb.findIndex((b) => b.t >= pb[0].t) : 0;
+      this.render(!sameKey, Math.max(0, prepended));
     }
   }
 
@@ -392,8 +396,9 @@ export class ChartEngine {
     }
   }
 
-  private render(full: boolean) {
-    const range = full ? null : this.chart.timeScale().getVisibleLogicalRange();
+  private render(full: boolean, shift = 0) {
+    const prevRange = full ? null : this.chart.timeScale().getVisibleLogicalRange();
+    const range = prevRange && { from: prevRange.from + shift, to: prevRange.to + shift };
     this.computeTimes();
     const bars = this.mainBars();
     this.drawnBars = bars;
@@ -626,14 +631,16 @@ export class ChartEngine {
     if (!this.indicators.length) return;
     const bars = this.data.bars;
     const n = bars.length;
-    const ctx = buildCtx(bars, this.data.intervalSec, this.data.intraday, this.data.gmtOffset);
+    const ctx = buildCtx(bars, this.data.intervalSec, this.data.intraday, this.data.gmtOffset, { tz: this.data.exchangeTz, regular: this.data.regular });
     let markersChanged = false;
     let maxLen = n;
+    let warmup = -1;
     for (const r of this.indicators) {
       if (!r.inst.visible) continue;
       const prevMarkers = r.output?.markers?.length ?? 0;
       r.output = r.inst.type === 'script' ? runScript(r.inst.script ?? '', ctx, r.inst.inputs) : runIndicator(r.def, ctx, r.inst.inputs);
       if ((r.output.markers?.length ?? 0) !== prevMarkers) markersChanged = true;
+      if (r.output.warmup !== undefined) warmup = Math.max(warmup, r.output.warmup);
       for (const vals of Object.values(r.output.plots)) maxLen = Math.max(maxLen, vals.length);
     }
     // Plots longer than the bar count (e.g. Ichimoku leading spans) extend into future time slots.
@@ -663,6 +670,7 @@ export class ChartEngine {
       }
     }
     if (markersChanged) this.renderMarkers();
+    this.warmup = warmup;
   }
 
   /** Display times for all bars plus `extra` projected future bar slots. */
@@ -872,6 +880,14 @@ export class ChartEngine {
     const n = this.data.bars.length;
     this.chart.timeScale().setVisibleLogicalRange({ from: n - count, to: n + 5 });
   }
+  /** True when an indicator's look-back reaches past the loaded history at the first visible bar. */
+  needsHistory(): boolean {
+    const n = this.data.bars.length;
+    if (this.warmup <= 0 || !n) return false;
+    const from = this.chart.timeScale().getVisibleLogicalRange()?.from ?? n - 1;
+    return this.warmup > Math.max(0, Math.min(n - 1, Math.floor(from)));
+  }
+
   getVisibleLogicalRange() {
     return this.chart.timeScale().getVisibleLogicalRange();
   }
