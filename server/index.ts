@@ -1,3 +1,4 @@
+import './env.ts';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import compression from 'compression';
 import { createServer } from 'node:http';

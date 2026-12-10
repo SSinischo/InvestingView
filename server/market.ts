@@ -303,11 +303,18 @@ function normNews(n: any): NewsItem {
 
 export async function getNews(query: string, count = 30): Promise<NewsItem[]> {
   return cached(`news:${query}:${count}`, 120_000, async () => {
-    const j = await yahoo.request('/v1/finance/search', {
-      params: { q: query, quotesCount: 0, newsCount: count, lang: 'en-US', region: 'US' },
-      crumb: false,
-    });
-    return (j.news ?? []).map(normNews);
+    const run = async (q: string) => {
+      const j = await yahoo.request('/v1/finance/search', {
+        params: { q, quotesCount: 0, newsCount: count, lang: 'en-US', region: 'US' },
+        crumb: false,
+      });
+      return (j.news ?? []).map(normNews) as NewsItem[];
+    };
+    let items = await run(query);
+    // Crypto/FX/futures/index tickers (BTC-USD, EURUSD=X, ES=F, ^GSPC) often have no news under the raw symbol.
+    const base = query.replace(/^\^/, '').replace(/=[FX]$/, '').replace(/-(USD|USDT|EUR|GBP)$/, '');
+    if (!items.length && base && base !== query) items = await run(base);
+    return items;
   });
 }
 

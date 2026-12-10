@@ -146,6 +146,66 @@ class FinnhubStreamProvider implements StreamProvider {
   }
 }
 
+/** Alpaca market data websocket (free IEX feed or paid SIP). Enabled with ALPACA_KEY_ID + ALPACA_SECRET_KEY. */
+class AlpacaStreamProvider implements StreamProvider {
+  name = 'alpaca';
+  private ws: WebSocket | null = null;
+  private ready = false;
+  private symbols = new Set<string>();
+  private subscribed = new Set<string>();
+  private onTick: (t: Tick) => void = () => {};
+  constructor(
+    private key: string,
+    private secret: string,
+    private feed: string,
+  ) {}
+  accepts(symbol: string) {
+    return /^[A-Z][A-Z.]{0,6}$/.test(symbol);
+  }
+  start(onTick: (t: Tick) => void) {
+    this.onTick = onTick;
+  }
+  setSymbols(symbols: string[]) {
+    this.symbols = new Set(symbols);
+    if (!this.ws && this.symbols.size) this.connect();
+    else this.sync();
+  }
+  private connect() {
+    const ws = new WebSocket(`wss://stream.data.alpaca.markets/v2/${this.feed}`);
+    this.ws = ws;
+    this.ready = false;
+    ws.on('message', (data) => {
+      try {
+        for (const m of JSON.parse(data.toString())) {
+          if (m.T === 'success' && m.msg === 'connected') ws.send(JSON.stringify({ action: 'auth', key: this.key, secret: this.secret }));
+          else if (m.T === 'success' && m.msg === 'authenticated') {
+            this.ready = true;
+            this.subscribed.clear();
+            this.sync();
+          } else if (m.T === 't') this.onTick({ s: m.S, p: m.p, t: Date.parse(m.t), ls: m.s });
+        }
+      } catch {
+        /* ignore */
+      }
+    });
+    ws.on('close', () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      setTimeout(() => this.symbols.size && !this.ws && this.connect(), 5000);
+    });
+    ws.on('error', () => ws.close());
+  }
+  private sync() {
+    const ws = this.ws;
+    if (!ws || !this.ready || ws.readyState !== WebSocket.OPEN) return;
+    const add = [...this.symbols].filter((s) => !this.subscribed.has(s));
+    const remove = [...this.subscribed].filter((s) => !this.symbols.has(s));
+    if (add.length) ws.send(JSON.stringify({ action: 'subscribe', trades: add }));
+    if (remove.length) ws.send(JSON.stringify({ action: 'unsubscribe', trades: remove }));
+    this.subscribed = new Set(this.symbols);
+  }
+}
+
 interface ClientState {
   symbols: Set<string>;
   pending: Map<string, Tick>;
@@ -159,6 +219,9 @@ export class StreamHub {
   private pollTimer: NodeJS.Timeout | null = null;
 
   constructor() {
+    // Providers are tried in order; each symbol is claimed by the first provider that accepts it.
+    if (process.env.ALPACA_KEY_ID && process.env.ALPACA_SECRET_KEY)
+      this.providers.push(new AlpacaStreamProvider(process.env.ALPACA_KEY_ID, process.env.ALPACA_SECRET_KEY, process.env.ALPACA_FEED ?? 'iex'));
     if (process.env.FINNHUB_API_KEY) this.providers.push(new FinnhubStreamProvider(process.env.FINNHUB_API_KEY));
     if (process.env.DISABLE_YAHOO_STREAM !== '1') this.providers.push(new YahooStreamProvider());
     for (const p of this.providers) p.start((t) => this.onTick(t));
