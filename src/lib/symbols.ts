@@ -1,3 +1,4 @@
+import { fmtExpiryLong, fmtStrike, parseOcc } from '../../shared/options';
 // Display names and built-in icons for indices, futures and other tickers that have no company logo.
 
 /** Index tickers in Yahoo's spelling ("^GSPC") → [common short name, full name]. */
@@ -118,6 +119,8 @@ export const indexName = (symbol: string): string | undefined => INDICES[symbol]
 
 /** Full name for indices, futures and a few others we know better than the data feed does. */
 export function symbolName(symbol: string): string | undefined {
+  const occ = parseOcc(symbol);
+  if (occ) return `${occ.underlying.replace(/^\^/, '')} ${fmtExpiryLong(occ.expiry)} $${fmtStrike(occ.strike)} ${occ.type === 'call' ? 'Call' : 'Put'}`;
   const root = futuresRoot(symbol);
   return INDICES[symbol]?.[1] ?? (root ? FUTURES[root] : undefined) ?? OTHER[symbol];
 }

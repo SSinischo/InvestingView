@@ -25,7 +25,11 @@ import { NewsList } from '../components/NewsList';
 import { TechnicalsSummaryCard, TechnicalsTab } from '../components/TechnicalsWidget';
 import { SeasonalsTab } from '../components/symbol/SeasonalsTab';
 import { NotesCard } from '../components/symbol/NotesCard';
-import { AnalysisTab, FinancialsTab, HoldersTab, OptionsTab, ProfileTab, Section, StatGrid, s, v } from '../components/symbol/SymbolTabs';
+import { AnalysisTab, FinancialsTab, HoldersTab, ProfileTab, Section, StatGrid, s, v } from '../components/symbol/SymbolTabs';
+import { OptionChainView } from '../components/options/OptionChain';
+import { ContractOverview } from '../components/options/ContractOverview';
+import { daysTo, fmtExpiryLong, fmtStrike, parseOcc } from '../../shared/options';
+import { useOptions } from '../store/options';
 
 const COMPARE_COLORS = ['#ff9800', '#9c27b0', '#00bcd4', '#e91e63', '#4caf50', '#795548', '#3f51b5'];
 
@@ -104,7 +108,15 @@ export default function SymbolPage() {
 
   const isEquity = q?.type === 'EQUITY';
   const isFund = q?.type === 'ETF' || q?.type === 'MUTUALFUND';
-  const tabs: { id: TabId; label: string }[] = [
+  const occ = parseOcc(symbol);
+  const draftLegs = useOptions((st) => st.drafts[symbol]?.length ?? 0);
+  const tabs: { id: TabId; label: string }[] = occ
+    ? [
+        { id: 'overview', label: 'Contract' },
+        { id: 'technicals', label: 'Technicals' },
+        { id: 'news', label: `${occ.underlying.replace('^', '')} news` },
+      ]
+    : [
     { id: 'overview', label: 'Overview' },
     { id: 'technicals', label: 'Technicals' },
     { id: 'news', label: 'News' },
@@ -113,7 +125,7 @@ export default function SymbolPage() {
     ...(isEquity || isFund ? [{ id: 'holders' as TabId, label: isFund ? 'Holdings' : 'Holders' }] : []),
     { id: 'seasonals', label: 'Seasonals' },
     ...(sum?.assetProfile || sum?.summaryProfile || sum?.fundProfile ? [{ id: 'profile' as TabId, label: 'Profile' }] : []),
-  ];
+      ];
 
   const ext =
     q && q.type !== 'CRYPTOCURRENCY'
@@ -391,12 +403,27 @@ export default function SymbolPage() {
               <Tabs tabs={tabs} value={tab} onChange={setTab} className="px-1 md:px-0" />
             </div>
             <div className="px-3 py-4 md:px-0">
-              {tab === 'overview' && <Overview symbol={symbol} sum={sum} onTab={setTab} />}
+              {tab === 'overview' && (occ ? <ContractOverview symbol={symbol} /> : <Overview symbol={symbol} sum={sum} onTab={setTab} />)}
               {tab === 'technicals' && <TechnicalsTab symbol={symbol} />}
-              {tab === 'news' && <NewsList symbols={[symbol]} count={50} />}
+              {tab === 'news' && <NewsList symbols={[occ?.underlying ?? symbol]} count={50} />}
               {tab === 'financials' && <FinancialsTab symbol={symbol} />}
               {tab === 'analysis' && <AnalysisTab sum={sum} price={q?.price} />}
-              {tab === 'options' && <OptionsTab symbol={symbol} />}
+              {tab === 'options' && (
+                <div>
+                  <div className="mb-3 flex flex-wrap gap-2">
+                    <button className="btn-primary" onClick={() => nav(`/options/${encodeURIComponent(symbol)}`)}>
+                      Options analysis →
+                    </button>
+                    <button className="btn-outline" onClick={() => nav(`/options/${encodeURIComponent(symbol)}?tab=builder`)}>
+                      Strategy builder{draftLegs ? ` (${draftLegs} leg${draftLegs === 1 ? '' : 's'})` : ''}
+                    </button>
+                    <button className="btn-outline" onClick={() => nav(`/options/${encodeURIComponent(symbol)}?tab=volatility`)}>
+                      Volatility
+                    </button>
+                  </div>
+                  <OptionChainView symbol={symbol} />
+                </div>
+              )}
               {tab === 'holders' && <HoldersTab sum={sum} />}
               {tab === 'seasonals' && <SeasonalsTab symbol={symbol} />}
               {tab === 'profile' && <ProfileTab sum={sum} />}
@@ -517,6 +544,14 @@ function KeyStats({ symbol, sum, tiles }: { symbol: string; sum: any; tiles?: bo
       ['Circulating supply', fmtCompact(v(sd.circulatingSupply))],
       ['Volume (24h)', fmtCompact(v(sd.volume24Hr))],
       ['Start date', v(sd.startDate) ? fmtDate(v(sd.startDate)! * 1000) : '—'],
+    );
+  } else if (q.type === 'OPTION') {
+    const o = parseOcc(symbol);
+    rows.push(
+      ['Open interest', fmtNum(q.openInterest, 0)],
+      ['Strike', o ? `$${fmtStrike(o.strike)}` : '—'],
+      ['Expiration', o ? `${fmtExpiryLong(o.expiry)} (${daysTo(o.expiry)}d)` : '—'],
+      ['Underlying', o?.underlying ?? q.underlying ?? '—'],
     );
   } else if (q.type === 'FUTURE') {
     rows.push(['Open interest', fmtNum(v(sd.openInterest), 0)], ['Settlement date', v(sd.expireDate) ? fmtDate(v(sd.expireDate)! * 1000) : '—']);

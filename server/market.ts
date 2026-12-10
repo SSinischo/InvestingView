@@ -1,11 +1,16 @@
 import { yahoo, YahooError } from './yahoo.ts';
 import { cached } from './cache.ts';
 import { localDateUtc } from '../shared/tz.ts';
+import { expiryStats } from '../shared/options.ts';
 import type {
   CalendarResponse,
   HeatmapItem,
   HistoryResponse,
   NewsItem,
+  OptionChain,
+  OptionContract,
+  OptionsOverview,
+  OptionsResponse,
   Quote,
   ScreenerFilter,
   ScreenerRequest,
@@ -86,12 +91,22 @@ export function normQuote(q: any): Quote {
     // Yahoo reports exchangeDataDelayedBy=15 for Nasdaq/NYSE even when the source is a real-time feed
     // ("Nasdaq Real Time Price", "Free Realtime Quote"), so trust the source name first.
     delay: /real\s?time/i.test(q.quoteSourceName ?? '') ? 0 : num(q.exchangeDataDelayedBy),
-    priceHint: num(q.priceHint),
+    // Options trade in cents; Yahoo sometimes reports a 4-decimal hint for them.
+    priceHint: q.quoteType === 'OPTION' ? 2 : num(q.priceHint),
     firstTradeDate: num(q.firstTradeDateMilliseconds),
     netAssets: num(q.netAssets),
     ytdReturn: num(q.ytdReturn),
     threeMonthReturn: num(q.trailingThreeMonthReturns),
     expenseRatio: num(q.netExpenseRatio),
+    ...(q.quoteType === 'OPTION'
+      ? {
+          underlying: q.underlyingSymbol,
+          strike: num(q.strike),
+          optionType: /put/i.test(q.optionsType ?? '') ? ('put' as const) : ('call' as const),
+          expireDate: ms(q.expireDate),
+          openInterest: num(q.openInterest),
+        }
+      : {}),
   };
 }
 
@@ -218,7 +233,7 @@ export async function getHistory(opts: {
       out.currency ??= meta.currency;
       out.timezone ??= meta.exchangeTimezoneName;
       out.gmtOffset ??= meta.gmtoffset;
-      out.priceHint ??= meta.priceHint;
+      out.priceHint ??= meta.instrumentType === 'OPTION' ? 2 : meta.priceHint;
       if (!out.sessions && meta.currentTradingPeriod) {
         const ctp = meta.currentTradingPeriod;
         const pair = (p: any) => (p ? ([p.start, p.end] as [number, number]) : undefined);
@@ -536,22 +551,96 @@ export async function getFinancials(symbol: string): Promise<FinancialStatements
   }, 21_600_000);
 }
 
-export async function getOptions(symbol: string, date?: number) {
-  return cached(`opt:${symbol}:${date ?? ''}`, 30_000, async () => {
-    const j = await yahoo.request(`/v7/finance/options/${encodeURIComponent(symbol)}`, {
-      params: { date, formatted: false },
-    });
-    const r = j?.optionChain?.result?.[0];
-    if (!r) throw new YahooError('No options data', 404);
-    return {
-      expirations: r.expirationDates ?? [],
-      strikes: r.strikes ?? [],
-      quote: r.quote ? normQuote(r.quote) : undefined,
-      calls: r.options?.[0]?.calls ?? [],
-      puts: r.options?.[0]?.puts ?? [],
-      expiration: r.options?.[0]?.expirationDate,
-    };
-  });
+function normContract(c: any, type: 'call' | 'put'): OptionContract {
+  return {
+    symbol: c.contractSymbol,
+    type,
+    strike: num(c.strike) ?? 0,
+    expiration: num(c.expiration) ?? 0,
+    last: num(c.lastPrice),
+    change: num(c.change),
+    changePct: num(c.percentChange),
+    bid: num(c.bid),
+    ask: num(c.ask),
+    volume: num(c.volume),
+    oi: num(c.openInterest),
+    iv: num(c.impliedVolatility),
+    itm: c.inTheMoney,
+    lastTrade: ms(c.lastTradeDate),
+  };
+}
+
+/** One expiration of a chain (the nearest when `date` is omitted), with the list of all expirations. */
+async function getOptionChain(symbol: string, date?: number) {
+  return cached(
+    `opt:${symbol}:${date ?? ''}`,
+    30_000,
+    async () => {
+      const j = await yahoo.request(`/v7/finance/options/${encodeURIComponent(symbol)}`, {
+        params: { date, formatted: false },
+      });
+      const r = j?.optionChain?.result?.[0];
+      if (!r) throw new YahooError('No options data', 404);
+      const o = r.options?.[0];
+      const chain: OptionChain = {
+        expiration: num(o?.expirationDate) ?? date ?? r.expirationDates?.[0] ?? 0,
+        calls: (o?.calls ?? []).map((c: any) => normContract(c, 'call')),
+        puts: (o?.puts ?? []).map((c: any) => normContract(c, 'put')),
+      };
+      return { underlying: r.quote ? normQuote(r.quote) : undefined, expirations: (r.expirationDates ?? []) as number[], chain };
+    },
+    120_000,
+  );
+}
+
+/** Risk-free rate from the 13-week T-bill yield (^IRX), as a decimal. */
+async function riskFreeRate(): Promise<number> {
+  return cached(
+    'rate:irx',
+    3600_000,
+    async () => {
+      const [q] = await getQuotes(['^IRX'], 60_000);
+      return q?.price > 0 && q.price < 25 ? q.price / 100 : 0.04;
+    },
+    86_400_000,
+  ).catch(() => 0.04);
+}
+
+const divYieldOf = (q?: Quote) => (q?.dividendYield && q.dividendYield > 0 && q.dividendYield < 30 ? q.dividendYield / 100 : 0);
+
+/**
+ * Option chains for `dates` (seconds; 'all' for every expiration; omitted for the nearest). Unknown dates are dropped:
+ * Yahoo returns an empty chain for a date it does not list.
+ */
+export async function getOptions(symbol: string, dates?: number[] | 'all'): Promise<OptionsResponse> {
+  const base = await getOptionChain(symbol);
+  const want = dates === 'all' ? base.expirations : (dates ?? []).filter((d) => base.expirations.includes(d));
+  const chains = want.length
+    ? await Promise.all(want.map((d) => (d === base.chain.expiration ? base.chain : getOptionChain(symbol, d).then((x) => x.chain))))
+    : dates === undefined || !dates.length
+      ? [base.chain]
+      : [];
+  return { underlying: base.underlying, expirations: base.expirations, chains, rate: await riskFreeRate(), divYield: divYieldOf(base.underlying) };
+}
+
+/** Per-expiration summary of the whole chain: ATM IV and straddle, volume, open interest and max pain. */
+export async function getOptionsOverview(symbol: string): Promise<OptionsOverview> {
+  return cached(
+    `optov:${symbol}`,
+    60_000,
+    async () => {
+      const all = await getOptions(symbol, 'all');
+      const spot = all.underlying?.price ?? 0;
+      const env = { spot, r: all.rate, q: all.divYield };
+      return {
+        underlying: all.underlying,
+        rate: all.rate,
+        divYield: all.divYield,
+        expirations: all.chains.map((c) => ({ expiration: c.expiration, ...expiryStats(c.calls, c.puts, env) })),
+      };
+    },
+    300_000,
+  );
 }
 
 export async function getRecommendations(symbol: string): Promise<string[]> {

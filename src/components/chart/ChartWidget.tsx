@@ -10,7 +10,7 @@ import { useDrawings } from '../../store/drawings';
 import { resolvedDark, useSettings } from '../../store/settings';
 import { useQuote } from '../../lib/stream';
 import { useAlerts } from '../../store/alerts';
-import { usePaper } from '../../store/paper';
+import { contractMultiplier, usePaper } from '../../store/paper';
 import { INDICATOR_MAP, defaultInputs } from '../../indicators/registry';
 import { changeClass, displaySymbol, fmtCompact, fmtPct, fmtPrice, isNum } from '../../lib/format';
 import { providerLimitNote, RANGE_PRESETS } from '../../lib/intervals';
@@ -217,7 +217,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
         if (a.value2 !== undefined) specs.push({ id: `a2-${a.id}`, price: a.value2, color: '#ff9800', title: '⏰ Alert' });
       }
     if (position) {
-      const pnl = quote?.price ? (quote.price - position.avgPrice) * position.qty : 0;
+      const pnl = quote?.price ? (quote.price - position.avgPrice) * position.qty * contractMultiplier(chart.symbol) : 0;
       specs.push({
         id: 'pos',
         price: position.avgPrice,

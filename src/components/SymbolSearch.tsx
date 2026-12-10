@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Clock, Plus, Search, X } from 'lucide-react';
 import type { SearchResult } from '../../shared/types';
 import { searchSymbols } from '../lib/api';
+import { parseOptionQuery, resolveOptionQuery } from '../lib/optionSearch';
 import { displaySymbol, typeLabel } from '../lib/format';
 import { Modal } from './ui';
 import { SymbolLogo } from './SymbolLogo';
@@ -87,13 +88,16 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
     }
     let alive = true;
     setLoading(true);
+    // Option contracts: "AAPL 300c", "SPY dec 19 600 put", OCC symbols; with the Options filter a bare ticker lists its contracts.
+    const oq = parseOptionQuery(q, filter === 'options');
     const id = setTimeout(() => {
-      searchSymbols(q, 40)
-        .then((r) => {
+      Promise.all([searchSymbols(q, 40).catch(() => [] as SearchResult[]), oq ? resolveOptionQuery(oq).catch(() => [] as SearchResult[]) : Promise.resolve([] as SearchResult[])])
+        .then(([found, opts]) => {
           if (!alive) return;
+          const r = [...opts, ...found.filter((x) => !opts.some((o) => o.symbol === x.symbol))];
           // Allow direct entry of any ticker even if search misses it.
           const upper = q.toUpperCase().replace(/\s+/g, '');
-          if (/^[A-Z0-9^=.\-]{1,15}$/.test(upper) && !r.some((x) => x.symbol === upper))
+          if (!oq && /^[A-Z0-9^=.\-]{1,15}$/.test(upper) && !r.some((x) => x.symbol === upper))
             r.push({ symbol: upper, name: 'Go to symbol', exchange: '', type: '' });
           setResults(r);
           setSel(0);
@@ -105,7 +109,7 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
       alive = false;
       clearTimeout(id);
     };
-  }, [query]);
+  }, [query, filter]);
 
   const shown = useMemo(() => {
     const base = results ?? (query.trim() ? [] : [...getRecent(), ...POPULAR.filter((p) => !getRecent().some((r) => r.symbol === p.symbol))]);
@@ -129,7 +133,7 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search symbol or company"
+            placeholder={filter === 'options' ? 'Ticker, or e.g. AAPL 300c Dec 18' : 'Search symbol, company or option (AAPL 300c)'}
             className="h-10 flex-1 text-base uppercase outline-none placeholder:normal-case"
             onKeyDown={(e) => {
               if (e.key === 'ArrowDown') {

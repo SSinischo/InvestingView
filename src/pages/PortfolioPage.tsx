@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AreaSeries, createChart, type UTCTimestamp } from 'lightweight-charts';
 import { Plus, RotateCcw, X } from 'lucide-react';
-import { usePaper, equityOf } from '../store/paper';
+import { usePaper, equityOf, contractMultiplier } from '../store/paper';
 import { useQuote, useQuoteStore } from '../lib/stream';
 import { changeClass, displaySymbol, fmtNum, fmtPct, fmtPrice, timeAgo } from '../lib/format';
 import { SymbolLogo } from '../components/SymbolLogo';
@@ -57,8 +57,8 @@ export default function PortfolioPage() {
   useQuoteStore((s) => s.quotes); // re-render on price changes for live P&L
   const equity = equityOf(paper);
   const positions = Object.values(paper.positions);
-  const unrealized = positions.reduce((a, p) => a + ((useQuoteStore.getState().quotes[p.symbol]?.price ?? p.avgPrice) - p.avgPrice) * p.qty, 0);
-  const gross = positions.reduce((a, p) => a + Math.abs(p.qty) * (useQuoteStore.getState().quotes[p.symbol]?.price ?? p.avgPrice), 0);
+  const unrealized = positions.reduce((a, p) => a + ((useQuoteStore.getState().quotes[p.symbol]?.price ?? p.avgPrice) - p.avgPrice) * p.qty * contractMultiplier(p.symbol), 0);
+  const gross = positions.reduce((a, p) => a + Math.abs(p.qty) * contractMultiplier(p.symbol) * (useQuoteStore.getState().quotes[p.symbol]?.price ?? p.avgPrice), 0);
   const working = paper.orders.filter((o) => o.status === 'open');
   const history = paper.orders.filter((o) => o.status !== 'open');
   const total = equity - paper.startingCash;
@@ -212,7 +212,7 @@ export default function PortfolioPage() {
 function PositionCard({ symbol, qty, avg, onOpen, onClose }: { symbol: string; qty: number; avg: number; onOpen: () => void; onClose: () => void }) {
   const q = useQuote(symbol);
   const last = q?.price ?? avg;
-  const pnl = (last - avg) * qty;
+  const pnl = (last - avg) * qty * contractMultiplier(symbol);
   const pct = ((last - avg) / avg) * 100 * Math.sign(qty);
   return (
     <div className="flex items-center gap-2.5 border-b border-line py-2">
@@ -245,7 +245,7 @@ function PositionCard({ symbol, qty, avg, onOpen, onClose }: { symbol: string; q
 function PositionRow({ symbol, qty, avg, onOpen, onClose }: { symbol: string; qty: number; avg: number; onOpen: () => void; onClose: () => void }) {
   const q = useQuote(symbol);
   const last = q?.price ?? avg;
-  const pnl = (last - avg) * qty;
+  const pnl = (last - avg) * qty * contractMultiplier(symbol);
   const pct = ((last - avg) / avg) * 100 * Math.sign(qty);
   return (
     <tr className="border-b border-line hover:bg-hover">
@@ -259,7 +259,7 @@ function PositionRow({ symbol, qty, avg, onOpen, onClose }: { symbol: string; qt
       <td className="tabular text-right">{fmtNum(Math.abs(qty), Math.abs(qty) % 1 ? 4 : 0)}</td>
       <td className="tabular text-right">{fmtPrice(avg)}</td>
       <td className="tabular text-right">{fmtPrice(last, q?.priceHint)}</td>
-      <td className="tabular text-right">{fmtNum(last * qty)}</td>
+      <td className="tabular text-right">{fmtNum(last * qty * contractMultiplier(symbol))}</td>
       <td className={`tabular text-right ${changeClass(pnl)}`}>
         {pnl >= 0 ? '+' : ''}
         {fmtNum(pnl)} ({fmtPct(pct)})

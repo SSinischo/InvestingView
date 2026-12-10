@@ -36,6 +36,7 @@ const PortfolioPage = lazy(() => import('./pages/PortfolioPage'));
 const AlertsPage = lazy(() => import('./pages/AlertsPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const MorePage = lazy(() => import('./pages/MorePage'));
+const OptionsPage = lazy(() => import('./pages/OptionsPage'));
 
 function ThemeSync() {
   const theme = useSettings((s) => s.theme);
@@ -58,6 +59,7 @@ const NAV = [
   { to: '/chart', label: 'Supercharts' },
   { to: '/watchlist', label: 'Watchlists' },
   { to: '/screener', label: 'Screener' },
+  { to: '/options', label: 'Options' },
   { to: '/heatmap', label: 'Heatmaps' },
   { to: '/calendar', label: 'Calendars' },
   { to: '/news', label: 'News' },
@@ -177,6 +179,8 @@ function Shell() {
             <Route path="/chart/:symbol" element={<ChartPage />} />
             <Route path="/symbol/:symbol" element={<SymbolPage />} />
             <Route path="/screener" element={<ScreenerPage />} />
+            <Route path="/options" element={<OptionsPage />} />
+            <Route path="/options/:symbol" element={<OptionsPage />} />
             <Route path="/heatmap" element={<HeatmapPage />} />
             <Route path="/calendar" element={<CalendarPage />} />
             <Route path="/news" element={<NewsPage />} />

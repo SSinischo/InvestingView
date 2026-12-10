@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { uid } from '../lib/format';
+import { fmtStrike, fromTradingViewOption, parseOcc } from '../../shared/options';
 
 /** Items are symbols; entries starting with "###" are section headers (TradingView export convention). */
 export interface Watchlist {
@@ -159,7 +160,7 @@ export const useWatchlists = create<WatchlistState>()(
             .split(/[\s,;]+/)
             .map((t) => t.trim())
             .filter(Boolean)
-            .map((t) => (isSection(t) ? t : t.includes(':') ? t.split(':')[1] : t).toUpperCase().replace(/^###/, '###'));
+            .map((t) => (isSection(t) ? t : (fromTradingViewOption(t) ?? (t.includes(':') ? t.split(':')[1] : t))).toUpperCase().replace(/^###/, '###'));
           return get().createList(name, [...new Set(items)]);
         },
       };
@@ -173,5 +174,11 @@ export function useActiveList() {
 }
 
 export function exportListText(list: Watchlist) {
-  return list.items.join(',');
+  // Option contracts in TradingView's spelling (OPRA:AAPL261218C300.0) so the file imports there too.
+  return list.items
+    .map((it) => {
+      const o = parseOcc(it);
+      return o ? `OPRA:${it.slice(0, -8)}${fmtStrike(o.strike)}${Number.isInteger(o.strike) ? '.0' : ''}` : it;
+    })
+    .join(',');
 }

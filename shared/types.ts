@@ -61,6 +61,12 @@ export interface Quote {
   ytdReturn?: number; // %
   threeMonthReturn?: number; // %
   expenseRatio?: number; // %
+  // Option contracts
+  underlying?: string;
+  strike?: number;
+  optionType?: 'call' | 'put';
+  expireDate?: number; // ms (00:00 UTC of the expiry date)
+  openInterest?: number;
 }
 
 /** Streaming tick (subset of quote fields). */
@@ -162,4 +168,60 @@ export interface CalendarResponse {
   columns: { id: string; label: string; type: string }[];
   rows: Record<string, string | number | null>[];
   total: number;
+}
+
+/** One option contract in a chain. */
+export interface OptionContract {
+  symbol: string;
+  type: 'call' | 'put';
+  strike: number;
+  /** Expiration date: 00:00 UTC of the expiry day, in seconds. */
+  expiration: number;
+  last?: number;
+  change?: number;
+  changePct?: number;
+  bid?: number;
+  ask?: number;
+  volume?: number;
+  oi?: number;
+  /** The feed's implied volatility (0.25 = 25%). */
+  iv?: number;
+  itm?: boolean;
+  lastTrade?: number; // ms
+}
+
+export interface OptionChain {
+  expiration: number;
+  calls: OptionContract[];
+  puts: OptionContract[];
+}
+
+export interface OptionsResponse {
+  underlying?: Quote;
+  /** Every listed expiration (seconds). */
+  expirations: number[];
+  chains: OptionChain[];
+  /** Risk-free rate (13-week T-bill) and the underlying's dividend yield, both as decimals. */
+  rate: number;
+  divYield: number;
+}
+
+export interface ExpirySummary {
+  expiration: number;
+  atmStrike?: number;
+  atmIv?: number;
+  straddle?: number;
+  callVolume: number;
+  putVolume: number;
+  callOI: number;
+  putOI: number;
+  maxPain?: number;
+  contracts: number;
+}
+
+export interface OptionsOverview {
+  underlying?: Quote;
+  rate: number;
+  divYield: number;
+  expirations: ExpirySummary[];
 }

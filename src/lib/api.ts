@@ -3,6 +3,8 @@ import type {
   HeatmapItem,
   HistoryResponse,
   NewsItem,
+  OptionsOverview,
+  OptionsResponse,
   Quote,
   ScreenerRequest,
   ScreenerResponse,
@@ -67,10 +69,11 @@ export interface Statement {
 export type Financials = Record<'annual' | 'quarterly', Record<'income' | 'balance' | 'cashflow', Statement>>;
 export const fetchFinancials = (symbol: string) => api<Financials>(`/financials/${encodeURIComponent(symbol)}`);
 
-export const fetchOptions = (symbol: string, date?: number) =>
-  api<{ expirations: number[]; strikes: number[]; quote?: Quote; calls: any[]; puts: any[]; expiration?: number }>(
-    `/options/${encodeURIComponent(symbol)}?${q({ date })}`,
-  );
+/** Chains for the given expirations ('all' for every one); omit for the nearest expiration. */
+export const fetchOptions = (symbol: string, dates?: number[] | 'all') =>
+  api<OptionsResponse>(`/options/${encodeURIComponent(symbol)}?${q({ dates: dates === 'all' ? 'all' : dates?.join(',') })}`);
+
+export const fetchOptionsOverview = (symbol: string) => api<OptionsOverview>(`/options/${encodeURIComponent(symbol)}/overview`);
 
 export const fetchNews = (p: { symbols?: string[]; q?: string; count?: number; limit?: number }) =>
   api<NewsItem[]>(`/news?${q({ symbols: p.symbols?.join(','), q: p.q, count: p.count, limit: p.limit })}`);

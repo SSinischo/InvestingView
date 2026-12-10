@@ -2,6 +2,7 @@ import { memo, useEffect, useState, type ReactNode } from 'react';
 import { logoUrl } from '../lib/api';
 import { displaySymbol } from '../lib/format';
 import { symbolIcon, type IconShape, type IconSpec } from '../lib/symbols';
+import { parseOcc } from '../../shared/options';
 import { useSettings } from '../store/settings';
 
 const PALETTE = ['#2962ff', '#089981', '#f23645', '#ff9800', '#9c27b0', '#00bcd4', '#e91e63', '#4caf50', '#795548', '#607d8b'];
@@ -100,7 +101,26 @@ function SpecialIcon({ spec, size, className }: { spec: IconSpec; size: number; 
   );
 }
 
+/** Option contracts wear their underlying's logo with a small call/put badge. */
 export const SymbolLogo = memo(function SymbolLogo({ symbol, size = 24, className = '' }: { symbol: string; size?: number; className?: string }) {
+  const occ = parseOcc(symbol);
+  if (!occ) return <BaseLogo symbol={symbol} size={size} className={className} />;
+  const b = Math.max(10, Math.round(size * 0.46));
+  return (
+    <span className={`relative inline-flex shrink-0 ${className}`} style={{ width: size, height: size, minWidth: size }}>
+      <BaseLogo symbol={occ.underlying} size={size} />
+      <span
+        className={`absolute -bottom-0.5 -right-0.5 flex items-center justify-center rounded-full border border-panel font-bold leading-none text-white ${occ.type === 'call' ? 'bg-up' : 'bg-down'}`}
+        style={{ width: b, height: b, fontSize: b * 0.62 }}
+        aria-label={occ.type}
+      >
+        {occ.type === 'call' ? 'C' : 'P'}
+      </span>
+    </span>
+  );
+});
+
+function BaseLogo({ symbol, size = 24, className = '' }: { symbol: string; size?: number; className?: string }) {
   const enabled = useSettings((s) => s.logoIcons);
   const special = symbolIcon(symbol);
   const [err, setErr] = useState(() => failed.has(symbol));
@@ -156,4 +176,4 @@ export const SymbolLogo = memo(function SymbolLogo({ symbol, size = 24, classNam
       />
     </span>
   );
-});
+}

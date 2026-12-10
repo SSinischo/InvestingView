@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { useState } from 'react';
 import { Modal, toast } from './ui';
-import { usePaper, equityOf, type OrderType, type Side } from '../store/paper';
+import { usePaper, equityOf, contractMultiplier, type OrderType, type Side } from '../store/paper';
+import { isOptionSymbol } from '../../shared/options';
 import { useQuote } from '../lib/stream';
 import { displaySymbol, fmtPrice, fmtNum } from '../lib/format';
 import { SymbolLogo } from './SymbolLogo';
@@ -27,7 +28,7 @@ function OrderTicket({ opts, onClose }: { opts: TicketOpts; onClose: () => void 
   const q = useQuote(symbol);
   const [side, setSide] = useState<Side>(opts.side ?? 'buy');
   const [type, setType] = useState<OrderType>(opts.type ?? 'market');
-  const [qty, setQty] = useState(String(opts.qty ?? 10));
+  const [qty, setQty] = useState(String(opts.qty ?? (isOptionSymbol(opts.symbol) ? 1 : 10)));
   const [limit, setLimit] = useState(opts.price !== undefined ? opts.price.toFixed(2) : '');
   const [stop, setStop] = useState(opts.price !== undefined ? opts.price.toFixed(2) : '');
   const [tp, setTp] = useState('');
@@ -35,7 +36,7 @@ function OrderTicket({ opts, onClose }: { opts: TicketOpts; onClose: () => void 
   const paper = usePaper();
   const pos = paper.positions[symbol];
   const price = type === 'limit' || type === 'stop_limit' ? Number(limit) : type === 'stop' ? Number(stop) : (q?.price ?? 0);
-  const cost = Number(qty) * price;
+  const cost = Number(qty) * price * contractMultiplier(symbol);
 
   const submit = () => {
     const o = paper.placeOrder({
@@ -80,7 +81,7 @@ function OrderTicket({ opts, onClose }: { opts: TicketOpts; onClose: () => void 
           ))}
         </div>
         <label className="block">
-          <span className="text-xs text-muted">Quantity</span>
+          <span className="text-xs text-muted">{isOptionSymbol(symbol) ? 'Contracts (×100 shares)' : 'Quantity'}</span>
           <input className="input h-10 w-full" inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} />
         </label>
         {(type === 'limit' || type === 'stop_limit') && (

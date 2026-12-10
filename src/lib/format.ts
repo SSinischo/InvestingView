@@ -1,4 +1,5 @@
 import { indexName } from './symbols';
+import { optionDisplay, parseOcc } from '../../shared/options';
 
 export const isNum =(v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
@@ -74,6 +75,8 @@ export const changeClass = (v: number | undefined | null) => (!isNum(v) || v ===
  * and indices by their common name ("^GSPC" -> "S&P 500").
  */
 export function displaySymbol(symbol: string): string {
+  const occ = parseOcc(symbol);
+  if (occ) return optionDisplay(occ);
   const index = indexName(symbol);
   if (index) return index;
   if (symbol.endsWith('=F')) return symbol.replace('=F', '1!');

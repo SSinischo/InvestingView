@@ -4,6 +4,10 @@ import { useEffect } from 'react';
 import { uid } from '../lib/format';
 import { useQuoteStore, useSubscribe } from '../lib/stream';
 import { useToasts } from '../components/ui';
+import { CONTRACT_SIZE, expiryTime, intrinsic, isOptionSymbol, parseOcc } from '../../shared/options';
+
+/** Shares per unit: option contracts cover 100 shares, everything else trades one-for-one. */
+export const contractMultiplier = (symbol: string) => (isOptionSymbol(symbol) ? CONTRACT_SIZE : 1);
 
 export type Side = 'buy' | 'sell';
 export type OrderType = 'market' | 'limit' | 'stop' | 'stop_limit';
@@ -58,14 +62,16 @@ interface PaperState {
 const livePrice = (symbol: string, side?: Side) => {
   const q = useQuoteStore.getState().quotes[symbol];
   if (!q) return undefined;
-  if (side === 'buy' && q.ask && q.ask > 0 && Math.abs(q.ask - q.price) / q.price < 0.02) return q.ask;
-  if (side === 'sell' && q.bid && q.bid > 0 && Math.abs(q.bid - q.price) / q.price < 0.02) return q.bid;
+  // Option spreads are wide, so their bid/ask is used unless it is far from the last trade.
+  const tol = isOptionSymbol(symbol) ? 0.5 : 0.02;
+  if (side === 'buy' && q.ask && q.ask > 0 && Math.abs(q.ask - q.price) / q.price < tol) return q.ask;
+  if (side === 'sell' && q.bid && q.bid > 0 && Math.abs(q.bid - q.price) / q.price < tol) return q.bid;
   return q.price;
 };
 
 export function equityOf(s: Pick<PaperState, 'cash' | 'positions'>) {
   let eq = s.cash;
-  for (const p of Object.values(s.positions)) eq += p.qty * (livePrice(p.symbol) ?? p.avgPrice);
+  for (const p of Object.values(s.positions)) eq += p.qty * contractMultiplier(p.symbol) * (livePrice(p.symbol) ?? p.avgPrice);
   return eq;
 }
 
@@ -97,9 +103,9 @@ export const usePaper = create<PaperState>()(
         const signed = o.side === 'buy' ? o.qty : -o.qty;
         const increasing = !pos || Math.sign(pos.qty) === Math.sign(signed) || Math.abs(signed) > Math.abs(pos.qty);
         if (increasing) {
-          const gross = Object.values(s.positions).reduce((a, p) => a + Math.abs(p.qty) * (livePrice(p.symbol) ?? p.avgPrice), 0);
+          const gross = Object.values(s.positions).reduce((a, p) => a + Math.abs(p.qty) * contractMultiplier(p.symbol) * (livePrice(p.symbol) ?? p.avgPrice), 0);
           const bp = equityOf(s) * s.leverage - gross;
-          if (o.qty * ref > bp + 1e-6) {
+          if (o.qty * contractMultiplier(o.symbol) * ref > bp + 1e-6) {
             order.status = 'rejected';
             order.reason = 'Insufficient buying power';
           }
@@ -153,7 +159,7 @@ export const usePaper = create<PaperState>()(
           qty += signed;
         } else {
           const closing = Math.min(Math.abs(signed), Math.abs(qty));
-          realized = closing * (price - avgPrice) * Math.sign(qty);
+          realized = closing * (price - avgPrice) * Math.sign(qty) * contractMultiplier(o.symbol);
           const newQty = qty + signed;
           if (newQty !== 0 && Math.sign(newQty) !== Math.sign(qty)) avgPrice = price;
           qty = newQty;
@@ -181,7 +187,7 @@ export const usePaper = create<PaperState>()(
         set({
           positions,
           orders: [...exits, ...orders],
-          cash: s.cash - signed * price - s.commission,
+          cash: s.cash - signed * price * contractMultiplier(o.symbol) - s.commission,
           realized: s.realized + realized - s.commission,
           updatedAt: Date.now(),
         });
@@ -206,6 +212,25 @@ export function PaperEngine() {
       const s = usePaper.getState();
       if (Object.keys(s.positions).length) s.snapshot();
     }, 5 * 60_000);
+    return () => clearInterval(id);
+  }, []);
+  useEffect(() => {
+    // Settle expired option positions at intrinsic value (the underlying's last price; else the option's own).
+    const settle = () => {
+      const s = usePaper.getState();
+      const quotes = useQuoteStore.getState().quotes;
+      for (const p of Object.values(s.positions)) {
+        const o = parseOcc(p.symbol);
+        if (!o || expiryTime(o.expiry) > Date.now() / 1000) continue;
+        const spot = quotes[o.underlying]?.price;
+        const px = spot ? intrinsic(o.type, spot, o.strike) : (quotes[p.symbol]?.price ?? 0);
+        const order: Order = { id: uid(), symbol: p.symbol, side: p.qty > 0 ? 'sell' : 'buy', type: 'market', qty: Math.abs(p.qty), status: 'open', createdAt: Date.now(), reason: 'Expired' };
+        usePaper.setState((st) => ({ orders: [order, ...st.orders] }));
+        usePaper.getState()._fill(order.id, px);
+      }
+    };
+    settle();
+    const id = setInterval(settle, 60_000);
     return () => clearInterval(id);
   }, []);
   useEffect(() => {

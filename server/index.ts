@@ -13,6 +13,7 @@ import {
   getNews,
   getNewsMulti,
   getOptions,
+  getOptionsOverview,
   getPredefinedScreener,
   getQuotes,
   getRecommendations,
@@ -125,8 +126,17 @@ api.get(
 );
 api.get('/financials/:symbol', h(async (req) => getFinancials(String(req.params.symbol).toUpperCase()), 3600));
 api.get(
+  '/options/:symbol/overview',
+  h(async (req) => getOptionsOverview(String(req.params.symbol).toUpperCase()), 30),
+);
+api.get(
   '/options/:symbol',
-  h(async (req) => getOptions(String(req.params.symbol).toUpperCase(), int(req.query.date)), 15),
+  h(async (req) => {
+    // ?dates=all, ?dates=1797552000,1798156800 or ?date=1797552000; none returns the nearest expiration.
+    const raw = str(req.query.dates) ?? str(req.query.date);
+    const dates = raw === 'all' ? 'all' : raw ? list(raw).map(Number).filter(Number.isFinite).slice(0, 80) : undefined;
+    return getOptions(String(req.params.symbol).toUpperCase(), dates);
+  }, 15),
 );
 api.get(
   '/news',

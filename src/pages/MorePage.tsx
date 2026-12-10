@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Bell, CalendarDays, CandlestickChart, ChevronRight, LayoutGrid, List, Moon, Newspaper, Settings, StickyNote, Sun, Wallet, Globe2, SlidersHorizontal, UserRound } from 'lucide-react';
+import { Bell, Layers, CalendarDays, CandlestickChart, ChevronRight, LayoutGrid, List, Moon, Newspaper, Settings, StickyNote, Sun, Wallet, Globe2, SlidersHorizontal, UserRound } from 'lucide-react';
 import { resolvedDark, useSettings } from '../store/settings';
 import { useAuth } from '../store/sync';
 import { useAlerts } from '../store/alerts';
@@ -16,6 +16,7 @@ const ITEMS = [
   { to: '/markets', label: 'Markets', icon: Globe2 },
   { to: '/chart', label: 'Supercharts', icon: CandlestickChart },
   { to: '/screener', label: 'Screener', icon: SlidersHorizontal },
+  { to: '/options', label: 'Options', icon: Layers },
   { to: '/heatmap', label: 'Heatmaps', icon: LayoutGrid },
   { to: '/calendar', label: 'Calendars', icon: CalendarDays },
   { to: '/news', label: 'News', icon: Newspaper },
