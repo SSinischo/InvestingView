@@ -12,6 +12,8 @@ export interface WatchlistColumns {
   marketCap: boolean;
 }
 
+export type SparkHeight = 'sm' | 'md' | 'lg' | 'xl';
+
 export interface SettingsState {
   theme: Theme;
   upColor: string;
@@ -20,6 +22,9 @@ export interface SettingsState {
   extendedHours: boolean;
   showSparklines: boolean;
   sparkRange: '1d' | '5d' | '1mo';
+  sparkHeight: SparkHeight;
+  /** Denser watchlist rows; only takes effect while the chart previews are hidden. */
+  compactRows: boolean;
   watchlistColumns: WatchlistColumns;
   watchlistDisplay: 'change' | 'percent' | 'marketCap';
   magnet: 'off' | 'weak' | 'strong';
@@ -50,6 +55,8 @@ export const useSettings = create<SettingsState>()(
       extendedHours: true,
       showSparklines: true,
       sparkRange: '1d',
+      sparkHeight: 'md',
+      compactRows: false,
       watchlistColumns: { last: true, change: true, changePct: true, volume: false, extended: true, marketCap: false },
       watchlistDisplay: 'percent',
       magnet: 'off',
