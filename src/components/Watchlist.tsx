@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   ArrowDownUp,
   Bell,
@@ -33,6 +33,7 @@ import { Menu, confirmDialog, promptText, useMenu, toast, type MenuItem } from '
 import { openSymbolSearch } from './SymbolSearch';
 import { useIsMobile } from '../hooks/common';
 import { openAlertDialog } from './AlertDialog';
+import { friendlyName } from './MarketStrip';
 
 type SortKey = 'symbol' | 'price' | 'change' | 'changePct' | 'volume' | 'marketCap';
 
@@ -41,9 +42,11 @@ export interface WatchlistProps {
   activeSymbol?: string;
   onOpen: (symbol: string) => void;
   onOpenChart?: (symbol: string) => void;
+  /** Optional content rendered at the top of the scrollable list (e.g. mobile MarketStrip so it scrolls away cleanly). */
+  topSlot?: ReactNode;
 }
 
-export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenChart }: WatchlistProps) {
+export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenChart, topSlot }: WatchlistProps) {
   const mobile = useIsMobile();
   const list = useActiveList();
   const wl = useWatchlists();
@@ -380,8 +383,33 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
           )}
         </div>
       )}
+      {/* Quick 1-tap watchlist switcher tabs on mobile/page when user has multiple lists */}
+      {page && wl.lists.length > 1 && (
+        <div className="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-line px-3 py-1.5">
+          {wl.lists.map((l) => (
+            <button
+              key={l.id}
+              className={`chip h-7 ${l.id === list.id ? 'active font-semibold' : ''}`}
+              onClick={() => wl.setActive(l.id)}
+            >
+              {l.name}
+            </button>
+          ))}
+          <button
+            className="chip h-7"
+            title="Create new watchlist"
+            onClick={async () => {
+              const n = await promptText('New watchlist name', 'Watchlist');
+              if (n) wl.createList(n);
+            }}
+          >
+            <Plus size={12} /> New
+          </button>
+        </div>
+      )}
       {/* Rows */}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" onDragOver={(e) => drag && e.preventDefault()}>
+        {topSlot && <div className="border-b border-line">{topSlot}</div>}
         {rows.map(({ item, index }) =>
           isSection(item) ? (
             <div
@@ -540,6 +568,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
   const setSettings = useSettings((s) => s.set);
   const [swipe, setSwipe] = useState(0);
   const touch = useRef<{ x: number; y: number; dx: number; locked?: 'h' | 'v'; timer?: ReturnType<typeof setTimeout>; long?: boolean } | null>(null);
+  const lastLongPress = useRef(0);
   const flashKey = q?.tickAt ?? 0;
   const flashCls = q?.tickAt && Date.now() - q.tickAt < 1000 ? (q.dir === 1 ? 'flash-up' : q.dir === -1 ? 'flash-down' : '') : '';
   const hint = q?.priceHint;
@@ -582,6 +611,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
     touch.current.timer = setTimeout(() => {
       if (touch.current && !touch.current.locked) {
         touch.current.long = true;
+        lastLongPress.current = Date.now();
         navigator.vibrate?.(10);
         p.onMenu({ x, y });
       }
@@ -633,6 +663,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
           onTouchMove={onTouchMove}
           onTouchEnd={onTouchEnd}
           onClick={() => {
+            if (Date.now() - lastLongPress.current < 600) return;
             if (swipe) return setSwipe(0);
             if (!p.editing) p.onClick();
           }}
@@ -646,7 +677,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
           <SymbolLogo symbol={p.symbol} size={36} />
           <div className="min-w-0 flex-1">
             <div className="truncate text-[15px] font-semibold">{displaySymbol(p.symbol)}</div>
-            <div className="truncate text-xs text-muted">{q?.shortName ?? q?.name ?? ''}</div>
+            <div className="truncate text-xs text-muted">{friendlyName(p.symbol) ?? q?.shortName ?? q?.name ?? ''}</div>
           </div>
           {p.showSpark && !p.editing && <Sparkline symbol={p.symbol} range={p.sparkRange} width={72} height={34} livePrice={p.sparkRange === '1d' ? q?.price : undefined} />}
           {!p.editing ? (

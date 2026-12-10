@@ -24,7 +24,7 @@ export const friendlyName = (s: string) => NAMES[s];
 /** Horizontally scrolling cards for major markets (Yahoo Finance app style). */
 export function MarketStrip({ symbols = INDEX_STRIP, compact = false }: { symbols?: string[]; compact?: boolean }) {
   return (
-    <div className="no-scrollbar flex gap-2 overflow-x-auto px-3 py-2">
+    <div className={`no-scrollbar flex gap-2 overflow-x-auto px-3 ${compact ? 'py-1.5' : 'py-2'}`}>
       {symbols.map((s) => (
         <MarketCard key={s} symbol={s} compact={compact} />
       ))}
@@ -38,12 +38,19 @@ const MarketCard = memo(function MarketCard({ symbol, compact }: { symbol: strin
   return (
     <button
       onClick={() => nav(`/symbol/${encodeURIComponent(symbol)}`)}
-      className="flex shrink-0 flex-col rounded-lg border border-line bg-panel px-3 py-2 text-left hover:bg-hover"
-      style={{ width: compact ? 132 : 150 }}
+      className={`flex shrink-0 flex-col rounded-lg border border-line bg-panel text-left transition-transform hover:bg-hover active:scale-[0.98] ${
+        compact ? 'px-2.5 py-1.5' : 'px-3 py-2'
+      }`}
+      style={{ width: compact ? 124 : 150 }}
     >
-      <div className="truncate text-xs font-semibold">{NAMES[symbol] ?? displaySymbol(symbol)}</div>
-      <div className="tabular mt-0.5 text-sm font-semibold">{fmtPrice(q?.price, q?.priceHint)}</div>
-      <div className={`tabular text-xs ${changeClass(q?.changePercent)}`}>{fmtPct(q?.changePercent)}</div>
+      <div className="flex items-center justify-between gap-1">
+        <span className="truncate text-[11px] font-semibold">{NAMES[symbol] ?? displaySymbol(symbol)}</span>
+      </div>
+      <div className={`tabular font-semibold ${compact ? 'text-[13px]' : 'mt-0.5 text-sm'}`}>{fmtPrice(q?.price, q?.priceHint)}</div>
+      <div className="flex items-center justify-between gap-1">
+        <span className={`tabular text-[11px] font-medium ${changeClass(q?.changePercent)}`}>{fmtPct(q?.changePercent)}</span>
+        {compact && <Sparkline symbol={symbol} width={44} height={16} livePrice={q?.price} />}
+      </div>
       {!compact && <Sparkline symbol={symbol} width={124} height={26} className="mt-1" livePrice={q?.price} />}
     </button>
   );

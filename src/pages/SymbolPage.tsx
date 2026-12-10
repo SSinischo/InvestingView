@@ -1,25 +1,31 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Bell, Check, ExternalLink, FlaskConical, Maximize2, MoreHorizontal, Plus, Share2, ShoppingCart, Star } from 'lucide-react';
+import { ArrowLeft, Bell, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FlaskConical, Maximize2, MoreHorizontal, Plus, Settings, Share2, ShoppingCart, Star } from 'lucide-react';
 import { useQuote, useQuoteStore } from '../lib/stream';
 import { useAsync, useIsMobile } from '../hooks/common';
 import { fetchRecommendations, fetchSpark, fetchSummary } from '../lib/api';
 import { changeClass, displaySymbol, fmtChange, fmtCompact, fmtDate, fmtNum, fmtPct, fmtPrice, fmtTime, isNum, typeLabel } from '../lib/format';
 import { SymbolLogo } from '../components/SymbolLogo';
 import { Sparkline } from '../components/Sparkline';
+import { friendlyName } from '../components/MarketStrip';
 import { ChartWidget } from '../components/chart/ChartWidget';
 import { MobileDrawingButton } from '../components/chart/DrawingToolbar';
-import { ChartTypeIcon } from '../components/chart/ChartToolbar';
+import { ChartSettingsDialog, ChartTypeIcon } from '../components/chart/ChartToolbar';
 import { openIndicatorPicker } from '../components/chart/IndicatorDialogs';
+import { openSymbolSearch } from '../components/SymbolSearch';
 import { CHART_TYPES, useCharts, type ChartState } from '../store/charts';
-import { useActiveList, useWatchlists } from '../store/watchlists';
+import { isSection, useActiveList, useWatchlists } from '../store/watchlists';
+import { useSettings } from '../store/settings';
 import type { DrawingType } from '../store/drawings';
-import { Menu, Tabs, toast, useMenu } from '../components/ui';
+import { INTERVAL_GROUPS, intervalLongLabel, parseInterval } from '../lib/intervals';
+import { Menu, Popover, Tabs, promptText, toast, useMenu } from '../components/ui';
 import { openAlertDialog } from '../components/AlertDialog';
 import { openOrderTicket } from '../components/OrderTicket';
 import { NewsList } from '../components/NewsList';
 import { TechnicalsSummaryCard, TechnicalsTab } from '../components/TechnicalsWidget';
 import { AnalysisTab, FinancialsTab, HoldersTab, OptionsTab, ProfileTab, Section, StatGrid, s, v } from '../components/symbol/SymbolTabs';
+
+const COMPARE_COLORS = ['#ff9800', '#9c27b0', '#00bcd4', '#e91e63', '#4caf50', '#795548', '#3f51b5'];
 
 const RANGES: { id: string; interval: string; range: number | 'ytd' | 'all' }[] = [
   { id: '1D', interval: '2m', range: 86400 },
@@ -42,18 +48,26 @@ export default function SymbolPage() {
   const q = useQuote(symbol);
   const detail = useCharts((st) => st.detail);
   const updateDetail = useCharts((st) => st.updateDetail);
-  const chart: ChartState = useMemo(() => ({ ...detail, symbol, id: 'detail', compare: [] }), [detail, symbol]);
+  const settings = useSettings();
+  const activeList = useActiveList();
+  const watchSymbols = useMemo(() => activeList.items.filter((i) => !isSection(i)), [activeList.items]);
+  const watchIdx = watchSymbols.indexOf(symbol);
+  const [compare, setCompare] = useState<{ symbol: string; color: string }[]>([]);
+  const chart: ChartState = useMemo(() => ({ ...detail, symbol, id: 'detail', compare }), [detail, symbol, compare]);
   const [rangeId, setRangeId] = useState<string>(() => localStorage.getItem('sv-detail-range') ?? '1D');
   const [rangeReq, setRangeReq] = useState<{ range: number | 'ytd' | 'all'; nonce: number }>(() => ({ range: RANGES.find((r) => r.id === rangeId)?.range ?? 86400, nonce: 0 }));
   const [tool, setTool] = useState<DrawingType | null>(null);
   const [tab, setTab] = useState<TabId>('overview');
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const summary = useAsync(() => fetchSummary(symbol).catch(() => null), [symbol], 300_000);
   const sum = summary.data;
+  const ivMenu = useMenu();
   const typeMenu = useMenu();
   const moreMenu = useMenu();
 
   useEffect(() => {
     setTab('overview');
+    setCompare([]);
     // Re-apply the selected range when switching symbols
     setRangeReq((p) => ({ range: RANGES.find((r) => r.id === rangeId)?.range ?? 86400, nonce: p.nonce + 1 }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -111,13 +125,35 @@ export default function SymbolPage() {
           <SymbolLogo symbol={symbol} size={30} />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
-              <span className="text-[16px] font-bold">{displaySymbol(symbol)}</span>
-              <span className="hidden truncate text-sm text-muted sm:inline">{q?.name}</span>
+              <span className="truncate text-[16px] font-bold">{displaySymbol(symbol)}</span>
+              <span className="hidden truncate text-sm text-muted sm:inline">{friendlyName(symbol) ?? q?.name}</span>
             </div>
             <div className="truncate text-[11px] text-muted">
-              {q?.exchangeName} · {typeLabel(q?.type)} · {q?.currency}
+              {friendlyName(symbol) ?? q?.shortName ?? q?.exchangeName}
+              {q?.type ? ` · ${typeLabel(q.type)}` : ''}
+              {q?.currency ? ` · ${q.currency}` : ''}
             </div>
           </div>
+          {watchIdx >= 0 && watchSymbols.length > 1 && (
+            <div className="flex shrink-0 items-center">
+              <button
+                className="icon-btn h-8 w-7"
+                title={`Previous in ${activeList.name}`}
+                aria-label="Previous watchlist symbol"
+                onClick={() => nav(`/symbol/${encodeURIComponent(watchSymbols[(watchIdx - 1 + watchSymbols.length) % watchSymbols.length])}`, { replace: true })}
+              >
+                <ChevronLeft size={17} />
+              </button>
+              <button
+                className="icon-btn h-8 w-7"
+                title={`Next in ${activeList.name}`}
+                aria-label="Next watchlist symbol"
+                onClick={() => nav(`/symbol/${encodeURIComponent(watchSymbols[(watchIdx + 1) % watchSymbols.length])}`, { replace: true })}
+              >
+                <ChevronRight size={17} />
+              </button>
+            </div>
+          )}
           <WatchStar symbol={symbol} />
           <button className="icon-btn h-9 w-9" title="Create alert" onClick={() => openAlertDialog({ symbol, price: q?.price })}>
             <Bell size={19} />
@@ -164,7 +200,19 @@ export default function SymbolPage() {
                     </span>
                   </div>
                   <div className="text-xs text-muted">
-                    {q.marketState === 'REGULAR' ? <span className="text-up">● Market open</span> : <span>● {q.type === 'CRYPTOCURRENCY' ? '24/7 market' : 'At close'}</span>}
+                    {q.type === 'CRYPTOCURRENCY' ? (
+                      <span className="text-up">● 24/7 market</span>
+                    ) : q.marketState === 'REGULAR' ? (
+                      <span className="text-up">● Market open</span>
+                    ) : q.marketState?.startsWith('PRE') ? (
+                      <span className="text-[#ff9800]">● Pre-market</span>
+                    ) : q.marketState === 'POST' ? (
+                      <span className="text-accent">● After hours</span>
+                    ) : q.marketState === 'POSTPOST' ? (
+                      <span className="text-accent">● Overnight</span>
+                    ) : (
+                      <span>● At close</span>
+                    )}
                     {q.time ? ` · ${fmtDate(q.time, { month: 'short', day: 'numeric' })} ${fmtTime(q.time, q.timezone)} ${q.timezoneShort ?? ''}` : ''}
                     {q.delay ? ` · Delayed ${q.delay}m` : ' · Real-time'}
                   </div>
@@ -183,12 +231,13 @@ export default function SymbolPage() {
               )}
             </div>
 
-            <div className="overflow-hidden border-y border-line md:rounded-lg md:border" style={{ height: mobile ? 'max(320px, 50dvh)' : 480 }}>
+            <div className="overflow-hidden border-y border-line md:rounded-lg md:border" style={{ height: mobile ? 'max(340px, 52dvh)' : 480 }}>
               <ChartWidget
                 chart={chart}
                 onChange={(p) => {
-                  const { symbol: newSym, ...rest } = p;
+                  const { symbol: newSym, compare: newComp, ...rest } = p;
                   if (newSym && newSym !== symbol) nav(`/symbol/${encodeURIComponent(newSym)}`);
+                  if (newComp !== undefined) setCompare(newComp);
                   if (Object.keys(rest).length) updateDetail(rest);
                 }}
                 tool={tool}
@@ -198,22 +247,68 @@ export default function SymbolPage() {
                 rangeRequest={rangeReq}
               />
             </div>
-            <div className="no-scrollbar flex items-center gap-0 overflow-x-auto px-1 py-1.5 md:gap-0.5 md:px-0">
+            {/* Range presets */}
+            <div className="no-scrollbar flex items-center gap-0.5 overflow-x-auto border-b border-line px-2 py-1.5 md:px-0">
               {RANGES.map((r) => (
                 <button
                   key={r.id}
-                  className={`shrink-0 rounded-md px-2 py-1.5 text-[12.5px] font-semibold md:px-2.5 md:text-[13px] ${rangeId === r.id ? 'bg-accent/15 text-accent' : 'text-muted hover:text-fg'}`}
+                  className={`shrink-0 rounded-md px-2.5 py-1 text-[12.5px] font-semibold md:text-[13px] ${rangeId === r.id ? 'bg-accent/15 text-accent' : 'text-muted hover:text-fg'}`}
                   onClick={() => pickRange(r.id)}
                 >
                   {r.id}
                 </button>
               ))}
               <span className="flex-1" />
-              <button className="icon-btn shrink-0" title="Chart type" onClick={(e) => typeMenu.show(e.currentTarget)}>
-                <ChartTypeIcon type={chart.type} />
+              <button
+                className="flex h-7 shrink-0 items-center gap-0.5 rounded px-2 text-xs font-semibold text-muted hover:bg-hover hover:text-fg"
+                title="Candle interval"
+                onClick={(e) => ivMenu.show(e.currentTarget)}
+              >
+                {detail.interval}
+                <ChevronDown size={13} />
+              </button>
+              <Popover anchor={ivMenu.anchor} open={ivMenu.open} onClose={ivMenu.close} align="right">
+                <div className="w-56 py-1">
+                  {INTERVAL_GROUPS.map((g) => (
+                    <div key={g.title}>
+                      <div className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase text-muted">{g.title}</div>
+                      {g.items.map((iv) => (
+                        <button
+                          key={iv}
+                          className={`flex w-full items-center px-3 py-1.5 text-left hover:bg-hover ${detail.interval === iv ? 'text-accent' : ''}`}
+                          onClick={() => {
+                            updateDetail({ interval: iv });
+                            ivMenu.close();
+                          }}
+                        >
+                          {intervalLongLabel(iv)}
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                  <div className="border-t border-line px-3 py-2">
+                    <button
+                      className="text-sm text-accent"
+                      onClick={async () => {
+                        ivMenu.close();
+                        const custom = await promptText('Custom interval (e.g. 3m, 45m, 4h, 2D)', '');
+                        if (custom) updateDetail({ interval: parseInterval(custom).id });
+                      }}
+                    >
+                      + Custom interval…
+                    </button>
+                  </div>
+                </div>
+              </Popover>
+            </div>
+            {/* Interactive chart tools: chart type, indicators, drawings, compare, EXT, log, settings, full Supercharts */}
+            <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-2 py-1.5 md:px-0">
+              <button className="chip h-8 shrink-0" title="Chart type" onClick={(e) => typeMenu.show(e.currentTarget)}>
+                <ChartTypeIcon type={chart.type} size={15} />
+                <span>{CHART_TYPES.find((t) => t.id === chart.type)?.label ?? 'Chart'}</span>
               </button>
               <button
-                className="icon-btn shrink-0 px-1"
+                className={`chip h-8 shrink-0 ${detail.indicators.length ? 'active' : ''}`}
                 title="Indicators"
                 onClick={() =>
                   openIndicatorPicker({
@@ -224,14 +319,53 @@ export default function SymbolPage() {
                   })
                 }
               >
-                <FlaskConical size={18} />
-                {detail.indicators.length > 0 && <span className="ml-0.5 text-[11px] text-accent">{detail.indicators.length}</span>}
+                <FlaskConical size={15} />
+                <span>Indicators{detail.indicators.length ? ` (${detail.indicators.length})` : ''}</span>
               </button>
               <MobileDrawingButton tool={tool} setTool={setTool} symbol={symbol} />
-              <button className="icon-btn shrink-0" title="Open in Supercharts" onClick={() => nav(`/chart/${encodeURIComponent(symbol)}`)}>
-                <Maximize2 size={18} />
+              <button
+                className={`chip h-8 shrink-0 ${compare.length ? 'active' : ''}`}
+                title="Compare symbol"
+                onClick={() =>
+                  openSymbolSearch({
+                    title: 'Compare symbol',
+                    onSelect: (sym) => {
+                      if (sym === symbol || compare.some((c) => c.symbol === sym)) return;
+                      setCompare((cur) => [...cur, { symbol: sym, color: COMPARE_COLORS[cur.length % COMPARE_COLORS.length] }]);
+                    },
+                  })
+                }
+              >
+                <Plus size={14} /> Compare
               </button>
-              <Menu {...typeMenu} align="right" items={CHART_TYPES.map((t) => ({ label: t.label, checked: chart.type === t.id, icon: <ChartTypeIcon type={t.id} size={16} />, onClick: () => updateDetail({ type: t.id }) }))} />
+              <button
+                className={`chip h-8 shrink-0 ${settings.extendedHours ? 'active' : ''}`}
+                title="Toggle pre/post-market hours"
+                onClick={() => settings.set({ extendedHours: !settings.extendedHours })}
+              >
+                EXT
+              </button>
+              <button
+                className={`chip h-8 shrink-0 ${detail.scale === 'log' ? 'active' : ''}`}
+                title="Logarithmic scale"
+                onClick={() => updateDetail({ scale: detail.scale === 'log' ? 'normal' : 'log' })}
+              >
+                log
+              </button>
+              <button className="icon-btn shrink-0" title="Chart settings" onClick={() => setSettingsOpen(true)}>
+                <Settings size={17} />
+              </button>
+              <span className="flex-1" />
+              <button
+                className="chip h-8 shrink-0"
+                title="Open in full Supercharts"
+                onClick={() => nav(`/chart/${encodeURIComponent(symbol)}`)}
+              >
+                <Maximize2 size={14} />
+                <span>Full chart</span>
+              </button>
+              <Menu {...typeMenu} items={CHART_TYPES.map((t) => ({ label: t.label, checked: chart.type === t.id, icon: <ChartTypeIcon type={t.id} size={16} />, onClick: () => updateDetail({ type: t.id }) }))} />
+              <ChartSettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} chart={chart} onChange={(p) => updateDetail(p)} />
             </div>
 
             <div className="flex gap-2 px-3 pb-2 md:hidden">
@@ -378,8 +512,31 @@ function KeyStats({ symbol, sum }: { symbol: string; sum: any }) {
   } else if (q.type === 'FUTURE') {
     rows.push(['Open interest', fmtNum(v(sd.openInterest), 0)], ['Settlement date', v(sd.expireDate) ? fmtDate(v(sd.expireDate)! * 1000) : '—']);
   }
+  const rangeBar = (label: string, lo?: number, hi?: number, cur?: number) =>
+    isNum(lo) && isNum(hi) && isNum(cur) && hi > lo ? (
+      <div className="mb-3">
+        <div className="mb-1 flex justify-between text-xs text-muted">
+          <span>{label}</span>
+          <span className="tabular text-fg">
+            {fmtPrice(lo, h)} – {fmtPrice(hi, h)}
+          </span>
+        </div>
+        <div className="relative h-1.5 rounded-full bg-panel2">
+          <div
+            className="absolute inset-y-0 left-0 rounded-full bg-accent/40"
+            style={{ width: `${Math.min(100, Math.max(0, ((cur - lo) / (hi - lo)) * 100))}%` }}
+          />
+          <div
+            className="absolute -top-0.5 h-2.5 w-2.5 -translate-x-1/2 rounded-full border-2 border-panel bg-accent"
+            style={{ left: `${Math.min(100, Math.max(0, ((cur - lo) / (hi - lo)) * 100))}%` }}
+          />
+        </div>
+      </div>
+    ) : null;
   return (
     <Section title="Key statistics">
+      {rangeBar("Day's range", q.low, q.high, q.price)}
+      {rangeBar('52-week range', q.fiftyTwoWeekLow, q.fiftyTwoWeekHigh, q.price)}
       <StatGrid rows={rows} cols={1} />
     </Section>
   );

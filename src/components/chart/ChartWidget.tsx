@@ -466,6 +466,13 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
             )}
             {bar && (
               <span className="tabular flex flex-wrap gap-x-2">
+                {hover !== null && (
+                  <span className="text-[11px] font-medium text-accent">
+                    {data.iv.kind === 'intraday'
+                      ? new Date(bar.t * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz })
+                      : new Date(bar.t * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}
+                  </span>
+                )}
                 {chart.type !== 'line' && chart.type !== 'area' && chart.type !== 'baseline' && (
                   <>
                     <span>
