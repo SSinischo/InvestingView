@@ -172,6 +172,7 @@ export function ChartToolbar({ chart, onChange, getChart, compact, right, fullsc
         <FlaskConical size={18} />
         <span className={compact ? 'hidden' : 'hidden lg:inline'}>Indicators</span>
       </button>
+      {compact && right}
       <Sep />
       <button className="icon-btn shrink-0" title="Create alert" onClick={() => openAlertDialog({ symbol: chart.symbol, price: quote?.price })}>
         <AlarmClock size={18} />
@@ -197,7 +198,7 @@ export function ChartToolbar({ chart, onChange, getChart, compact, right, fullsc
         Sell {!compact && fmtPrice(quote?.bid || quote?.price, quote?.priceHint)}
       </button>
       <div className="min-w-2 flex-1" />
-      {right}
+      {!compact && right}
       <button className="icon-btn shrink-0" title="Go to date" onClick={() => setGoto(true)}>
         <CalendarSearch size={18} />
       </button>

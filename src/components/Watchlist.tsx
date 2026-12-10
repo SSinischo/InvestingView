@@ -213,7 +213,21 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
     target.setPointerCapture(e.pointerId);
     let over = from;
     setDrag({ from, over });
+    const scroller = target.closest('.overflow-y-auto') as HTMLElement | null;
+    let lastY = e.clientY;
+    let raf = 0;
+    // Auto-scroll when dragging near the top/bottom edge of the list.
+    const tick = () => {
+      if (scroller) {
+        const r = scroller.getBoundingClientRect();
+        if (lastY < r.top + 40) scroller.scrollTop -= 8;
+        else if (lastY > r.bottom - 40) scroller.scrollTop += 8;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
     const move = (ev: PointerEvent) => {
+      lastY = ev.clientY;
       const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-wl-index]') as HTMLElement | null;
       if (el) {
         const idx = Number(el.dataset.wlIndex);
@@ -223,6 +237,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
       }
     };
     const up = () => {
+      cancelAnimationFrame(raf);
       target.removeEventListener('pointermove', move);
       target.removeEventListener('pointerup', up);
       target.removeEventListener('pointercancel', up);

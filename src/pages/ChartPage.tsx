@@ -58,9 +58,13 @@ export default function ChartPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.symbol]);
 
-  // Keep URL in sync with the active chart's symbol
+  // Keep URL in sync with the active chart's symbol (only after it changes, so deep links win on mount).
+  const prevSymbol = useRef(active?.symbol);
   useEffect(() => {
-    if (active && (!params.symbol || decodeURIComponent(params.symbol) !== active.symbol)) nav(`/chart/${encodeURIComponent(active.symbol)}`, { replace: true });
+    if (!active) return;
+    const changed = prevSymbol.current !== active.symbol;
+    prevSymbol.current = active.symbol;
+    if (!params.symbol || (changed && decodeURIComponent(params.symbol) !== active.symbol)) nav(`/chart/${encodeURIComponent(active.symbol)}`, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active?.symbol]);
 
