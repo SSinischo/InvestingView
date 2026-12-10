@@ -252,6 +252,8 @@ export default function SymbolPage() {
                 setTool={setTool}
                 compact
                 hideLegendName
+                dayChange
+                scrub={mobile}
                 rangeRequest={rangeReq}
               />
             </div>

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { Bell, ChevronDown, ChevronRight, ChevronsRight, Eye, EyeOff, Loader2, Pause, Play, Settings2, SkipForward, StepForward, Trash2, X, ShoppingCart, Copy, RotateCcw, Maximize2 } from 'lucide-react';
 import { ChartEngine, type CrosshairInfo, type EngineDisplay, type EngineTheme, type PriceLineSpec } from './ChartEngine';
 import { DrawingLayer } from './DrawingLayer';
@@ -22,6 +22,8 @@ import { openOrderTicket } from '../OrderTicket';
 import { syncBus } from './syncBus';
 import { useIsMobile } from '../../hooks/common';
 import { localDateUtc, tzOffset } from '../../../shared/tz';
+import { dayBaselines } from './dayChange';
+import type { Bar } from '../../indicators/registry';
 
 export interface ChartWidgetProps {
   chart: ChartState;
@@ -40,6 +42,10 @@ export interface ChartWidgetProps {
   /** External request to show a range (e.g. symbol page range buttons). Change `nonce` to re-apply. */
   rangeRequest?: { range: RangeSpec; nonce: number };
   hideLegendName?: boolean;
+  /** Intraday legend change is measured from the previous close, resetting each trading day, not from the prior bar. */
+  dayChange?: boolean;
+  /** Yahoo Finance-style touch: press and drag to read a point, two fingers to measure between them. No panning. */
+  scrub?: boolean;
 }
 
 /** Seconds back from now, year-to-date, everything, or the latest trading session ("1D"). */
@@ -350,13 +356,32 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   }, [settings.showBarCountdown, data.iv.kind]);
 
   // ---------------------------------------------------------------- legend values
+  const isEq = quote?.type === 'EQUITY' || quote?.type === 'ETF';
+  const preMkt = !!quote?.marketState?.startsWith('PRE');
+  const lastClose = preMkt ? quote?.price : undefined;
+  const dayBase = useMemo(() => {
+    if (!props.dayChange || data.iv.kind !== 'intraday' || replay?.active) return null;
+    return dayBaselines(shownBars, {
+      tz: data.meta.timezone,
+      gmtOffset: data.meta.gmtOffset,
+      regular: isEq ? regular : undefined,
+      prevClose: quote?.prevClose,
+      lastClose,
+      preMarket: preMkt,
+    });
+  }, [props.dayChange, data.iv.kind, replay?.active, shownBars, data.meta.timezone, data.meta.gmtOffset, isEq, regular, quote?.prevClose, lastClose, preMkt]);
+  const fmtBarTime = (t: number, withDate = true) =>
+    data.iv.kind === 'intraday'
+      ? new Date(t * 1000).toLocaleString('en-US', { ...(withDate ? { month: 'short', day: 'numeric' } : {}), hour: 'numeric', minute: '2-digit', timeZone: tz })
+      : new Date(t * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
   const bars = shownBars;
   const idx = hover ?? bars.length - 1;
   const bar = bars[idx];
   const prev = bars[idx - 1];
   const hint = data.meta.priceHint ?? quote?.priceHint;
-  const ch = bar && prev ? bar.c - prev.c : undefined;
-  const chPct = bar && prev ? ((bar.c - prev.c) / prev.c) * 100 : undefined;
+  const baseC = dayBase && bar ? dayBase[idx] : prev?.c;
+  const ch = bar && baseC ? bar.c - baseC : undefined;
+  const chPct = ch !== undefined ? (ch / baseC!) * 100 : undefined;
   const indValues = engine && bar ? engine.indicatorValues(idx) : [];
   const last = bars[bars.length - 1];
   const countdown = (() => {
@@ -467,6 +492,9 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
           version={version}
           touch={mobile}
         />
+        {props.scrub && engine && !tool && bars.length > 0 && (
+          <ScrubLayer engine={engine} bars={bars} dayBase={dayBase} hint={hint} fmtTime={fmtBarTime} up={upC} down={downC} onHover={setHover} />
+        )}
         {/* Main legend */}
         <div className="pointer-events-none absolute left-2 top-1.5 z-[3] max-w-[calc(100%-80px)] select-none">
           <div className="flex flex-wrap items-center gap-x-2 text-[12.5px] leading-5">
@@ -481,11 +509,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
             {bar && (
               <span className="tabular flex flex-wrap gap-x-2">
                 {hover !== null && (
-                  <span className="text-[11px] font-medium text-accent">
-                    {data.iv.kind === 'intraday'
-                      ? new Date(bar.t * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz })
-                      : new Date(bar.t * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}
-                  </span>
+                  <span className="text-[11px] font-medium text-accent">{fmtBarTime(bar.t)}</span>
                 )}
                 {chart.type !== 'line' && chart.type !== 'area' && chart.type !== 'baseline' && (
                   <>
@@ -651,6 +675,112 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
     </div>
   );
 });
+
+/**
+ * Yahoo Finance-style touch reading for the symbol page: one finger shows the bar under it (the legend follows),
+ * two fingers shade the span between them and show the change from the left point to the right one. Vertical
+ * swipes still scroll the page; the chart itself doesn't pan or zoom here.
+ */
+function ScrubLayer({
+  engine,
+  bars,
+  dayBase,
+  hint,
+  fmtTime,
+  up,
+  down,
+  onHover,
+}: {
+  engine: ChartEngine;
+  bars: Bar[];
+  dayBase: Float64Array | null;
+  hint?: number;
+  fmtTime: (t: number, withDate?: boolean) => string;
+  up: string;
+  down: string;
+  onHover: (i: number | null) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const pts = useRef(new Map<number, number>());
+  const [xs, setXs] = useState<number[]>([]);
+  const idxAt = (x: number) => {
+    const l = engine.xToLogical(x);
+    return l === null ? null : Math.max(0, Math.min(bars.length - 1, Math.round(l)));
+  };
+  const sync = () => {
+    const v = [...pts.current.values()].sort((a, b) => a - b).slice(0, 2);
+    setXs(v);
+    onHover(v.length === 1 ? idxAt(v[0]) : null);
+  };
+  const localX = (e: RPointerEvent) => {
+    const r = ref.current!.getBoundingClientRect();
+    return Math.max(0, Math.min(r.width - engine.priceScaleWidth() - 1, e.clientX - r.left));
+  };
+  const drop = (e: RPointerEvent) => {
+    if (pts.current.delete(e.pointerId)) sync();
+  };
+  useEffect(() => () => onHover(null), [onHover]);
+
+  const idx = [...new Set(xs.map(idxAt).filter((i): i is number => i !== null))].sort((a, b) => a - b);
+  const h = engine.mainPaneHeight();
+  const points = idx.map((i) => ({ i, x: engine.logicalToX(i) ?? 0, y: engine.priceToY(bars[i].c) }));
+  const measuring = points.length === 2 ? points : null;
+  const m = measuring && { a: bars[measuring[0].i], b: bars[measuring[1].i] };
+  const ch = m ? m.b.c - m.a.c : 0;
+  const color = (v: number) => (v >= 0 ? up : down);
+  const lineColor = m ? color(ch) : dayBase && points[0] ? color(bars[points[0].i].c - dayBase[points[0].i]) : 'var(--color-accent, #2962ff)';
+  const sameDay = m && fmtTime(m.a.t).split(',')[0] === fmtTime(m.b.t).split(',')[0];
+
+  return (
+    <>
+      <div
+        ref={ref}
+        className="absolute inset-0 z-[2] select-none"
+        style={{ touchAction: 'pan-y', WebkitTouchCallout: 'none' }}
+        onPointerDown={(e) => {
+          if (e.pointerType === 'mouse' && e.button !== 0) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          pts.current.set(e.pointerId, localX(e));
+          sync();
+        }}
+        onPointerMove={(e) => {
+          if (!pts.current.has(e.pointerId) && e.pointerType !== 'mouse') return;
+          pts.current.set(e.pointerId, localX(e));
+          sync();
+        }}
+        onPointerUp={(e) => e.pointerType !== 'mouse' && drop(e)}
+        onPointerCancel={drop}
+        onPointerLeave={(e) => e.pointerType === 'mouse' && drop(e)}
+      />
+      {points.length > 0 && (
+        <div className="pointer-events-none absolute inset-0 z-[4]">
+          {measuring && (
+            <div className="absolute top-0" style={{ left: measuring[0].x, width: measuring[1].x - measuring[0].x, height: h, background: color(ch) + '22' }} />
+          )}
+          {points.map((p) => (
+            <div key={p.i}>
+              <div className="absolute top-0 w-px" style={{ left: p.x, height: h, background: lineColor }} />
+              {p.y !== null && (
+                <div className="absolute h-2.5 w-2.5 rounded-full border-2 border-panel" style={{ left: p.x - 5, top: p.y - 5, background: lineColor }} />
+              )}
+            </div>
+          ))}
+          {m && (
+            <div className="tabular absolute left-0 right-0 top-0 flex flex-wrap items-center gap-x-2 bg-panel/95 px-2 py-1 text-[12.5px] leading-5">
+              <span className="text-[11px] font-medium text-muted">
+                {fmtTime(m.a.t)} → {fmtTime(m.b.t, !sameDay)}
+              </span>
+              <span className="font-semibold" style={{ color: color(ch) }}>
+                {ch > 0 ? '+' : ''}
+                {fmtPrice(ch, hint)} ({fmtPct((ch / m.a.c) * 100)})
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
 
 function RangeBar({
   interval,
