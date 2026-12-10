@@ -122,7 +122,7 @@ const TABS = [
 
 function MobileTabs() {
   return (
-    <nav className="pb-safe flex shrink-0 border-t border-line bg-panel">
+    <nav className="pb-safe flex shrink-0 select-none border-t border-line bg-panel [-webkit-touch-callout:none]">
       {TABS.map((t) => (
         <NavLink
           key={t.to}
@@ -159,7 +159,7 @@ function Shell() {
   // The full-screen chart hides the tab bar on mobile for maximum space? Keep tabs for quick nav except on symbol pages.
   const hideTabs = mobile && loc.pathname.startsWith('/symbol/');
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-panel">
+    <div className="flex h-full flex-col overflow-hidden bg-panel">
       {!mobile && <DesktopHeader />}
       <main className="relative min-h-0 flex-1 overflow-hidden">
         <Suspense

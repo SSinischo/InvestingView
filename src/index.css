@@ -43,13 +43,24 @@
   color-scheme: dark;
 }
 
-html,
-body,
-#root {
+/*
+ * App-shell layout: the document itself never scrolls. Only the panes inside <main> do, so the page header and
+ * the mobile tab bar stay put. iOS (especially when launched from the home screen) otherwise rubber-bands or
+ * pans the whole document, dragging both bars with it. overscroll-behavior is only honoured for the viewport
+ * when it is set on <html>, and pinning <body> stops iOS from scrolling the document past its height.
+ */
+html {
   height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  /* No double-tap zoom / 300ms tap delay; elements that set their own touch-action (charts) still win. */
+  touch-action: manipulation;
 }
 
 body {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
   margin: 0;
   background: var(--sv-panel);
   color: var(--sv-text);
@@ -58,6 +69,10 @@ body {
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior: none;
+}
+
+#root {
+  height: 100%;
 }
 
 * {
