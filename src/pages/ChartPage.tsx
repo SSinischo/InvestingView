@@ -13,6 +13,10 @@ import { openSymbolSearch } from '../components/SymbolSearch';
 import { Modal, Popover, Toggle, confirmDialog, promptText, useMenu } from '../components/ui';
 import { Watchlist } from '../components/Watchlist';
 import { parseInterval } from '../lib/intervals';
+import { isSection, useWatchlists } from '../store/watchlists';
+import { openAlertDialog } from '../components/AlertDialog';
+import { controllers } from '../components/chart/chartUi';
+import { useQuoteStore } from '../lib/stream';
 
 function GridIcon({ id }: { id: GridId }) {
   const g = GRIDS.find((x) => x.id === id)!;
@@ -37,6 +41,7 @@ export default function ChartPage() {
   const [keep, setKeep] = useState(false);
   const [fs, setFs] = useState(false);
   const [wlSheet, setWlSheet] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const layoutMenu = useMenu();
   const savedMenu = useMenu();
@@ -73,17 +78,59 @@ export default function ChartPage() {
     const fn = async (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t.closest('input,textarea,select') || document.querySelector('.fixed.inset-0.z-50')) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      const cur = getActive();
+      if (e.key === 'Escape') {
+        setTool(null);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         useDrawings.getState().undo();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
         useDrawings.getState().redo();
-      } else if (e.altKey && e.key.toLowerCase() === 'h') setTool('hline');
-      else if (e.altKey && e.key.toLowerCase() === 't') setTool('trendline');
-      else if (e.altKey && e.key.toLowerCase() === 'f') setTool('fib');
-      else if (e.altKey && e.key.toLowerCase() === 'v') setTool('vline');
-      else if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[a-z]$/i.test(e.key)) {
+      } else if (e.altKey && e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        setTool('hline');
+      } else if (e.altKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        setTool('trendline');
+      } else if (e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setTool('fib');
+      } else if (e.altKey && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        setTool('vline');
+      } else if (e.altKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        openAlertDialog({ symbol: cur.symbol, price: useQuoteStore.getState().quotes[cur.symbol]?.price });
+      } else if (e.altKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        update(activeIndex, { scale: cur.scale === 'log' ? 'normal' : 'log' });
+      } else if (e.altKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        update(activeIndex, { scale: cur.scale === 'percent' ? 'normal' : 'percent' });
+      } else if (e.altKey && e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        update(activeIndex, { invert: !cur.invert });
+      } else if (e.altKey && e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        const ctrl = controllers.get(cur.id);
+        ctrl?.engine.autoScale();
+        ctrl?.engine.showLastBars(160);
+      } else if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        // Space / Shift+Space steps through the active watchlist (classic TradingView shortcut).
+        const wl = useWatchlists.getState();
+        const list = wl.lists.find((l) => l.id === wl.activeId) ?? wl.lists[0];
+        const syms = list ? list.items.filter((i) => !isSection(i)) : [];
+        if (syms.length > 1) {
+          e.preventDefault();
+          const idx = syms.indexOf(cur.symbol);
+          const next = syms[(idx + (e.shiftKey ? -1 : 1) + syms.length) % syms.length];
+          update(activeIndex, { symbol: next });
+        }
+      } else if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setHelpOpen(true);
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[a-z]$/i.test(e.key)) {
         e.preventDefault();
         openSymbolSearch({ initial: e.key.toUpperCase(), onSelect: (s) => update(activeIndex, { symbol: s }) });
       } else if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[0-9]$/.test(e.key)) {
@@ -94,7 +141,7 @@ export default function ChartPage() {
     };
     window.addEventListener('keydown', fn);
     return () => window.removeEventListener('keydown', fn);
-  }, [activeIndex, update]);
+  }, [activeIndex, update, getActive]);
 
   useEffect(() => {
     const fn = () => setFs(!!document.fullscreenElement);
@@ -302,6 +349,28 @@ export default function ChartPage() {
               setWlSheet(false);
             }}
           />
+        </div>
+      </Modal>
+
+      <Modal open={helpOpen} onClose={() => setHelpOpen(false)} title="Keyboard shortcuts" width={420}>
+        <div className="divide-y divide-line px-4 py-2 text-sm">
+          {[
+            ['Ctrl/⌘ + K', 'Symbol search'],
+            ['Any letter', 'Change symbol'],
+            ['Any number', 'Change interval'],
+            ['Space / Shift + Space', 'Next / previous watchlist symbol'],
+            ['Alt + A', 'Create alert on active symbol'],
+            ['Alt + T / H / V / F', 'Trend / Horizontal / Vertical / Fib'],
+            ['Alt + L / P / I', 'Log / Percent / Invert scale'],
+            ['Alt + R', 'Reset chart view'],
+            ['Ctrl/⌘ + Z / Y', 'Undo / redo drawing'],
+            ['Delete / Esc', 'Delete selected / cancel tool'],
+          ].map(([k, v]) => (
+            <div key={k} className="flex items-center justify-between py-2">
+              <span className="text-muted">{v}</span>
+              <kbd className="rounded bg-panel2 px-2 py-0.5 text-xs">{k}</kbd>
+            </div>
+          ))}
         </div>
       </Modal>
     </div>

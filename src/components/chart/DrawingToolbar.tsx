@@ -39,13 +39,17 @@ export function DrawingToolbar({ tool, setTool, symbol, hidden, setHidden, keep,
           <div key={g.id} className="group relative">
             <button
               className={`icon-btn h-9 w-9 ${activeInGroup ? 'active' : ''}`}
-              title={def.label}
+              title={`${def.label} (right-click for more)`}
               onClick={() => setTool(activeInGroup ? null : current)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setOpen({ id: g.id, el: e.currentTarget.parentElement! });
+              }}
             >
               <Icon size={19} />
             </button>
             <button
-              className="absolute bottom-0 right-0 h-3 w-3 text-[8px] text-muted opacity-0 group-hover:opacity-100"
+              className="absolute bottom-0 right-0 flex h-4 w-3.5 items-end justify-end text-[8px] text-muted opacity-50 group-hover:opacity-100"
               onClick={(e) => setOpen({ id: g.id, el: e.currentTarget.parentElement! })}
               title="More tools"
             >

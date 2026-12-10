@@ -82,11 +82,16 @@ const SHORTCUTS: [string, string][] = [
   ['Ctrl/⌘ + K', 'Symbol search'],
   ['Type any letter (chart)', 'Change symbol'],
   ['Type a number (chart)', 'Change interval'],
+  ['Space / Shift + Space', 'Next / previous symbol in active watchlist'],
+  ['Alt + A', 'Create alert on active symbol'],
   ['Alt + T / H / V / F', 'Trend line / Horizontal / Vertical / Fib'],
+  ['Alt + L / P / I', 'Toggle Log / Percent / Invert scale'],
+  ['Alt + R', 'Reset chart view'],
   ['Ctrl/⌘ + Z / Y', 'Undo / redo drawings'],
   ['Delete', 'Remove selected drawing or watchlist row'],
   ['Esc', 'Cancel drawing / deselect'],
   ['↑ / ↓ (watchlist)', 'Previous / next symbol'],
+  ['?', 'Show shortcuts on Supercharts'],
 ];
 
 export default function SettingsPage() {

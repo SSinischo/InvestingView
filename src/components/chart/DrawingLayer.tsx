@@ -702,7 +702,7 @@ function DrawingToolbar({ drawing, symbol, onClose }: { drawing: Drawing; symbol
     <div
       ref={ref}
       data-drawing-toolbar
-      className="absolute left-1/2 top-2 z-[5] flex -translate-x-1/2 items-center gap-0.5 rounded-md border border-line bg-panel px-1 py-1 shadow-lg"
+      className="absolute left-1/2 top-2 z-[5] flex max-w-[calc(100%-16px)] -translate-x-1/2 flex-wrap items-center justify-center gap-0.5 rounded-md border border-line bg-panel px-1 py-1 shadow-lg"
     >
       <div className="relative">
         <button className="icon-btn" title="Color" onClick={() => setColors((v) => !v)}>
@@ -717,14 +717,14 @@ function DrawingToolbar({ drawing, symbol, onClose }: { drawing: Drawing; symbol
           </div>
         )}
       </div>
-      <select className="h-8 rounded bg-transparent px-1 text-xs" value={s.width} onChange={(e) => set({ width: Number(e.target.value) })} title="Line width">
+      <select className="h-8 rounded bg-panel px-1 text-xs text-fg" value={s.width} onChange={(e) => set({ width: Number(e.target.value) })} title="Line width">
         {[1, 2, 3, 4].map((v) => (
           <option key={v} value={v}>
             {v}px
           </option>
         ))}
       </select>
-      <select className="h-8 rounded bg-transparent px-1 text-xs" value={s.dash} onChange={(e) => set({ dash: Number(e.target.value) as 0 })} title="Line style">
+      <select className="h-8 rounded bg-panel px-1 text-xs text-fg" value={s.dash} onChange={(e) => set({ dash: Number(e.target.value) as 0 })} title="Line style">
         <option value={0}>──</option>
         <option value={2}>- - -</option>
         <option value={1}>·····</option>
@@ -748,7 +748,7 @@ function DrawingToolbar({ drawing, symbol, onClose }: { drawing: Drawing; symbol
         </button>
       )}
       {filled && (
-        <select className="h-8 rounded bg-transparent px-1 text-xs" value={s.fillOpacity ?? 0.12} onChange={(e) => set({ fillOpacity: Number(e.target.value) })} title="Fill">
+        <select className="h-8 rounded bg-panel px-1 text-xs text-fg" value={s.fillOpacity ?? 0.12} onChange={(e) => set({ fillOpacity: Number(e.target.value) })} title="Fill">
           {[0, 0.05, 0.12, 0.25, 0.5].map((v) => (
             <option key={v} value={v}>
               Fill {Math.round(v * 100)}%
@@ -768,7 +768,7 @@ function DrawingToolbar({ drawing, symbol, onClose }: { drawing: Drawing; symbol
           >
             <TypeIcon size={15} />
           </button>
-          <select className="h-8 rounded bg-transparent px-1 text-xs" value={s.fontSize ?? 14} onChange={(e) => set({ fontSize: Number(e.target.value) })}>
+          <select className="h-8 rounded bg-panel px-1 text-xs text-fg" value={s.fontSize ?? 14} onChange={(e) => set({ fontSize: Number(e.target.value) })}>
             {[10, 12, 14, 16, 20, 24, 32].map((v) => (
               <option key={v} value={v}>
                 {v}

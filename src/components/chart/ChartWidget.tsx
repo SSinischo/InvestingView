@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, ChevronsRight, Eye, EyeOff, Loader2, Pause, Play, Settings2, SkipForward, StepForward, Trash2, X, ShoppingCart, Copy, RotateCcw, Maximize2 } from 'lucide-react';
+import { Bell, ChevronDown, ChevronRight, ChevronsRight, Eye, EyeOff, Loader2, Pause, Play, Settings2, SkipForward, StepForward, Trash2, X, ShoppingCart, Copy, RotateCcw, Maximize2 } from 'lucide-react';
 import { ChartEngine, type CrosshairInfo, type EngineDisplay, type EngineTheme, type PriceLineSpec } from './ChartEngine';
 import { DrawingLayer } from './DrawingLayer';
 import { useChartData, useCompareData } from './useChartData';
@@ -12,7 +12,7 @@ import { useQuote } from '../../lib/stream';
 import { useAlerts } from '../../store/alerts';
 import { usePaper } from '../../store/paper';
 import { INDICATOR_MAP } from '../../indicators/registry';
-import { changeClass, displaySymbol, fmtCompact, fmtPrice, isNum } from '../../lib/format';
+import { changeClass, displaySymbol, fmtCompact, fmtPct, fmtPrice, isNum } from '../../lib/format';
 import { providerLimitNote, RANGE_PRESETS } from '../../lib/intervals';
 import { SymbolLogo } from '../SymbolLogo';
 import { Menu, useMenu, toast } from '../ui';
@@ -63,6 +63,8 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   const [hover, setHover] = useState<number | null>(null);
   const [version, setVersion] = useState(0);
   const [panes, setPanes] = useState<{ top: number; height: number }[]>([]);
+  const [activeInd, setActiveInd] = useState<string | null>(null);
+  const [indCollapsed, setIndCollapsed] = useState(false);
   const ctxMenu = useMenu<{ price?: number; index: number | null }>();
   const quote = useQuote(chart.symbol);
   const data = useChartData(chart.symbol, chart.interval, settings.extendedHours);
@@ -352,7 +354,9 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
       ss = Math.floor(remain % 60);
     const y = engine.priceToY(last.c);
     if (y === null) return null;
-    return { y, text: `${hh ? hh + ':' : ''}${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` };
+    const maxY = Math.max(4, engine.mainPaneHeight() - 22);
+    const clampedY = Math.max(4, Math.min(maxY, y + 11));
+    return { y: clampedY, text: `${hh ? hh + ':' : ''}${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` };
   })();
 
   const updateIndicator = (id: string, patch: Partial<IndicatorInstance>) =>
@@ -370,18 +374,27 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
           .map((i) => inst.inputs[i.id] ?? i.default)
           .join(' ')
       : '';
+    const expanded = activeInd === inst.id;
     return (
-      <div key={inst.id} className="group pointer-events-auto flex h-[20px] items-center gap-1.5 whitespace-nowrap text-[12px]">
+      <div
+        key={inst.id}
+        className="group pointer-events-auto flex min-h-[20px] flex-wrap items-center gap-1.5 whitespace-nowrap text-[12px]"
+        onClick={(e) => {
+          if (!mobile) return;
+          e.stopPropagation();
+          setActiveInd((cur) => (cur === inst.id ? null : inst.id));
+        }}
+      >
         <span className={`${inst.visible ? '' : 'text-muted line-through'}`}>{name}</span>
         {params && <span className="text-muted">{params}</span>}
-        <span className="hidden items-center gap-0.5 group-hover:flex">
-          <button className="rounded p-0.5 hover:bg-hover" onClick={() => updateIndicator(inst.id, { visible: !inst.visible })} title={inst.visible ? 'Hide' : 'Show'}>
+        <span className={`items-center gap-0.5 ${expanded ? 'flex' : 'hidden group-hover:flex'}`} onClick={(e) => e.stopPropagation()}>
+          <button className="rounded bg-panel2/80 p-0.5 hover:bg-hover" onClick={() => updateIndicator(inst.id, { visible: !inst.visible })} title={inst.visible ? 'Hide' : 'Show'}>
             {inst.visible ? <Eye size={13} /> : <EyeOff size={13} />}
           </button>
-          <button className="rounded p-0.5 hover:bg-hover" onClick={() => openIndicatorSettings({ instance: inst, onSave: (p) => updateIndicator(inst.id, p) })} title="Settings">
+          <button className="rounded bg-panel2/80 p-0.5 hover:bg-hover" onClick={() => openIndicatorSettings({ instance: inst, onSave: (p) => updateIndicator(inst.id, p) })} title="Settings">
             <Settings2 size={13} />
           </button>
-          <button className="rounded p-0.5 hover:bg-hover" onClick={() => removeIndicator(inst.id)} title="Remove">
+          <button className="rounded bg-panel2/80 p-0.5 hover:bg-hover" onClick={() => removeIndicator(inst.id)} title="Remove">
             <X size={13} />
           </button>
         </span>
@@ -403,6 +416,14 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
     downC = settings.downColor;
   const barColor = bar && bar.c >= bar.o ? upC : downC;
   const limitNote = data.noOlder ? providerLimitNote(data.iv.base) : null;
+  const extQuote =
+    quote && (quote.type === 'EQUITY' || quote.type === 'ETF') && quote.marketState !== 'REGULAR'
+      ? quote.marketState?.startsWith('PRE') && isNum(quote.preMarketPrice)
+        ? { label: 'Pre', price: quote.preMarketPrice, pct: quote.preMarketChangePercent }
+        : isNum(quote.postMarketPrice)
+          ? { label: quote.marketState === 'POST' ? 'Post' : 'Overnight', price: quote.postMarketPrice, pct: quote.postMarketChangePercent }
+          : null
+      : null;
 
   return (
     <div
@@ -473,6 +494,13 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
                     <span className="text-muted">Vol</span> {fmtCompact(bar.v)}
                   </span>
                 )}
+                {!compact && extQuote && (
+                  <span className="inline-flex items-center gap-1 rounded bg-panel2/80 px-1.5 text-[11px]">
+                    <span className="font-semibold text-[#ff9800]">{extQuote.label}</span>
+                    <span>{fmtPrice(extQuote.price, hint)}</span>
+                    <span className={changeClass(extQuote.pct)}>{fmtPct(extQuote.pct)}</span>
+                  </span>
+                )}
               </span>
             )}
           </div>
@@ -485,7 +513,21 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
               </button>
             </div>
           ))}
-          {overlays.map(legendRow)}
+          {overlays.length > 0 && (
+            <div className="mt-0.5">
+              {!indCollapsed && overlays.map(legendRow)}
+              {(overlays.length > 1 || indCollapsed) && (
+                <button
+                  className="pointer-events-auto mt-0.5 inline-flex items-center gap-0.5 rounded bg-panel2/80 px-1.5 py-0.5 text-[11px] text-muted hover:text-fg"
+                  onClick={() => setIndCollapsed((v) => !v)}
+                  title={indCollapsed ? 'Expand indicator legend' : 'Collapse indicator legend'}
+                >
+                  {indCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                  <span>{indCollapsed ? `${overlays.length} indicator${overlays.length > 1 ? 's' : ''}` : 'Hide'}</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
         {/* Pane legends */}
         {paneInds.map((inst, k) => {
@@ -500,7 +542,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
         {countdown && engine && (
           <div
             className="tabular pointer-events-none absolute right-0 z-[3] rounded-sm px-1 text-[11px] text-white"
-            style={{ top: countdown.y + 11, width: engine.priceScaleWidth(), background: last.c >= last.o ? upC : downC, opacity: 0.85 }}
+            style={{ top: countdown.y, width: engine.priceScaleWidth(), background: last.c >= last.o ? upC : downC, opacity: 0.85 }}
           >
             {countdown.text}
           </div>
@@ -553,6 +595,8 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
           interval={chart.interval}
           scale={chart.scale}
           tz={tz}
+          ext={settings.extendedHours}
+          onToggleExt={() => settings.set({ extendedHours: !settings.extendedHours })}
           onRange={(p) => {
             const preset = RANGE_PRESETS.find((x) => x.id === p)!;
             const r = preset.all ? 'all' : preset.ytd ? 'ytd' : preset.seconds!;
@@ -587,7 +631,25 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   );
 });
 
-function RangeBar({ interval, scale, tz, onRange, onScale, onAuto }: { interval: string; scale: string; tz: string; onRange: (id: string) => void; onScale: (s: 'log' | 'percent') => void; onAuto: () => void }) {
+function RangeBar({
+  interval,
+  scale,
+  tz,
+  ext,
+  onToggleExt,
+  onRange,
+  onScale,
+  onAuto,
+}: {
+  interval: string;
+  scale: string;
+  tz: string;
+  ext: boolean;
+  onToggleExt: () => void;
+  onRange: (id: string) => void;
+  onScale: (s: 'log' | 'percent') => void;
+  onAuto: () => void;
+}) {
   const [clock, setClock] = useState('');
   useEffect(() => {
     const fn = () => {
@@ -605,19 +667,26 @@ function RangeBar({ interval, scale, tz, onRange, onScale, onAuto }: { interval:
   return (
     <div className="no-scrollbar flex h-8 shrink-0 items-center gap-0.5 overflow-x-auto border-t border-line px-1 text-[12px]">
       {RANGE_PRESETS.map((p) => (
-        <button key={p.id} className="rounded px-2 py-1 font-medium text-muted hover:bg-hover hover:text-fg" onClick={() => onRange(p.id)}>
+        <button key={p.id} className="shrink-0 rounded px-2 py-1 font-medium text-muted hover:bg-hover hover:text-fg" onClick={() => onRange(p.id)}>
           {p.label}
         </button>
       ))}
       <div className="flex-1" />
       <span className="tabular hidden whitespace-nowrap px-2 text-muted sm:inline">{clock}</span>
-      <button className={`rounded px-2 py-1 hover:bg-hover ${scale === 'percent' ? 'text-accent' : 'text-muted'}`} onClick={() => onScale('percent')}>
+      <button
+        className={`shrink-0 rounded px-1.5 py-1 font-medium hover:bg-hover ${ext ? 'text-accent' : 'text-muted'}`}
+        onClick={onToggleExt}
+        title="Toggle extended trading hours (pre/post-market)"
+      >
+        EXT
+      </button>
+      <button className={`shrink-0 rounded px-2 py-1 hover:bg-hover ${scale === 'percent' ? 'text-accent' : 'text-muted'}`} onClick={() => onScale('percent')}>
         %
       </button>
-      <button className={`rounded px-2 py-1 hover:bg-hover ${scale === 'log' ? 'text-accent' : 'text-muted'}`} onClick={() => onScale('log')}>
+      <button className={`shrink-0 rounded px-2 py-1 hover:bg-hover ${scale === 'log' ? 'text-accent' : 'text-muted'}`} onClick={() => onScale('log')}>
         log
       </button>
-      <button className="rounded px-2 py-1 text-muted hover:bg-hover" onClick={onAuto}>
+      <button className="shrink-0 rounded px-2 py-1 text-muted hover:bg-hover" onClick={onAuto}>
         auto
       </button>
     </div>
@@ -647,7 +716,7 @@ function ReplayBar(p: {
       <button className="icon-btn" disabled={p.selecting} onClick={p.onStep} title="Step forward">
         <StepForward size={16} />
       </button>
-      <select className="h-8 rounded bg-transparent text-xs" value={p.speed} onChange={(e) => p.onSpeed(Number(e.target.value))}>
+      <select className="h-8 rounded bg-panel px-1 text-xs text-fg" value={p.speed} onChange={(e) => p.onSpeed(Number(e.target.value))}>
         {[0.5, 1, 2, 3, 5, 10, 20].map((s) => (
           <option key={s} value={s}>
             {s}x
