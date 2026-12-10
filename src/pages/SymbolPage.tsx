@@ -134,14 +134,13 @@ export default function SymbolPage() {
           <SymbolLogo symbol={symbol} size={30} />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
-              <span className="truncate text-[16px] font-bold">{displaySymbol(symbol)}</span>
+              <span className="max-w-[70%] shrink-0 truncate text-[16px] font-bold sm:max-w-none sm:shrink">{displaySymbol(symbol)}</span>
+              {q?.exchangeName && <span className="min-w-0 truncate rounded bg-hover px-1 text-[10px] leading-4 text-muted sm:hidden">{q.exchangeName}</span>}
               <span className="hidden truncate text-sm text-muted sm:inline">{friendlyName(symbol) ?? q?.name}</span>
             </div>
-            <div className="truncate text-[11px] text-muted">
-              {friendlyName(symbol) ?? q?.shortName ?? q?.exchangeName}
-              {q?.type ? ` · ${typeLabel(q.type)}` : ''}
-              {q?.currency ? ` · ${q.currency}` : ''}
-            </div>
+            {/* Phones show the full name here (the exchange sits next to the ticker); wider screens show the details. */}
+            <div className="truncate text-[11px] text-muted sm:hidden">{friendlyName(symbol) ?? q?.shortName ?? q?.name}</div>
+            <div className="hidden truncate text-[11px] text-muted sm:block">{[q?.exchangeName, q?.type && typeLabel(q.type), q?.currency].filter(Boolean).join(' · ')}</div>
           </div>
           {watchIdx >= 0 && watchSymbols.length > 1 && (
             <div className="flex shrink-0 items-center">
