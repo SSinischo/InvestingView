@@ -16,6 +16,7 @@ import type { ChartState } from '../store/charts';
 import { usePaper, equityOf } from '../store/paper';
 import { openOrderTicket } from './OrderTicket';
 import { Tabs, Empty } from './ui';
+import { TechnicalsSummaryCard } from './TechnicalsWidget';
 
 export type SidebarTab = 'watchlist' | 'alerts' | 'news' | 'objects' | 'trading';
 
@@ -154,6 +155,10 @@ export function SymbolDetails({ symbol }: { symbol: string }) {
             <span className="tabular">{v}</span>
           </div>
         ))}
+      </div>
+      <div>
+        <div className="mb-1 text-xs text-muted">Technicals</div>
+        <TechnicalsSummaryCard symbol={symbol} onDetails={() => nav(`/symbol/${encodeURIComponent(symbol)}`)} />
       </div>
       <div>
         <div className="mb-1 text-xs text-muted">Performance</div>

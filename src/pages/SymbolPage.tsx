@@ -18,6 +18,7 @@ import { Menu, Tabs, toast, useMenu } from '../components/ui';
 import { openAlertDialog } from '../components/AlertDialog';
 import { openOrderTicket } from '../components/OrderTicket';
 import { NewsList } from '../components/NewsList';
+import { TechnicalsSummaryCard, TechnicalsTab } from '../components/TechnicalsWidget';
 import { AnalysisTab, FinancialsTab, HoldersTab, OptionsTab, ProfileTab, Section, StatGrid, s, v } from '../components/symbol/SymbolTabs';
 
 const RANGES: { id: string; interval: string; range: number | 'ytd' | 'all' }[] = [
@@ -31,7 +32,7 @@ const RANGES: { id: string; interval: string; range: number | 'ytd' | 'all' }[] 
   { id: 'Max', interval: '1M', range: 'all' },
 ];
 
-type TabId = 'overview' | 'news' | 'financials' | 'analysis' | 'options' | 'holders' | 'profile';
+type TabId = 'overview' | 'technicals' | 'news' | 'financials' | 'analysis' | 'options' | 'holders' | 'profile';
 
 export default function SymbolPage() {
   const params = useParams();
@@ -83,6 +84,7 @@ export default function SymbolPage() {
   const isFund = q?.type === 'ETF' || q?.type === 'MUTUALFUND';
   const tabs: { id: TabId; label: string }[] = [
     { id: 'overview', label: 'Overview' },
+    { id: 'technicals', label: 'Technicals' },
     { id: 'news', label: 'News' },
     ...(isEquity ? [{ id: 'financials' as TabId, label: 'Financials' }, { id: 'analysis' as TabId, label: 'Analysis' }] : []),
     ...(isEquity || isFund || q?.type === 'INDEX' ? [{ id: 'options' as TabId, label: 'Options' }] : []),
@@ -246,6 +248,7 @@ export default function SymbolPage() {
             </div>
             <div className="px-3 py-4 md:px-0">
               {tab === 'overview' && <Overview symbol={symbol} sum={sum} onTab={setTab} />}
+              {tab === 'technicals' && <TechnicalsTab symbol={symbol} />}
               {tab === 'news' && <NewsList symbols={[symbol]} count={50} />}
               {tab === 'financials' && <FinancialsTab symbol={symbol} />}
               {tab === 'analysis' && <AnalysisTab sum={sum} price={q?.price} />}
@@ -433,6 +436,9 @@ function Overview({ symbol, sum, onTab }: { symbol: string; sum: any; onTab: (t:
   return (
     <div>
       <Performance symbol={symbol} />
+      <Section title="Technicals">
+        <TechnicalsSummaryCard symbol={symbol} onDetails={() => onTab('technicals')} />
+      </Section>
       <div className="lg:hidden">
         <KeyStats symbol={symbol} sum={sum} />
       </div>
