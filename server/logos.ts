@@ -3,8 +3,9 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { cached } from './cache.ts';
 import { getSummary } from './market.ts';
+import { DATA_DIR } from './env.ts';
 
-const DIR = path.resolve(process.env.DATA_DIR ?? 'data', 'logos');
+const DIR = path.join(DATA_DIR, 'logos');
 const MISS = Buffer.from('miss');
 
 const CURRENCY_FLAGS: Record<string, string> = {

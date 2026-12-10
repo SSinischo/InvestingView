@@ -2,12 +2,10 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { DATA_DIR } from './env.ts';
 
-const dataDir = path.resolve(process.env.DATA_DIR ?? 'data');
-mkdirSync(dataDir, { recursive: true });
-const db = new DatabaseSync(path.join(dataDir, 'stockview.db'));
+const db = new DatabaseSync(path.join(DATA_DIR, 'stockview.db'));
 db.exec(`
   PRAGMA journal_mode = WAL;
   CREATE TABLE IF NOT EXISTS users (

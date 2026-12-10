@@ -355,6 +355,14 @@ export class StreamHub {
     if (process.env.FINNHUB_API_KEY) this.providers.push(new FinnhubStreamProvider(process.env.FINNHUB_API_KEY));
     if (process.env.DISABLE_COINBASE_STREAM !== '1') this.providers.push(new CoinbaseStreamProvider(() => this.updateProviders()));
     if (process.env.DISABLE_YAHOO_STREAM !== '1') this.providers.push(new YahooStreamProvider());
+  }
+
+  /**
+   * Upstream feeds and timers start with the first browser connection, so a host without WebSockets
+   * (serverless, where clients poll /api/quote instead) never opens upstream sockets or runs background loops.
+   */
+  private ensureStarted() {
+    if (this.pollTimer) return;
     for (const p of this.providers) p.start((t) => this.onTick(t));
     this.pollTimer = setInterval(() => this.poll(), this.pollMs);
     this.flushTimer = setInterval(() => this.flush(), Number(process.env.TICK_FLUSH_MS ?? 50));
@@ -367,6 +375,7 @@ export class StreamHub {
   attach(server: Server, authorize: (req: IncomingMessage) => boolean = () => true) {
     const wss = new WebSocketServer({ server, path: '/ws', verifyClient: (info: { req: IncomingMessage }) => authorize(info.req) });
     wss.on('connection', (ws) => {
+      this.ensureStarted();
       const state: ClientState = { symbols: new Set(), pending: new Map() };
       this.clients.set(ws, state);
       let alive = true;
@@ -543,5 +552,6 @@ export class StreamHub {
   stop() {
     if (this.pollTimer) clearInterval(this.pollTimer);
     if (this.flushTimer) clearInterval(this.flushTimer);
+    this.pollTimer = this.flushTimer = null;
   }
 }

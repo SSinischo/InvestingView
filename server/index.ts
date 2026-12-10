@@ -221,7 +221,9 @@ if (existsSync(dist)) {
       },
     }),
   );
-  app.get(/^\/(?!api\/|ws).*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));
+  // Client routes get the app shell. A missing build file (an old /assets/*.js chunk after a rebuild) stays a 404,
+  // so a browser or the service worker never caches HTML in place of a script. Symbols may contain dots (BRK.B).
+  app.get(/^\/(?!api\/|ws(?:\/|$)|assets\/).*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));
 }
 
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
@@ -236,7 +238,8 @@ const hub = new StreamHub();
 hub.attach(server, (req) => hasSiteAccess(req.headers.authorization, new URL(req.url ?? '/', 'http://x').searchParams.get('token')));
 
 const port = Number(process.env.PORT ?? 3001);
-server.listen(port, () => {
+// HOST is set by hosts that need a specific interface (Amplify's Node.js adapter); unset listens on all.
+server.listen(port, process.env.HOST || undefined, () => {
   console.log(`StockView server listening on http://localhost:${port}`);
   yahoo.warmup();
 });

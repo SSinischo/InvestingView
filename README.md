@@ -73,6 +73,13 @@ location / {
 
 Platforms like Render, Railway and Fly.io work too: deploy the Dockerfile, mount a volume at `/data`, and set environment variables.
 
+### AWS Amplify (Gen 3)
+
+[amplify.jsonc](./amplify.jsonc) deploys the app with Amplify's Node.js adapter. `npm run build` also bundles the API server into `build/server.cjs`, which Amplify runs for `/api`; everything else is served from `dist/`. Pushes to `main` deploy to production. Amplify Hosting has two limits to know about:
+
+- **No WebSockets.** `/ws` is unavailable, so the client refreshes subscribed quotes over `/api/quote` every 5 seconds instead of streaming ticks.
+- **No persistent disk.** The server falls back to a temporary folder, so accounts and cross-device sync don't survive restarts there. Use Docker or another host with a volume if you need them.
+
 ### Privacy and security
 
 - By default only the **first** account can be registered (`ALLOW_REGISTRATION=first`). Create yours right after deploying.

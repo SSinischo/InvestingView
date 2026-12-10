@@ -1,0 +1,18 @@
+// AWS Amplify Gen 3 hosting (app "investingview", stocks.sinischo.com).
+// The Node.js adapter runs the bundled Express API (build/server.cjs) for /api and serves the Vite build from dist/.
+// Amplify has no WebSockets, so /ws is unavailable there and the client refreshes quotes over /api/quote instead.
+{
+  "name": "investingview",
+  "deploy": {
+    "install": "npm ci",
+    // The adapter runs `npm run build` (vite build + server bundle) first, then packages the result into .amplify/.
+    "build": "npx @aws-amplifygen3/adapter-nodejs build --entrypoint build/server.cjs --route /api --static-dir dist",
+    "output_directory": ".amplify"
+  },
+  // Symbols can contain dots (BRK.B), which spa_fallback leaves as 404s, so these client routes are rewritten explicitly.
+  "routes": {
+    "/symbol/*": { "to": "/index.html" },
+    "/chart/*": { "to": "/index.html" }
+  },
+  "spa_fallback": "/index.html"
+}

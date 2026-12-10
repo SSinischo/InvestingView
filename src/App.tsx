@@ -70,6 +70,7 @@ function DesktopHeader() {
   const set = useSettings((s) => s.set);
   const alertCount = useAlerts((s) => s.alerts.filter((a) => a.active).length);
   const connected = useQuoteStore((s) => s.connected);
+  const transport = useQuoteStore((s) => s.transport);
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-panel px-3">
       <NavLink to="/" className="flex items-center gap-2 font-bold">
@@ -96,7 +97,7 @@ function DesktopHeader() {
           </NavLink>
         ))}
       </nav>
-      <span title={connected ? 'Live data connected' : 'Connecting to live data…'} className={`h-2 w-2 rounded-full ${connected ? 'bg-up' : 'bg-down animate-pulse'}`} />
+      <span title={!connected ? 'Connecting to live data…' : transport === 'poll' ? 'Live data (refreshed every few seconds)' : 'Live data streaming'} className={`h-2 w-2 rounded-full ${connected ? 'bg-up' : 'bg-down animate-pulse'}`} />
       <NavLink to="/alerts" className="icon-btn relative" title="Alerts">
         <Bell size={18} />
         {alertCount > 0 && <span className="absolute -right-0.5 -top-0.5 rounded-full bg-accent px-1 text-[10px] text-white">{alertCount}</span>}

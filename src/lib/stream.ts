@@ -7,7 +7,9 @@ export type LiveQuote = Quote & { dir?: 1 | -1; tickAt?: number };
 
 interface QuoteState {
   quotes: Record<string, LiveQuote>;
+  /** Live data is flowing, over the WebSocket stream or, where the host has no WebSockets, by polling. */
   connected: boolean;
+  transport: 'ws' | 'poll' | null;
   applyQuotes: (qs: Quote[]) => void;
   applyTicks: (ts: Tick[]) => void;
 }
@@ -15,6 +17,7 @@ interface QuoteState {
 export const useQuoteStore = create<QuoteState>((set) => ({
   quotes: {},
   connected: false,
+  transport: null,
   applyQuotes: (qs) =>
     set((s) => {
       const next = { ...s.quotes };
@@ -92,6 +95,11 @@ export const useQuoteStore = create<QuoteState>((set) => ({
 
 type TickListener = (ticks: Tick[]) => void;
 
+/** How often subscribed quotes are refreshed over REST while the WebSocket stream is unavailable. */
+const POLL_MS = 5_000;
+/** Longest wait between WebSocket retries on a host where /ws has never opened (serverless hosting). */
+const MAX_WS_RETRY_NEVER_OPENED = 5 * 60_000;
+
 class StreamClient {
   private ws: WebSocket | null = null;
   private refs = new Map<string, number>();
@@ -100,24 +108,73 @@ class StreamClient {
   private pendingSub = new Set<string>();
   private pendingUnsub = new Set<string>();
   private flushTimer: number | null = null;
+  private everOpened = false;
+  private polling = false;
+  private retryTimer: number | null = null;
 
   constructor() {
     if (typeof window !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible' && (!this.ws || this.ws.readyState > 1)) this.connect();
+        if (document.visibilityState !== 'visible') return;
+        // Reconnect right away after a background drop, but keep the slow retry on hosts where /ws never opens.
+        if ((!this.ws || this.ws.readyState > 1) && (this.everOpened || this.retryTimer === null)) this.connect();
+        this.poll();
       });
+      window.setInterval(() => this.poll(), POLL_MS);
     }
+  }
+
+  private get streaming() {
+    return this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  /** REST fallback: refresh every subscribed symbol while the stream is down or the host doesn't support it. */
+  private poll() {
+    if (this.polling || this.streaming || document.visibilityState !== 'visible') return;
+    const symbols = [...this.refs.keys()];
+    if (!symbols.length) return;
+    this.polling = true;
+    const batches: Promise<boolean>[] = [];
+    for (let i = 0; i < symbols.length; i += 100)
+      batches.push(
+        fetchQuotes(symbols.slice(i, i + 100))
+          .then((qs) => {
+            const before = useQuoteStore.getState().quotes;
+            // Regular-session price changes also go to tick listeners, so open charts keep their last bar moving.
+            const ticks: Tick[] = [];
+            for (const q of qs) {
+              const prev = before[q.symbol];
+              if (prev && q.price && q.time && q.price !== prev.price && q.time > (prev.time ?? 0))
+                ticks.push({ s: q.symbol, p: q.price, t: q.time, v: q.volume, mh: 1 });
+            }
+            useQuoteStore.getState().applyQuotes(qs);
+            if (ticks.length) for (const l of this.listeners) l(ticks);
+            return true;
+          })
+          .catch(() => false),
+      );
+    Promise.all(batches).then((ok) => {
+      this.polling = false;
+      if (this.streaming) return;
+      const live = ok.some(Boolean);
+      useQuoteStore.setState({ connected: live, transport: live ? 'poll' : null });
+    });
   }
 
   private connect() {
     if (this.ws && this.ws.readyState <= 1) return;
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const token = localStorage.getItem(TOKEN_KEY);
     const ws = new WebSocket(`${proto}://${location.host}/ws${token ? `?token=${encodeURIComponent(token)}` : ''}`);
     this.ws = ws;
     ws.onopen = () => {
       this.backoff = 1000;
-      useQuoteStore.setState({ connected: true });
+      this.everOpened = true;
+      useQuoteStore.setState({ connected: true, transport: 'ws' });
       if (this.refs.size) ws.send(JSON.stringify({ op: 'sub', symbols: [...this.refs.keys()] }));
       this.pendingSub.clear();
       this.pendingUnsub.clear();
@@ -135,11 +192,16 @@ class StreamClient {
       }
     };
     ws.onclose = () => {
-      useQuoteStore.setState({ connected: false });
       if (this.ws !== ws) return;
       this.ws = null;
-      setTimeout(() => this.connect(), this.backoff);
-      this.backoff = Math.min(this.backoff * 2, 20_000);
+      if (useQuoteStore.getState().transport === 'ws') useQuoteStore.setState({ connected: false, transport: null });
+      this.poll();
+      this.retryTimer = window.setTimeout(() => {
+        this.retryTimer = null;
+        this.connect();
+      }, this.backoff);
+      // Hosts without WebSockets (Amplify answers the handshake with 400) never open: retry rarely and keep polling.
+      this.backoff = Math.min(this.backoff * 2, this.everOpened ? 20_000 : MAX_WS_RETRY_NEVER_OPENED);
     };
     ws.onerror = () => ws.close();
   }
@@ -148,8 +210,11 @@ class StreamClient {
     if (this.flushTimer !== null) return;
     this.flushTimer = window.setTimeout(() => {
       this.flushTimer = null;
-      if (!this.ws) this.connect();
-      if (this.ws?.readyState !== WebSocket.OPEN) return; // onopen sends the full set
+      if (!this.ws && this.retryTimer === null) this.connect();
+      if (this.ws?.readyState !== WebSocket.OPEN) {
+        this.poll(); // onopen sends the full set; until then new symbols come from polling
+        return;
+      }
       if (this.pendingSub.size) this.ws.send(JSON.stringify({ op: 'sub', symbols: [...this.pendingSub] }));
       if (this.pendingUnsub.size) this.ws.send(JSON.stringify({ op: 'unsub', symbols: [...this.pendingUnsub] }));
       this.pendingSub.clear();
