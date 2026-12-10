@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { fetchFinancials, fetchOptions, type Statement } from '../../lib/api';
-import { useAsync } from '../../hooks/common';
+import { useAsync, useIsMobile } from '../../hooks/common';
 import { changeClass, fmtCompact, fmtDate, fmtNum, fmtPct, fmtPrice, isNum } from '../../lib/format';
 import { Empty, Spinner } from '../ui';
 
@@ -13,7 +13,18 @@ export const s = (x: unknown): string | undefined =>
   typeof x === 'string' ? x : x && typeof x === 'object' && 'fmt' in x ? String((x as { fmt: unknown }).fmt ?? '') : undefined;
 const pct = (x: unknown, d = 2) => (isNum(v(x)) ? fmtPct(v(x)! * 100, d, false) : '—');
 
-export function StatGrid({ rows, cols = 2 }: { rows: [string, string | number | undefined | null][]; cols?: number }) {
+export function StatGrid({ rows, cols = 2, tiles }: { rows: [string, string | number | undefined | null][]; cols?: number; tiles?: boolean }) {
+  if (tiles)
+    return (
+      <div className="grid grid-cols-2 gap-x-4 sm:grid-cols-3">
+        {rows.map(([k, val]) => (
+          <div key={k} className="min-w-0 border-b border-line py-1.5">
+            <div className="truncate text-[11px] text-muted">{k}</div>
+            <div className="tabular truncate text-[13px] font-medium">{val ?? '—'}</div>
+          </div>
+        ))}
+      </div>
+    );
   return (
     <div className={`grid gap-x-8 ${cols === 2 ? 'sm:grid-cols-2' : cols === 3 ? 'sm:grid-cols-3' : ''}`}>
       {rows.map(([k, val]) => (
@@ -378,23 +389,61 @@ interface OptionRow {
   impliedVolatility?: number;
 }
 
-function OptionCells({ o, itm }: { o?: OptionRow; itm: boolean }) {
+type OptCol = 'last' | 'chg' | 'bid' | 'ask' | 'vol' | 'oi' | 'iv' | 'delta';
+const OPT_LABEL: Record<OptCol, string> = { last: 'Last', chg: 'Chg%', bid: 'Bid', ask: 'Ask', vol: 'Vol', oi: 'OI', iv: 'IV', delta: 'Δ' };
+
+/** Standard normal CDF (Abramowitz–Stegun 7.1.26). */
+function normCdf(x: number) {
+  const t = 1 / (1 + 0.3275911 * Math.abs(x));
+  const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp((-x * x) / 2);
+  return 0.5 * (1 + Math.sign(x) * y);
+}
+
+/** Black–Scholes delta from the quoted implied volatility (r ≈ 4%). */
+export function bsDelta(kind: 'call' | 'put', spot: number, strike: number, iv: number, years: number) {
+  if (!(spot > 0 && strike > 0 && iv > 0 && years > 0)) return undefined;
+  const d1 = (Math.log(spot / strike) + (0.04 + (iv * iv) / 2) * years) / (iv * Math.sqrt(years));
+  return kind === 'call' ? normCdf(d1) : normCdf(d1) - 1;
+}
+
+// Option premiums are quoted in cents; avoid fmtPrice's extra decimals for sub-$1 prices.
+const optPx = (v?: number) => (isNum(v) ? v.toFixed(2) : '—');
+
+function OptionCells({ o, itm, cols, delta }: { o?: OptionRow; itm: boolean; cols: OptCol[]; delta?: number }) {
   const bg = itm ? 'bg-accent/10' : '';
   if (!o)
     return (
-      <td colSpan={7} className={`text-center text-muted ${bg}`}>
+      <td colSpan={cols.length} className={`text-center text-muted ${bg}`}>
         —
       </td>
     );
+  const cell = (c: OptCol) => {
+    switch (c) {
+      case 'last':
+        return optPx(o.lastPrice);
+      case 'chg':
+        return fmtPct(o.percentChange, 1);
+      case 'bid':
+        return optPx(o.bid);
+      case 'ask':
+        return optPx(o.ask);
+      case 'vol':
+        return fmtCompact(o.volume);
+      case 'oi':
+        return fmtCompact(o.openInterest);
+      case 'iv':
+        return isNum(o.impliedVolatility) ? fmtPct(o.impliedVolatility * 100, 1, false) : '—';
+      case 'delta':
+        return isNum(delta) ? (Math.abs(delta) < 0.005 ? '0.00' : delta.toFixed(2)) : '—';
+    }
+  };
   return (
     <>
-      <td className={`tabular px-1 text-right ${bg}`}>{fmtPrice(o.lastPrice)}</td>
-      <td className={`tabular px-1 text-right ${bg} ${changeClass(o.change)}`}>{fmtPct(o.percentChange, 1)}</td>
-      <td className={`tabular px-1 text-right ${bg}`}>{fmtPrice(o.bid)}</td>
-      <td className={`tabular px-1 text-right ${bg}`}>{fmtPrice(o.ask)}</td>
-      <td className={`tabular px-1 text-right ${bg}`}>{fmtCompact(o.volume)}</td>
-      <td className={`tabular px-1 text-right ${bg}`}>{fmtCompact(o.openInterest)}</td>
-      <td className={`tabular px-1 text-right ${bg}`}>{isNum(o.impliedVolatility) ? fmtPct(o.impliedVolatility * 100, 1, false) : '—'}</td>
+      {cols.map((c) => (
+        <td key={c} className={`tabular px-1 py-1.5 text-right ${bg} ${c === 'chg' ? changeClass(o.change) : ''} ${c === 'delta' ? 'text-muted' : ''}`}>
+          {cell(c)}
+        </td>
+      ))}
     </>
   );
 }
@@ -402,8 +451,11 @@ function OptionCells({ o, itm }: { o?: OptionRow; itm: boolean }) {
 export function OptionsTab({ symbol }: { symbol: string }) {
   const [date, setDate] = useState<number | undefined>();
   const [view, setView] = useState<'straddle' | 'calls' | 'puts'>('straddle');
+  const [near, setNear] = useState(true);
+  const narrow = useIsMobile();
   const opt = useAsync(() => fetchOptions(symbol, date), [symbol, date], 30_000);
   const d = opt.data;
+  const price = d?.quote?.price;
   const rows = useMemo(() => {
     if (!d) return [];
     const calls = d.calls as OptionRow[],
@@ -411,26 +463,32 @@ export function OptionsTab({ symbol }: { symbol: string }) {
     const strikes = [...new Set([...calls.map((c) => c.strike), ...puts.map((p) => p.strike)])].sort((a, b) => a - b);
     const cm = new Map(calls.map((c) => [c.strike, c])),
       pm = new Map(puts.map((p) => [p.strike, p]));
-    return strikes.map((k) => ({ k, c: cm.get(k), p: pm.get(k) }));
-  }, [d]);
+    let list = strikes.map((k) => ({ k, c: cm.get(k), p: pm.get(k) }));
+    if (near && isNum(price) && list.length > 24) {
+      const atm = list.findIndex((r) => r.k >= price);
+      const mid = atm < 0 ? list.length - 1 : atm;
+      list = list.slice(Math.max(0, mid - 12), mid + 12);
+    }
+    return list;
+  }, [d, near, price]);
   if (opt.loading && !d) return <Spinner className="m-6" />;
   if (!d || !d.expirations.length) return <Empty>No options available for this symbol.</Empty>;
-  const price = d.quote?.price;
-  const head = (
-    <>
-      <th className="px-1 text-right font-medium">Last</th>
-      <th className="px-1 text-right font-medium">Chg%</th>
-      <th className="px-1 text-right font-medium">Bid</th>
-      <th className="px-1 text-right font-medium">Ask</th>
-      <th className="px-1 text-right font-medium">Vol</th>
-      <th className="px-1 text-right font-medium">OI</th>
-      <th className="px-1 text-right font-medium">IV</th>
-    </>
-  );
+  const exp = d.expiration ?? d.expirations[0];
+  // Expiry at 16:00 New York ≈ 21:00 UTC on the expiration date.
+  const years = Math.max(1 / 365, (exp + 21 * 3600 - Date.now() / 1000) / (365 * 86400));
+  const dte = Math.max(0, Math.ceil((exp + 21 * 3600 - Date.now() / 1000) / 86400));
+  const cols: OptCol[] = view === 'straddle' ? (narrow ? ['bid', 'ask', 'delta'] : ['last', 'chg', 'bid', 'ask', 'vol', 'oi', 'iv', 'delta']) : ['last', 'chg', 'bid', 'ask', 'vol', 'oi', 'iv', 'delta'];
+  const head = cols.map((c) => (
+    <th key={c} className="px-1 text-right font-medium">
+      {OPT_LABEL[c]}
+    </th>
+  ));
+  const span = cols.length * (view === 'straddle' ? 2 : 1) + 1;
+  const atmIdx = isNum(price) ? rows.findIndex((r) => r.k >= price) : -1;
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <select className="input" value={d.expiration ?? ''} onChange={(e) => setDate(Number(e.target.value))}>
+      <div className="mb-2 flex flex-wrap items-center gap-1.5">
+        <select className="input" value={exp} onChange={(e) => setDate(Number(e.target.value))}>
           {d.expirations.map((e) => (
             <option key={e} value={e}>
               {new Date(e * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}
@@ -442,20 +500,23 @@ export function OptionsTab({ symbol }: { symbol: string }) {
             {k[0].toUpperCase() + k.slice(1)}
           </button>
         ))}
-        <span className="text-xs text-muted">
-          Underlying {fmtPrice(price)} · {d.calls.length + d.puts.length} contracts · shaded = in the money
-        </span>
+        <button className={`chip ${near ? 'active' : ''}`} onClick={() => setNear((x) => !x)} title="Show the 24 strikes around the current price">
+          Near the money
+        </button>
+      </div>
+      <div className="mb-2 text-xs text-muted">
+        {dte}d to expiry · underlying {fmtPrice(price)} · {d.calls.length + d.puts.length} contracts · shaded = in the money · Δ = Black–Scholes delta from IV
       </div>
       <div className="max-h-[70vh] overflow-auto rounded border border-line">
-        <table className="w-full min-w-[640px] text-[12px]">
+        <table className={`w-full text-[12px] ${view === 'straddle' && !narrow ? 'min-w-[760px]' : view !== 'straddle' ? 'min-w-[480px]' : ''}`}>
           <thead className="sticky top-0 z-[1] bg-panel text-muted">
             {view === 'straddle' && (
               <tr className="text-[11px]">
-                <th colSpan={7} className="pt-1 text-center font-semibold text-up">
+                <th colSpan={cols.length} className="pt-1 text-center font-semibold text-up">
                   CALLS
                 </th>
                 <th />
-                <th colSpan={7} className="pt-1 text-center font-semibold text-down">
+                <th colSpan={cols.length} className="pt-1 text-center font-semibold text-down">
                   PUTS
                 </th>
               </tr>
@@ -467,12 +528,21 @@ export function OptionsTab({ symbol }: { symbol: string }) {
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ k, c, p }) => (
-              <tr key={k} className="border-b border-line hover:bg-hover">
-                {view !== 'puts' && <OptionCells o={c} itm={isNum(price) && k < price} />}
-                <td className="tabular bg-panel2 px-2 py-1.5 text-center font-semibold">{fmtPrice(k)}</td>
-                {view !== 'calls' && <OptionCells o={p} itm={isNum(price) && k > price} />}
-              </tr>
+            {rows.map(({ k, c, p }, i) => (
+              <Fragment key={k}>
+                {i === atmIdx && (
+                  <tr>
+                    <td colSpan={span} className="border-y border-accent bg-accent/10 py-0.5 text-center text-[11px] font-semibold text-accent">
+                      {displayUnderlying(price)}
+                    </td>
+                  </tr>
+                )}
+                <tr className="border-b border-line hover:bg-hover">
+                  {view !== 'puts' && <OptionCells o={c} itm={isNum(price) && k < price} cols={cols} delta={c && price ? bsDelta('call', price, k, c.impliedVolatility ?? 0, years) : undefined} />}
+                  <td className="tabular bg-panel2 px-2 py-1.5 text-center font-semibold">{fmtPrice(k)}</td>
+                  {view !== 'calls' && <OptionCells o={p} itm={isNum(price) && k > price} cols={cols} delta={p && price ? bsDelta('put', price, k, p.impliedVolatility ?? 0, years) : undefined} />}
+                </tr>
+              </Fragment>
             ))}
           </tbody>
         </table>
@@ -480,6 +550,8 @@ export function OptionsTab({ symbol }: { symbol: string }) {
     </div>
   );
 }
+
+const displayUnderlying = (price?: number) => `Underlying ${fmtPrice(price)}`;
 
 // ------------------------------------------------------------------ Holders
 export function HoldersTab({ sum }: { sum: any }) {

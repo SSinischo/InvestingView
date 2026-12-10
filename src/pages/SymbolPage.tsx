@@ -23,6 +23,8 @@ import { openAlertDialog } from '../components/AlertDialog';
 import { openOrderTicket } from '../components/OrderTicket';
 import { NewsList } from '../components/NewsList';
 import { TechnicalsSummaryCard, TechnicalsTab } from '../components/TechnicalsWidget';
+import { SeasonalsTab } from '../components/symbol/SeasonalsTab';
+import { NotesCard } from '../components/symbol/NotesCard';
 import { AnalysisTab, FinancialsTab, HoldersTab, OptionsTab, ProfileTab, Section, StatGrid, s, v } from '../components/symbol/SymbolTabs';
 
 const COMPARE_COLORS = ['#ff9800', '#9c27b0', '#00bcd4', '#e91e63', '#4caf50', '#795548', '#3f51b5'];
@@ -38,7 +40,7 @@ const RANGES: { id: string; interval: string; range: RangeSpec }[] = [
   { id: 'Max', interval: '1M', range: 'all' },
 ];
 
-type TabId = 'overview' | 'technicals' | 'news' | 'financials' | 'analysis' | 'options' | 'holders' | 'profile';
+type TabId = 'overview' | 'technicals' | 'news' | 'financials' | 'analysis' | 'options' | 'holders' | 'seasonals' | 'profile';
 
 export default function SymbolPage() {
   const params = useParams();
@@ -103,6 +105,7 @@ export default function SymbolPage() {
     ...(isEquity ? [{ id: 'financials' as TabId, label: 'Financials' }, { id: 'analysis' as TabId, label: 'Analysis' }] : []),
     ...(isEquity || isFund || q?.type === 'INDEX' ? [{ id: 'options' as TabId, label: 'Options' }] : []),
     ...(isEquity || isFund ? [{ id: 'holders' as TabId, label: isFund ? 'Holdings' : 'Holders' }] : []),
+    { id: 'seasonals', label: 'Seasonals' },
     ...(sum?.assetProfile || sum?.summaryProfile || sum?.fundProfile ? [{ id: 'profile' as TabId, label: 'Profile' }] : []),
   ];
 
@@ -388,6 +391,7 @@ export default function SymbolPage() {
               {tab === 'analysis' && <AnalysisTab sum={sum} price={q?.price} />}
               {tab === 'options' && <OptionsTab symbol={symbol} />}
               {tab === 'holders' && <HoldersTab sum={sum} />}
+              {tab === 'seasonals' && <SeasonalsTab symbol={symbol} />}
               {tab === 'profile' && <ProfileTab sum={sum} />}
             </div>
           </div>
@@ -451,7 +455,7 @@ function WatchStar({ symbol }: { symbol: string }) {
   );
 }
 
-function KeyStats({ symbol, sum }: { symbol: string; sum: any }) {
+function KeyStats({ symbol, sum, tiles }: { symbol: string; sum: any; tiles?: boolean }) {
   const q = useQuote(symbol);
   const sd = sum?.summaryDetail ?? {};
   const ks = sum?.defaultKeyStatistics ?? {};
@@ -466,8 +470,6 @@ function KeyStats({ symbol, sum }: { symbol: string; sum: any }) {
     ['Open', fmtPrice(q.open, h)],
     ['Bid', q.bid ? `${fmtPrice(q.bid, h)}${q.bidSize ? ` × ${q.bidSize}` : ''}` : '—'],
     ['Ask', q.ask ? `${fmtPrice(q.ask, h)}${q.askSize ? ` × ${q.askSize}` : ''}` : '—'],
-    ["Day's range", isNum(q.low) ? `${fmtPrice(q.low, h)} – ${fmtPrice(q.high, h)}` : '—'],
-    ['52-week range', isNum(q.fiftyTwoWeekLow) ? `${fmtPrice(q.fiftyTwoWeekLow, h)} – ${fmtPrice(q.fiftyTwoWeekHigh, h)}` : '—'],
     ['Volume', fmtNum(q.volume, 0)],
     ['Avg. volume (3M)', fmtNum(q.avgVolume, 0)],
   ];
@@ -537,7 +539,7 @@ function KeyStats({ symbol, sum }: { symbol: string; sum: any }) {
     <Section title="Key statistics">
       {rangeBar("Day's range", q.low, q.high, q.price)}
       {rangeBar('52-week range', q.fiftyTwoWeekLow, q.fiftyTwoWeekHigh, q.price)}
-      <StatGrid rows={rows} cols={1} />
+      <StatGrid rows={rows} cols={1} tiles={tiles} />
     </Section>
   );
 }
@@ -593,11 +595,12 @@ function Overview({ symbol, sum, onTab }: { symbol: string; sum: any; onTab: (t:
   return (
     <div>
       <Performance symbol={symbol} />
+      <NotesCard symbol={symbol} />
       <Section title="Technicals">
         <TechnicalsSummaryCard symbol={symbol} onDetails={() => onTab('technicals')} />
       </Section>
       <div className="lg:hidden">
-        <KeyStats symbol={symbol} sum={sum} />
+        <KeyStats symbol={symbol} sum={sum} tiles />
       </div>
       {isNum(earnDate) && (
         <Section title="Upcoming earnings">

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Activity, Bell, Eye, EyeOff, Layers, List, Newspaper, Trash2, Wallet, X } from 'lucide-react';
+import { Activity, Bell, Eye, EyeOff, Layers, List, Newspaper, StickyNote, Trash2, Wallet, X } from 'lucide-react';
 import { useQuote } from '../lib/stream';
 import { useAsync } from '../hooks/common';
 import { fetchNews, fetchSpark } from '../lib/api';
@@ -17,13 +17,15 @@ import { usePaper, equityOf } from '../store/paper';
 import { openOrderTicket } from './OrderTicket';
 import { Tabs, Empty } from './ui';
 import { TechnicalsSummaryCard } from './TechnicalsWidget';
+import { NotesCard } from './symbol/NotesCard';
 
-export type SidebarTab = 'watchlist' | 'alerts' | 'news' | 'objects' | 'trading';
+export type SidebarTab = 'watchlist' | 'alerts' | 'news' | 'notes' | 'objects' | 'trading';
 
 export const SIDEBAR_TABS: { id: SidebarTab; icon: typeof List; label: string }[] = [
   { id: 'watchlist', icon: List, label: 'Watchlist & details' },
   { id: 'alerts', icon: Bell, label: 'Alerts' },
   { id: 'news', icon: Newspaper, label: 'News' },
+  { id: 'notes', icon: StickyNote, label: 'Notes' },
   { id: 'objects', icon: Layers, label: 'Object tree' },
   { id: 'trading', icon: Wallet, label: 'Paper trading' },
 ];
@@ -56,6 +58,12 @@ export function ChartSidebar({ tab, chart, onSymbol, onChange }: { tab: SidebarT
     );
   if (tab === 'alerts') return <AlertsPanel symbol={chart.symbol} />;
   if (tab === 'news') return <NewsPanel symbols={[chart.symbol]} />;
+  if (tab === 'notes')
+    return (
+      <div className="h-full overflow-y-auto p-3">
+        <NotesCard symbol={chart.symbol} compact />
+      </div>
+    );
   if (tab === 'objects') return <ObjectTree chart={chart} onChange={onChange} />;
   return <TradingPanel symbol={chart.symbol} onSymbol={onSymbol} />;
 }
