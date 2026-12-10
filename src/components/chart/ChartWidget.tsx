@@ -1,0 +1,650 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Bell, ChevronsRight, Eye, EyeOff, Loader2, Pause, Play, Settings2, SkipForward, StepForward, Trash2, X, ShoppingCart, Copy, RotateCcw, Maximize2 } from 'lucide-react';
+import { ChartEngine, type CrosshairInfo, type EngineDisplay, type EngineTheme, type PriceLineSpec } from './ChartEngine';
+import { DrawingLayer } from './DrawingLayer';
+import { useChartData, useCompareData } from './useChartData';
+import { useChartUi, controllers } from './chartUi';
+import type { ChartState, IndicatorInstance } from '../../store/charts';
+import type { DrawingType } from '../../store/drawings';
+import { useDrawings } from '../../store/drawings';
+import { resolvedDark, useSettings } from '../../store/settings';
+import { useQuote } from '../../lib/stream';
+import { useAlerts } from '../../store/alerts';
+import { usePaper } from '../../store/paper';
+import { INDICATOR_MAP } from '../../indicators/registry';
+import { changeClass, displaySymbol, fmtCompact, fmtPrice, isNum } from '../../lib/format';
+import { providerLimitNote, RANGE_PRESETS } from '../../lib/intervals';
+import { SymbolLogo } from '../SymbolLogo';
+import { Menu, useMenu, toast } from '../ui';
+import { openAlertDialog } from '../AlertDialog';
+import { openIndicatorSettings } from './IndicatorDialogs';
+import { openOrderTicket } from '../OrderTicket';
+import { syncBus } from './syncBus';
+import { useIsMobile } from '../../hooks/common';
+
+export interface ChartWidgetProps {
+  chart: ChartState;
+  onChange: (patch: Partial<ChartState>) => void;
+  active?: boolean;
+  onActivate?: () => void;
+  tool: DrawingType | null;
+  setTool: (t: DrawingType | null) => void;
+  compact?: boolean;
+  showRangeBar?: boolean;
+  syncCrosshair?: boolean;
+  syncTime?: boolean;
+  hideDrawings?: boolean;
+  keepDrawing?: boolean;
+  border?: boolean;
+}
+
+function useDark() {
+  const theme = useSettings((s) => s.theme);
+  const [, force] = useState(0);
+  useEffect(() => {
+    const m = matchMedia('(prefers-color-scheme: dark)');
+    const fn = () => force((n) => n + 1);
+    m.addEventListener('change', fn);
+    return () => m.removeEventListener('change', fn);
+  }, []);
+  return resolvedDark(theme);
+}
+
+export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
+  const { chart, onChange, tool, setTool, compact } = props;
+  const mobile = useIsMobile();
+  const settings = useSettings();
+  const dark = useDark();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [engine, setEngine] = useState<ChartEngine | null>(null);
+  const [hover, setHover] = useState<number | null>(null);
+  const [version, setVersion] = useState(0);
+  const [panes, setPanes] = useState<{ top: number; height: number }[]>([]);
+  const ctxMenu = useMenu<{ price?: number; index: number | null }>();
+  const quote = useQuote(chart.symbol);
+  const data = useChartData(chart.symbol, chart.interval, settings.extendedHours);
+  const compareData = useCompareData(
+    chart.compare.map((c) => c.symbol),
+    chart.interval,
+    settings.extendedHours,
+  );
+  const replay = useChartUi((s) => s.replay[chart.id]);
+  const setReplay = useChartUi((s) => s.setReplay);
+  const fitKey = useRef('');
+  const pendingRange = useRef<number | 'ytd' | 'all' | null>(null);
+
+  const theme: EngineTheme = useMemo(
+    () => ({
+      dark,
+      bg: dark ? '#131722' : '#ffffff',
+      text: dark ? '#b2b5be' : '#131722',
+      grid: dark ? 'rgba(42,46,57,0.5)' : 'rgba(224,227,235,0.6)',
+      border: dark ? '#2a2e39' : '#e0e3eb',
+      up: settings.upColor,
+      down: settings.downColor,
+      crosshair: dark ? '#9598a1' : '#9598a1',
+    }),
+    [dark, settings.upColor, settings.downColor],
+  );
+
+  const tz =
+    settings.timezone === 'exchange'
+      ? (data.meta.timezone ?? 'America/New_York')
+      : settings.timezone === 'local'
+        ? Intl.DateTimeFormat().resolvedOptions().timeZone
+        : settings.timezone;
+
+  const display: EngineDisplay = useMemo(
+    () => ({
+      chartType: chart.type,
+      scale: chart.scale,
+      invert: !!chart.invert,
+      showVolume: settings.showVolume,
+      showGrid: settings.showGrid,
+      timezone: tz,
+      showPrevClose: settings.showPrevClose,
+      showDividends: settings.showDividends,
+      candleBorders: settings.candleBorders,
+      watermark: settings.showWatermark && !compact ? `${displaySymbol(chart.symbol)}, ${chart.interval}` : undefined,
+      shadeExtended: settings.extendedHours,
+    }),
+    [chart.type, chart.scale, chart.invert, chart.symbol, chart.interval, settings.showVolume, settings.showGrid, tz, settings.showPrevClose, settings.showDividends, settings.candleBorders, settings.showWatermark, settings.extendedHours, compact],
+  );
+
+  // ---------------------------------------------------------------- engine lifecycle
+  useEffect(() => {
+    const el = containerRef.current!;
+    const eng = new ChartEngine(el, theme, display);
+    setEngine(eng);
+    return () => {
+      controllers.delete(chart.id);
+      eng.destroy();
+      setEngine(null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    engine?.applyTheme(theme);
+  }, [engine, theme]);
+
+  useEffect(() => {
+    engine?.setDisplay(display);
+  }, [engine, display]);
+
+  // Bars shown (replay truncates history)
+  const shownBars = useMemo(() => {
+    if (replay?.active && !replay.selecting) return data.bars.slice(0, Math.max(1, replay.index + 1));
+    return data.bars;
+  }, [data.bars, replay?.active, replay?.selecting, replay?.index]);
+
+  const regular = useMemo<[number, number] | undefined>(() => {
+    const r = data.meta.sessions?.regular;
+    if (!r) return undefined;
+    const g = data.meta.gmtOffset;
+    const tod = (t: number) => (((t + g) % 86400) + 86400) % 86400;
+    return [tod(r[0]), tod(r[1]) || 86400];
+  }, [data.meta.sessions, data.meta.gmtOffset]);
+
+  useEffect(() => {
+    if (!engine) return;
+    engine.setData({
+      bars: shownBars,
+      intervalSec: data.iv.seconds,
+      intraday: data.iv.kind === 'intraday',
+      gmtOffset: data.meta.gmtOffset,
+      priceHint: data.meta.priceHint ?? quote?.priceHint,
+      prevClose: quote?.prevClose,
+      dividends: data.meta.dividends,
+      splits: data.meta.splits,
+      regular: quote?.type === 'EQUITY' || quote?.type === 'ETF' ? regular : undefined,
+    });
+    const key = `${chart.symbol}|${chart.interval}|${replay?.active ? 'r' : ''}`;
+    if (shownBars.length && fitKey.current !== key) {
+      fitKey.current = key;
+      const pr = pendingRange.current;
+      pendingRange.current = null;
+      if (pr !== null) applyRange(pr);
+      else if (!replay?.active) engine.showLastBars(compact ? 90 : mobile ? 80 : 160);
+    }
+    setVersion((v) => v + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engine, shownBars, data.iv, data.meta, quote?.prevClose, quote?.priceHint, quote?.type, regular]);
+
+  useEffect(() => {
+    engine?.setIndicators(chart.indicators);
+    setVersion((v) => v + 1);
+  }, [engine, chart.indicators]);
+
+  useEffect(() => {
+    engine?.setCompare(chart.compare, compareData);
+  }, [engine, chart.compare, compareData]);
+
+  // Alerts, positions and working orders as price lines
+  const alerts = useAlerts((s) => s.alerts);
+  const position = usePaper((s) => s.positions[chart.symbol]);
+  const orders = usePaper((s) => s.orders);
+  useEffect(() => {
+    if (!engine) return;
+    const specs: PriceLineSpec[] = [];
+    for (const a of alerts)
+      if (a.symbol === chart.symbol && a.active && !['pct_up', 'pct_down', 'volume_above'].includes(a.condition)) {
+        specs.push({ id: `a-${a.id}`, price: a.value, color: '#ff9800', title: '⏰ Alert' });
+        if (a.value2 !== undefined) specs.push({ id: `a2-${a.id}`, price: a.value2, color: '#ff9800', title: '⏰ Alert' });
+      }
+    if (position) {
+      const pnl = quote?.price ? (quote.price - position.avgPrice) * position.qty : 0;
+      specs.push({
+        id: 'pos',
+        price: position.avgPrice,
+        color: pnl >= 0 ? settings.upColor : settings.downColor,
+        title: `${position.qty > 0 ? 'Long' : 'Short'} ${Math.abs(position.qty)}  ${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}`,
+        style: 0,
+        width: 1,
+      });
+    }
+    for (const o of orders)
+      if (o.symbol === chart.symbol && o.status === 'open') {
+        const p = o.type === 'stop' || (o.type === 'stop_limit' && !o.stopTriggered) ? o.stopPrice : o.limitPrice;
+        if (p) specs.push({ id: `o-${o.id}`, price: p, color: o.side === 'buy' ? '#2962ff' : '#f23645', title: `${o.side.toUpperCase()} ${o.type.replace('_', ' ')} ${o.qty}` });
+      }
+    engine.setPriceLines(specs);
+  }, [engine, alerts, position, orders, chart.symbol, quote?.price, settings.upColor, settings.downColor]);
+
+  // ---------------------------------------------------------------- events
+  const applyRange = useCallback(
+    (r: number | 'ytd' | 'all') => {
+      if (!engine || !engine.barCount) return;
+      if (r === 'all') engine.fit();
+      else if (r === 'ytd') engine.showRange(Date.UTC(new Date().getUTCFullYear(), 0, 1) / 1000);
+      else engine.showRange(Date.now() / 1000 - r);
+    },
+    [engine],
+  );
+
+  useEffect(() => {
+    if (!engine) return;
+    controllers.set(chart.id, {
+      engine,
+      screenshot: () => {
+        const c = engine.screenshot();
+        const a = document.createElement('a');
+        a.href = c.toDataURL('image/png');
+        a.download = `${chart.symbol}_${chart.interval}_${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.png`;
+        a.click();
+      },
+      copyScreenshot: async () => {
+        const c = engine.screenshot();
+        const blob = await new Promise<Blob | null>((r) => c.toBlob(r));
+        if (blob && navigator.clipboard && 'ClipboardItem' in window) {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+          toast('Chart image copied to clipboard');
+        }
+      },
+      fit: () => engine.fit(),
+      goToDate: (t) => engine.showRange(t - 60 * engine.intervalSec, t + 60 * engine.intervalSec),
+      showRange: (r) => applyRange(r),
+    });
+  }, [engine, chart.id, chart.symbol, chart.interval, applyRange]);
+
+  const loadOlder = data.loadOlder;
+  const noOlder = data.noOlder;
+  useEffect(() => {
+    if (!engine) return;
+    engine.onRange = (r) => {
+      if (r && r.from < 20 && !noOlder) loadOlder();
+      if (props.syncTime && props.active && r) syncBus.emit('range', { from: chart.id, t1: engine.logicalToTime(r.from), t2: engine.logicalToTime(r.to) });
+    };
+    engine.onCrosshair = (info: CrosshairInfo) => {
+      setHover(info.index !== null && info.index >= 0 && info.index < engine.barCount ? info.index : null);
+      if (props.syncCrosshair && info.index !== null && engine.bars[info.index]) syncBus.emit('crosshair', { from: chart.id, t: engine.bars[info.index].t });
+      else if (props.syncCrosshair && info.index === null) syncBus.emit('crosshair', { from: chart.id, t: null });
+    };
+    engine.onClick = (info) => {
+      props.onActivate?.();
+      const rp = useChartUi.getState().replay[chart.id];
+      if (rp?.selecting && info.index !== null) {
+        setReplay(chart.id, { selecting: false, index: Math.max(1, Math.min(info.index, engine.barCount - 1)), playing: false });
+      }
+    };
+  }, [engine, loadOlder, noOlder, props.syncCrosshair, props.syncTime, props.active, props.onActivate, chart.id, setReplay]);
+
+  // Receive sync events from other charts in the layout
+  useEffect(() => {
+    if (!engine) return;
+    const offC = syncBus.on('crosshair', (e) => {
+      if (e.from === chart.id || !props.syncCrosshair) return;
+      if (e.t === null) return engine.clearCrosshair();
+      const l = Math.round(engine.timeToLogical(e.t));
+      if (l >= 0 && l < engine.barCount) engine.setCrosshair(l);
+    });
+    const offR = syncBus.on('range', (e) => {
+      if (e.from === chart.id || !props.syncTime) return;
+      engine.setVisibleLogicalRange({ from: engine.timeToLogical(e.t1), to: engine.timeToLogical(e.t2) } as never);
+    });
+    return () => {
+      offC();
+      offR();
+    };
+  }, [engine, chart.id, props.syncCrosshair, props.syncTime]);
+
+  // Pane positions for indicator legends
+  useEffect(() => {
+    if (!engine) return;
+    const id = setInterval(() => {
+      const p = engine.paneTops();
+      setPanes((prev) => (JSON.stringify(prev) === JSON.stringify(p) ? prev : p));
+    }, 300);
+    return () => clearInterval(id);
+  }, [engine]);
+
+  // Replay playback
+  useEffect(() => {
+    if (!replay?.active || !replay.playing) return;
+    const id = setInterval(() => {
+      const r = useChartUi.getState().replay[chart.id];
+      if (!r) return;
+      if (r.index >= data.bars.length - 1) setReplay(chart.id, { playing: false });
+      else setReplay(chart.id, { index: r.index + 1 });
+    }, 1000 / replay.speed);
+    return () => clearInterval(id);
+  }, [replay?.active, replay?.playing, replay?.speed, chart.id, data.bars.length, setReplay]);
+
+  // Countdown to bar close
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!settings.showBarCountdown || data.iv.kind !== 'intraday') return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [settings.showBarCountdown, data.iv.kind]);
+
+  // ---------------------------------------------------------------- legend values
+  const bars = shownBars;
+  const idx = hover ?? bars.length - 1;
+  const bar = bars[idx];
+  const prev = bars[idx - 1];
+  const hint = data.meta.priceHint ?? quote?.priceHint;
+  const ch = bar && prev ? bar.c - prev.c : undefined;
+  const chPct = bar && prev ? ((bar.c - prev.c) / prev.c) * 100 : undefined;
+  const indValues = engine && bar ? engine.indicatorValues(idx) : [];
+  const last = bars[bars.length - 1];
+  const countdown = (() => {
+    if (!settings.showBarCountdown || data.iv.kind !== 'intraday' || !last || !engine || replay?.active) return null;
+    const remain = last.t + data.iv.seconds - now / 1000;
+    if (remain <= 0 || remain > data.iv.seconds) return null;
+    const hh = Math.floor(remain / 3600),
+      mm = Math.floor((remain % 3600) / 60),
+      ss = Math.floor(remain % 60);
+    const y = engine.priceToY(last.c);
+    if (y === null) return null;
+    return { y, text: `${hh ? hh + ':' : ''}${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` };
+  })();
+
+  const updateIndicator = (id: string, patch: Partial<IndicatorInstance>) =>
+    onChange({ indicators: chart.indicators.map((i) => (i.id === id ? { ...i, ...patch } : i)) });
+  const removeIndicator = (id: string) => onChange({ indicators: chart.indicators.filter((i) => i.id !== id) });
+
+  const legendRow = (inst: IndicatorInstance) => {
+    const def = inst.type === 'script' ? null : INDICATOR_MAP[inst.type];
+    const v = indValues.find((x) => x.id === inst.id);
+    const name = def ? def.short : String(inst.inputs.name ?? 'Script');
+    const params = def
+      ? def.inputs
+          .filter((i) => i.type === 'int' || i.type === 'float' || i.type === 'source')
+          .slice(0, 4)
+          .map((i) => inst.inputs[i.id] ?? i.default)
+          .join(' ')
+      : '';
+    return (
+      <div key={inst.id} className="group pointer-events-auto flex h-[20px] items-center gap-1.5 whitespace-nowrap text-[12px]">
+        <span className={`${inst.visible ? '' : 'text-muted line-through'}`}>{name}</span>
+        {params && <span className="text-muted">{params}</span>}
+        <span className="hidden items-center gap-0.5 group-hover:flex">
+          <button className="rounded p-0.5 hover:bg-hover" onClick={() => updateIndicator(inst.id, { visible: !inst.visible })} title={inst.visible ? 'Hide' : 'Show'}>
+            {inst.visible ? <Eye size={13} /> : <EyeOff size={13} />}
+          </button>
+          <button className="rounded p-0.5 hover:bg-hover" onClick={() => openIndicatorSettings({ instance: inst, onSave: (p) => updateIndicator(inst.id, p) })} title="Settings">
+            <Settings2 size={13} />
+          </button>
+          <button className="rounded p-0.5 hover:bg-hover" onClick={() => removeIndicator(inst.id)} title="Remove">
+            <X size={13} />
+          </button>
+        </span>
+        {inst.visible &&
+          v?.values
+            .filter((x) => !x.hidden && isNum(x.value))
+            .map((x) => (
+              <span key={x.id} className="tabular" style={{ color: x.color }}>
+                {Math.abs(x.value!) >= 1e5 ? fmtCompact(x.value) : fmtPrice(x.value, v.precision ?? hint)}
+              </span>
+            ))}
+      </div>
+    );
+  };
+
+  const overlays = chart.indicators.filter((i) => (i.type === 'script' ? i.scriptMeta?.overlay !== false : INDICATOR_MAP[i.type]?.overlay));
+  const paneInds = chart.indicators.filter((i) => !overlays.includes(i));
+  const upC = settings.upColor,
+    downC = settings.downColor;
+  const barColor = bar && bar.c >= bar.o ? upC : downC;
+  const limitNote = data.noOlder ? providerLimitNote(data.iv.base) : null;
+
+  return (
+    <div
+      className={`relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-panel ${props.border ? `border ${props.active ? 'border-accent' : 'border-line'}` : ''}`}
+      onPointerDown={() => props.onActivate?.()}
+    >
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={containerRef}
+          className="absolute inset-0"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            const r = containerRef.current!.getBoundingClientRect();
+            const price = engine?.yToPrice(e.clientY - r.top) ?? undefined;
+            ctxMenu.show({ x: e.clientX, y: e.clientY }, { price: price ?? undefined, index: hover });
+          }}
+        />
+        <DrawingLayer
+          engine={engine}
+          symbol={chart.symbol}
+          tool={props.active === false ? null : tool}
+          setTool={setTool}
+          magnet={settings.magnet}
+          hidden={!!props.hideDrawings}
+          keepDrawing={!!props.keepDrawing}
+          priceHint={hint}
+          version={version}
+          touch={mobile}
+        />
+        {/* Main legend */}
+        <div className="pointer-events-none absolute left-2 top-1.5 z-[3] max-w-[calc(100%-80px)] select-none">
+          <div className="flex flex-wrap items-center gap-x-2 text-[12.5px] leading-5">
+            {!compact && (
+              <span className="flex items-center gap-1.5 font-medium">
+                <SymbolLogo symbol={chart.symbol} size={16} />
+                <span className="text-fg">{quote?.shortName ?? quote?.name ?? displaySymbol(chart.symbol)}</span>
+                <span className="text-muted">· {chart.interval} ·</span>
+                <span className="text-muted">{quote?.exchangeName ?? ''}</span>
+              </span>
+            )}
+            {bar && (
+              <span className="tabular flex flex-wrap gap-x-2">
+                {chart.type !== 'line' && chart.type !== 'area' && chart.type !== 'baseline' && (
+                  <>
+                    <span>
+                      <span className="text-muted">O</span> <span style={{ color: barColor }}>{fmtPrice(bar.o, hint)}</span>
+                    </span>
+                    <span>
+                      <span className="text-muted">H</span> <span style={{ color: barColor }}>{fmtPrice(bar.h, hint)}</span>
+                    </span>
+                    <span>
+                      <span className="text-muted">L</span> <span style={{ color: barColor }}>{fmtPrice(bar.l, hint)}</span>
+                    </span>
+                  </>
+                )}
+                <span>
+                  <span className="text-muted">C</span> <span style={{ color: barColor }}>{fmtPrice(bar.c, hint)}</span>
+                </span>
+                {ch !== undefined && (
+                  <span className={changeClass(ch)}>
+                    {ch > 0 ? '+' : ''}
+                    {fmtPrice(ch, hint)} ({chPct! > 0 ? '+' : ''}
+                    {chPct!.toFixed(2)}%)
+                  </span>
+                )}
+                {settings.showVolume && bar.v > 0 && (
+                  <span>
+                    <span className="text-muted">Vol</span> {fmtCompact(bar.v)}
+                  </span>
+                )}
+              </span>
+            )}
+          </div>
+          {chart.compare.map((c) => (
+            <div key={c.symbol} className="pointer-events-auto flex h-5 items-center gap-1.5 text-[12px]">
+              <span className="h-2 w-2 rounded-full" style={{ background: c.color }} />
+              <span>{displaySymbol(c.symbol)}</span>
+              <button className="rounded p-0.5 text-muted hover:bg-hover" onClick={() => onChange({ compare: chart.compare.filter((x) => x.symbol !== c.symbol) })}>
+                <X size={12} />
+              </button>
+            </div>
+          ))}
+          {overlays.map(legendRow)}
+        </div>
+        {/* Pane legends */}
+        {paneInds.map((inst, k) => {
+          const p = panes[k + 1];
+          if (!p) return null;
+          return (
+            <div key={inst.id} className="pointer-events-none absolute left-2 z-[3] select-none" style={{ top: p.top + 3 }}>
+              {legendRow(inst)}
+            </div>
+          );
+        })}
+        {countdown && engine && (
+          <div
+            className="tabular pointer-events-none absolute right-0 z-[3] rounded-sm px-1 text-[11px] text-white"
+            style={{ top: countdown.y + 11, width: engine.priceScaleWidth(), background: last.c >= last.o ? upC : downC, opacity: 0.85 }}
+          >
+            {countdown.text}
+          </div>
+        )}
+        {(data.loading || data.loadingOlder) && (
+          <div className="pointer-events-none absolute left-1/2 top-10 z-[4] -translate-x-1/2 rounded-full bg-panel2 px-3 py-1 text-xs text-muted shadow">
+            <Loader2 size={12} className="mr-1 inline animate-spin" /> Loading {data.loadingOlder ? 'history' : 'chart'}…
+          </div>
+        )}
+        {data.error && !data.loading && (
+          <div className="absolute inset-0 z-[4] flex items-center justify-center">
+            <div className="rounded-lg bg-panel2 px-4 py-3 text-sm text-muted">{data.error}</div>
+          </div>
+        )}
+        {limitNote && hover === 0 && <div className="pointer-events-none absolute bottom-8 left-2 z-[3] rounded bg-panel2 px-2 py-1 text-[11px] text-muted">{limitNote}</div>}
+        {replay?.active && (
+          <ReplayBar
+            selecting={replay.selecting}
+            playing={replay.playing}
+            speed={replay.speed}
+            onPlay={() => setReplay(chart.id, { playing: !replay.playing })}
+            onStep={() => setReplay(chart.id, { index: Math.min(replay.index + 1, data.bars.length - 1) })}
+            onSpeed={(s) => setReplay(chart.id, { speed: s })}
+            onSelect={() => setReplay(chart.id, { selecting: true, playing: false })}
+            onExit={() => {
+              setReplay(chart.id, null);
+              fitKey.current = '';
+            }}
+            onEnd={() => setReplay(chart.id, { index: data.bars.length - 1, playing: false })}
+          />
+        )}
+        {replay?.selecting && (
+          <div className="pointer-events-none absolute left-1/2 top-12 z-[4] -translate-x-1/2 rounded-md bg-accent px-3 py-1.5 text-sm text-white shadow">
+            Click a bar to start replay from there
+          </div>
+        )}
+        {engine && !compact && (
+          <button
+            className="absolute bottom-9 right-[calc(var(--psw)+8px)] z-[3] hidden rounded bg-panel2/90 p-1 text-muted shadow hover:text-fg md:block"
+            style={{ ['--psw' as string]: `${engine.priceScaleWidth()}px` }}
+            title="Scroll to the most recent bar"
+            onClick={() => engine.scrollToRealtime()}
+          >
+            <ChevronsRight size={16} />
+          </button>
+        )}
+      </div>
+      {props.showRangeBar && (
+        <RangeBar
+          interval={chart.interval}
+          scale={chart.scale}
+          tz={tz}
+          onRange={(p) => {
+            const preset = RANGE_PRESETS.find((x) => x.id === p)!;
+            const r = preset.all ? 'all' : preset.ytd ? 'ytd' : preset.seconds!;
+            if (preset.interval !== chart.interval) {
+              pendingRange.current = r;
+              onChange({ interval: preset.interval });
+            } else applyRange(r);
+          }}
+          onScale={(s) => onChange({ scale: chart.scale === s ? 'normal' : s })}
+          onAuto={() => engine?.autoScale()}
+        />
+      )}
+      <Menu
+        {...ctxMenu}
+        items={[
+          ...(ctxMenu.data?.price !== undefined
+            ? [
+                { label: `Add alert at ${fmtPrice(ctxMenu.data.price, hint)}`, icon: <Bell size={15} />, onClick: () => openAlertDialog({ symbol: chart.symbol, price: ctxMenu.data!.price }) },
+                { label: `Buy limit at ${fmtPrice(ctxMenu.data.price, hint)}`, icon: <ShoppingCart size={15} />, onClick: () => openOrderTicket({ symbol: chart.symbol, side: 'buy', type: 'limit', price: ctxMenu.data!.price }) },
+                { label: `Sell limit at ${fmtPrice(ctxMenu.data.price, hint)}`, icon: <ShoppingCart size={15} />, onClick: () => openOrderTicket({ symbol: chart.symbol, side: 'sell', type: 'limit', price: ctxMenu.data!.price }) },
+                { label: `Copy price ${fmtPrice(ctxMenu.data.price, hint)}`, icon: <Copy size={15} />, onClick: () => navigator.clipboard?.writeText(String(ctxMenu.data!.price?.toFixed(4))) },
+                { divider: true },
+              ]
+            : []),
+          { label: 'Reset chart view', icon: <RotateCcw size={15} />, onClick: () => { engine?.autoScale(); engine?.showLastBars(160); } },
+          { label: 'Fit all data', icon: <Maximize2 size={15} />, onClick: () => engine?.fit() },
+          { label: 'Remove all drawings', icon: <Trash2 size={15} />, danger: true, onClick: () => useDrawings.getState().clear(chart.symbol) },
+          { label: 'Remove all indicators', icon: <Trash2 size={15} />, danger: true, onClick: () => onChange({ indicators: [] }) },
+        ]}
+      />
+    </div>
+  );
+});
+
+function RangeBar({ interval, scale, tz, onRange, onScale, onAuto }: { interval: string; scale: string; tz: string; onRange: (id: string) => void; onScale: (s: 'log' | 'percent') => void; onAuto: () => void }) {
+  const [clock, setClock] = useState('');
+  useEffect(() => {
+    const fn = () => {
+      try {
+        setClock(new Date().toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ` (${tz.split('/').pop()?.replace('_', ' ')})`);
+      } catch {
+        setClock('');
+      }
+    };
+    fn();
+    const id = setInterval(fn, 1000);
+    return () => clearInterval(id);
+  }, [tz]);
+  void interval;
+  return (
+    <div className="no-scrollbar flex h-8 shrink-0 items-center gap-0.5 overflow-x-auto border-t border-line px-1 text-[12px]">
+      {RANGE_PRESETS.map((p) => (
+        <button key={p.id} className="rounded px-2 py-1 font-medium text-muted hover:bg-hover hover:text-fg" onClick={() => onRange(p.id)}>
+          {p.label}
+        </button>
+      ))}
+      <div className="flex-1" />
+      <span className="tabular hidden whitespace-nowrap px-2 text-muted sm:inline">{clock}</span>
+      <button className={`rounded px-2 py-1 hover:bg-hover ${scale === 'percent' ? 'text-accent' : 'text-muted'}`} onClick={() => onScale('percent')}>
+        %
+      </button>
+      <button className={`rounded px-2 py-1 hover:bg-hover ${scale === 'log' ? 'text-accent' : 'text-muted'}`} onClick={() => onScale('log')}>
+        log
+      </button>
+      <button className="rounded px-2 py-1 text-muted hover:bg-hover" onClick={onAuto}>
+        auto
+      </button>
+    </div>
+  );
+}
+
+function ReplayBar(p: {
+  selecting: boolean;
+  playing: boolean;
+  speed: number;
+  onPlay: () => void;
+  onStep: () => void;
+  onSpeed: (s: number) => void;
+  onSelect: () => void;
+  onExit: () => void;
+  onEnd: () => void;
+}) {
+  return (
+    <div className="absolute bottom-3 left-1/2 z-[5] flex -translate-x-1/2 items-center gap-1 rounded-lg border border-line bg-panel px-2 py-1 shadow-xl">
+      <span className="px-1 text-xs font-semibold text-accent">REPLAY</span>
+      <button className="icon-btn" title="Select start bar" onClick={p.onSelect}>
+        <RotateCcw size={16} />
+      </button>
+      <button className="icon-btn" disabled={p.selecting} onClick={p.onPlay} title={p.playing ? 'Pause' : 'Play'}>
+        {p.playing ? <Pause size={16} /> : <Play size={16} />}
+      </button>
+      <button className="icon-btn" disabled={p.selecting} onClick={p.onStep} title="Step forward">
+        <StepForward size={16} />
+      </button>
+      <select className="h-8 rounded bg-transparent text-xs" value={p.speed} onChange={(e) => p.onSpeed(Number(e.target.value))}>
+        {[0.5, 1, 2, 3, 5, 10, 20].map((s) => (
+          <option key={s} value={s}>
+            {s}x
+          </option>
+        ))}
+      </select>
+      <button className="icon-btn" title="Jump to real-time" onClick={p.onEnd}>
+        <SkipForward size={16} />
+      </button>
+      <button className="icon-btn" title="Exit replay" onClick={p.onExit}>
+        <X size={16} />
+      </button>
+    </div>
+  );
+}

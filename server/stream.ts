@@ -254,7 +254,8 @@ export class StreamHub {
         tick.c = tick.p - q.prevClose;
         tick.cp = (tick.c / q.prevClose) * 100;
       }
-      if (tick.mh === undefined || tick.mh === 1) {
+      const regular = tick.mh !== undefined ? tick.mh === 1 : q.marketState === 'REGULAR' || !['EQUITY', 'ETF'].includes(q.type);
+      if (regular || ['CRYPTOCURRENCY', 'CURRENCY', 'FUTURE'].includes(q.type)) {
         q.price = tick.p;
         if (tick.c !== undefined) q.change = tick.c;
         if (tick.cp !== undefined) q.changePercent = tick.cp;

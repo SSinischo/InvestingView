@@ -34,11 +34,12 @@ export const useQuoteStore = create<QuoteState>((set) => ({
         const prev = next[t.s];
         if (!prev) continue;
         const q: LiveQuote = { ...prev };
-        const extended = t.mh === 0 || t.mh === 2 || t.mh === 3;
         const isCryptoLike = prev.type === 'CRYPTOCURRENCY' || prev.type === 'CURRENCY' || prev.type === 'FUTURE';
+        // mh: 0 pre, 1 regular, 2 post, 3 extended, 4 overnight. Without a flag, fall back to the market state.
+        const extended = t.mh !== undefined ? t.mh !== 1 : prev.marketState !== undefined && prev.marketState !== 'REGULAR';
         if (extended && !isCryptoLike) {
           const base = prev.price;
-          if (t.mh === 0) {
+          if (t.mh === 0 || (t.mh === undefined && prev.marketState === 'PRE')) {
             q.preMarketPrice = t.p;
             q.preMarketChange = t.p - base;
             q.preMarketChangePercent = base ? ((t.p - base) / base) * 100 : undefined;

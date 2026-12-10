@@ -44,8 +44,14 @@ export interface IndicatorInstance {
   inputs: Record<string, number | string | boolean>;
   styles: Record<string, PlotStyle>;
   visible: boolean;
-  /** Overlay indicator rendered on another indicator's pane (by instance id) or on main pane. */
+  /** Source code for user scripts (type === 'script'). */
   script?: string;
+  scriptMeta?: {
+    overlay: boolean;
+    plots: { id: string; label: string; color: string; type?: string }[];
+    levels: { value: number; color?: string }[];
+    inputs: { name: string; default: number | string | boolean }[];
+  };
 }
 
 export interface CompareItem {

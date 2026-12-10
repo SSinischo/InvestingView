@@ -1,0 +1,134 @@
+import { create } from 'zustand';
+import { useState } from 'react';
+import { Modal, toast } from './ui';
+import { usePaper, equityOf, type OrderType, type Side } from '../store/paper';
+import { useQuote } from '../lib/stream';
+import { displaySymbol, fmtPrice, fmtNum } from '../lib/format';
+import { SymbolLogo } from './SymbolLogo';
+import { openSymbolSearch } from './SymbolSearch';
+
+interface TicketOpts {
+  symbol: string;
+  side?: Side;
+  type?: OrderType;
+  price?: number;
+  qty?: number;
+}
+const useTicket = create<{ opts: TicketOpts | null }>(() => ({ opts: null }));
+export const openOrderTicket = (opts: TicketOpts) => useTicket.setState({ opts });
+
+export function OrderTicketHost() {
+  const opts = useTicket((s) => s.opts);
+  return opts ? <OrderTicket key={opts.symbol + opts.side} opts={opts} onClose={() => useTicket.setState({ opts: null })} /> : null;
+}
+
+function OrderTicket({ opts, onClose }: { opts: TicketOpts; onClose: () => void }) {
+  const [symbol, setSymbol] = useState(opts.symbol);
+  const q = useQuote(symbol);
+  const [side, setSide] = useState<Side>(opts.side ?? 'buy');
+  const [type, setType] = useState<OrderType>(opts.type ?? 'market');
+  const [qty, setQty] = useState(String(opts.qty ?? 10));
+  const [limit, setLimit] = useState(opts.price !== undefined ? opts.price.toFixed(2) : '');
+  const [stop, setStop] = useState(opts.price !== undefined ? opts.price.toFixed(2) : '');
+  const [tp, setTp] = useState('');
+  const [sl, setSl] = useState('');
+  const paper = usePaper();
+  const pos = paper.positions[symbol];
+  const price = type === 'limit' || type === 'stop_limit' ? Number(limit) : type === 'stop' ? Number(stop) : (q?.price ?? 0);
+  const cost = Number(qty) * price;
+
+  const submit = () => {
+    const o = paper.placeOrder({
+      symbol,
+      side,
+      type,
+      qty: Number(qty),
+      limitPrice: type === 'limit' || type === 'stop_limit' ? Number(limit) : undefined,
+      stopPrice: type === 'stop' || type === 'stop_limit' ? Number(stop) : undefined,
+      takeProfit: tp ? Number(tp) : undefined,
+      stopLoss: sl ? Number(sl) : undefined,
+    });
+    if (o.status === 'rejected') toast('Order rejected', o.reason, 'error');
+    else if (o.status === 'open') toast('Order placed', `${side.toUpperCase()} ${qty} ${displaySymbol(symbol)} ${type}`, 'success');
+    onClose();
+  };
+
+  const color = side === 'buy' ? 'bg-accent' : 'bg-down';
+  return (
+    <Modal open onClose={onClose} title="Paper trading order" width={400}>
+      <div className="space-y-3 p-4">
+        <button className="input flex h-10 w-full items-center gap-2" onClick={() => openSymbolSearch({ onSelect: setSymbol })}>
+          <SymbolLogo symbol={symbol} size={20} />
+          <span className="font-semibold">{displaySymbol(symbol)}</span>
+          <span className="ml-auto text-sm text-muted">
+            Bid {fmtPrice(q?.bid)} · Ask {fmtPrice(q?.ask)}
+          </span>
+        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button className={`h-10 rounded font-semibold ${side === 'buy' ? 'bg-accent text-white' : 'bg-panel2'}`} onClick={() => setSide('buy')}>
+            Buy {fmtPrice(q?.ask || q?.price)}
+          </button>
+          <button className={`h-10 rounded font-semibold ${side === 'sell' ? 'bg-down text-white' : 'bg-panel2'}`} onClick={() => setSide('sell')}>
+            Sell {fmtPrice(q?.bid || q?.price)}
+          </button>
+        </div>
+        <div className="grid grid-cols-4 gap-1">
+          {(['market', 'limit', 'stop', 'stop_limit'] as OrderType[]).map((t) => (
+            <button key={t} className={`chip h-8 justify-center ${type === t ? 'active' : ''}`} onClick={() => setType(t)}>
+              {t === 'stop_limit' ? 'Stop limit' : t[0].toUpperCase() + t.slice(1)}
+            </button>
+          ))}
+        </div>
+        <label className="block">
+          <span className="text-xs text-muted">Quantity</span>
+          <input className="input h-10 w-full" inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} />
+        </label>
+        {(type === 'limit' || type === 'stop_limit') && (
+          <label className="block">
+            <span className="text-xs text-muted">Limit price</span>
+            <input className="input h-10 w-full" inputMode="decimal" value={limit} onChange={(e) => setLimit(e.target.value)} />
+          </label>
+        )}
+        {(type === 'stop' || type === 'stop_limit') && (
+          <label className="block">
+            <span className="text-xs text-muted">Stop price</span>
+            <input className="input h-10 w-full" inputMode="decimal" value={stop} onChange={(e) => setStop(e.target.value)} />
+          </label>
+        )}
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block">
+            <span className="text-xs text-muted">Take profit (optional)</span>
+            <input className="input h-10 w-full" inputMode="decimal" value={tp} onChange={(e) => setTp(e.target.value)} />
+          </label>
+          <label className="block">
+            <span className="text-xs text-muted">Stop loss (optional)</span>
+            <input className="input h-10 w-full" inputMode="decimal" value={sl} onChange={(e) => setSl(e.target.value)} />
+          </label>
+        </div>
+        <div className="space-y-1 rounded bg-panel2 p-3 text-sm">
+          <div className="flex justify-between">
+            <span className="text-muted">Order value</span>
+            <span className="tabular">${fmtNum(cost)}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-muted">Cash / Equity</span>
+            <span className="tabular">
+              ${fmtNum(paper.cash)} / ${fmtNum(equityOf(paper))}
+            </span>
+          </div>
+          {pos && (
+            <div className="flex justify-between">
+              <span className="text-muted">Current position</span>
+              <span className="tabular">
+                {pos.qty} @ {fmtPrice(pos.avgPrice)}
+              </span>
+            </div>
+          )}
+        </div>
+        <button className={`h-11 w-full rounded font-semibold text-white ${color}`} onClick={submit}>
+          {side === 'buy' ? 'Buy' : 'Sell'} {qty} {displaySymbol(symbol)} {type !== 'market' ? `(${type.replace('_', ' ')})` : 'at market'}
+        </button>
+      </div>
+    </Modal>
+  );
+}

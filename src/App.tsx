@@ -21,6 +21,8 @@ import { useAlerts } from './store/alerts';
 import { useQuoteStore } from './lib/stream';
 import { SyncManager } from './store/sync';
 import { PaperEngine } from './store/paper';
+import { IndicatorDialogsHost } from './components/chart/IndicatorDialogs';
+import { OrderTicketHost } from './components/OrderTicket';
 
 const WatchlistPage = lazy(() => import('./pages/WatchlistPage'));
 const MarketsPage = lazy(() => import('./pages/MarketsPage'));
@@ -201,6 +203,8 @@ export default function App() {
       <Shell />
       <SymbolSearchHost />
       <AlertDialogHost />
+      <IndicatorDialogsHost />
+      <OrderTicketHost />
       <DialogHost />
       <Toasts />
     </BrowserRouter>
