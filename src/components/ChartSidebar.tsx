@@ -152,11 +152,12 @@ export function SymbolDetails({ symbol }: { symbol: string }) {
           ['Volume', fmtCompact(q.volume)],
           ['Avg volume', fmtCompact(q.avgVolume)],
           ['Market cap', fmtCompact(q.marketCap)],
-          ['P/E (TTM)', fmtNum(q.pe)],
-          ['EPS (TTM)', fmtNum(q.eps)],
           ['Div yield', isNum(q.dividendYield) ? fmtPct(q.dividendYield, 2, false) : '—'],
+          ['P/E (TTM)', fmtNum(q.pe)],
+          ['Fwd P/E', fmtNum(q.forwardPe)],
           ['Open', fmtPrice(q.open, q.priceHint)],
           ['Prev close', fmtPrice(q.prevClose, q.priceHint)],
+          ['EPS (TTM)', fmtNum(q.eps)],
         ].map(([k, v]) => (
           <div key={k} className="flex justify-between gap-2">
             <span className="text-muted">{k}</span>

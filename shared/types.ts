@@ -143,6 +143,8 @@ export interface ScreenerRequest {
 
 export interface ScreenerResponse {
   total: number;
+  /** Set when a filter or sort Yahoo can't do (e.g. forward P/E) was applied to only this many of the largest matches. */
+  scanLimit?: number;
   quotes: (Quote & Record<string, unknown>)[];
 }
 

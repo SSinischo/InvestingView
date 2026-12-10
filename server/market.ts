@@ -7,6 +7,7 @@ import type {
   HistoryResponse,
   NewsItem,
   Quote,
+  ScreenerFilter,
   ScreenerRequest,
   ScreenerResponse,
   SearchResult,
@@ -23,6 +24,14 @@ const ms = (v: unknown) => {
 
 export function normQuote(q: any): Quote {
   const dy = num(q.dividendYield) ?? (num(q.trailingAnnualDividendYield) !== undefined ? num(q.trailingAnnualDividendYield)! * 100 : undefined);
+  // Foreign listings (ADRs, OTC lines) often carry forward EPS unconverted: in the reporting currency or per
+  // ordinary share against a USD price per ADR, giving forward P/Es like 0.01 or 1.3. Trailing EPS is converted,
+  // so when the currencies differ the estimate is kept only within 3x of positive trailing EPS (correctly
+  // converted ADRs such as TSM, TM and ASML sit around 0.7-1.6x).
+  const eps = num(q.epsTrailingTwelveMonths),
+    epsF = num(q.epsForward);
+  const badFwd =
+    epsF !== undefined && !!q.financialCurrency && q.financialCurrency !== q.currency && !(eps !== undefined && eps > 0 && Math.abs(epsF / eps) <= 3 && Math.abs(epsF / eps) >= 1 / 3);
   return {
     symbol: q.symbol,
     name: q.longName ?? q.shortName ?? q.displayName ?? q.symbol,
@@ -47,9 +56,9 @@ export function normQuote(q: any): Quote {
     askSize: num(q.askSize),
     marketCap: num(q.marketCap),
     pe: num(q.trailingPE),
-    forwardPe: num(q.forwardPE),
-    eps: num(q.epsTrailingTwelveMonths),
-    epsForward: num(q.epsForward),
+    forwardPe: badFwd ? undefined : num(q.forwardPE),
+    eps,
+    epsForward: badFwd ? undefined : epsF,
     dividendYield: dy,
     dividendRate: num(q.dividendRate) ?? num(q.trailingAnnualDividendRate),
     dividendDate: ms(q.dividendDate),
@@ -571,36 +580,61 @@ export async function getPredefinedScreener(id: string, count = 100, offset = 0)
   }, 300_000);
 }
 
-export async function runScreener(req: ScreenerRequest): Promise<ScreenerResponse> {
-  const quoteType = req.quoteType ?? 'EQUITY';
-  const operands: any[] = [];
-  const region = (req.region ?? 'us').toLowerCase();
-  if (region !== 'any' && quoteType !== 'CRYPTOCURRENCY') operands.push({ operator: 'eq', operands: ['region', region] });
-  if (quoteType === 'CRYPTOCURRENCY') operands.push({ operator: 'eq', operands: ['exchange', 'CCC'] });
-  const conds: any[] = [];
-  for (const f of req.filters ?? []) {
-    if (f.op === 'in' && Array.isArray(f.value)) {
-      if (!f.value.length) continue;
-      conds.push({ operator: 'or', operands: f.value.map((v) => ({ operator: 'eq', operands: [f.field, v] })) });
-    } else if (f.op === 'btwn' && Array.isArray(f.value)) {
-      conds.push({ operator: 'btwn', operands: [f.field, f.value[0], f.value[1]] });
-    } else {
-      conds.push({ operator: f.op, operands: [f.field, f.value] });
-    }
+/**
+ * Screener fields Yahoo cannot filter or sort on (its screener has no forward P/E), evaluated here on the
+ * quotes it returns instead. A non-positive forward P/E (forecast losses) counts as missing, as Yahoo does
+ * for trailing P/E, so "cheapest first" is not led by loss-makers.
+ */
+const LOCAL_FIELDS: Record<string, (q: Quote) => number | undefined> = {
+  forward_pe: (q) => (q.forwardPe !== undefined && q.forwardPe > 0 ? q.forwardPe : undefined),
+};
+/** Yahoo sort fields, read back off the quote, for sorting rows that were filtered here. */
+const SORT_GETTERS: Record<string, (q: Quote) => number | undefined> = {
+  ...LOCAL_FIELDS,
+  intradaymarketcap: (q) => q.marketCap,
+  fundnetassets: (q) => q.netAssets,
+  intradayprice: (q) => q.price,
+  percentchange: (q) => q.changePercent,
+  dayvolume: (q) => q.volume,
+  avgdailyvol3m: (q) => q.avgVolume,
+  'peratio.lasttwelvemonths': (q) => q.pe,
+  'pricebookratio.quarterly': (q) => q.priceToBook,
+  forward_dividend_yield: (q) => q.dividendYield,
+  fiftytwowkpercentchange: (q) => q.fiftyTwoWeekChangePercent,
+};
+/**
+ * Rows scanned when a local field is in play: the largest by market cap (or net assets), where analyst
+ * estimates live. Yahoo stops paging at 10,000; 5,000 keeps a cold scan to two rounds of requests.
+ */
+const SCAN_MAX = 5000;
+const SCAN_PAGE = 250;
+
+function yahooCond(f: ScreenerFilter): any | undefined {
+  if (f.op === 'in' && Array.isArray(f.value)) {
+    if (!f.value.length) return undefined;
+    return { operator: 'or', operands: f.value.map((v) => ({ operator: 'eq', operands: [f.field, v] })) };
   }
-  // "Match any" ORs the user's filters together; the region and asset scope above still apply to every row.
-  if (req.logic === 'or' && conds.length > 1) operands.push({ operator: 'or', operands: conds });
-  else operands.push(...conds);
-  const body = {
-    size: Math.min(Math.max(req.size ?? 100, 1), 250),
-    offset: Math.max(req.offset ?? 0, 0),
-    sortField: req.sortField ?? 'intradaymarketcap',
-    sortType: req.sortType ?? 'DESC',
-    quoteType,
-    query: operands.length === 1 ? operands[0] : { operator: 'and', operands },
-    userId: '',
-    userIdType: 'guid',
-  };
+  if (f.op === 'btwn' && Array.isArray(f.value)) return { operator: 'btwn', operands: [f.field, f.value[0], f.value[1]] };
+  return { operator: f.op, operands: [f.field, f.value] };
+}
+
+function localMatch(f: ScreenerFilter, q: Quote): boolean {
+  const v = LOCAL_FIELDS[f.field](q);
+  if (v === undefined) return false;
+  const x = Array.isArray(f.value) ? f.value.map(Number) : [Number(f.value)];
+  switch (f.op) {
+    case 'gt': return v > x[0];
+    case 'gte': return v >= x[0];
+    case 'lt': return v < x[0];
+    case 'lte': return v <= x[0];
+    case 'eq': return v === x[0];
+    case 'btwn': return v >= Math.min(x[0], x[1]) && v <= Math.max(x[0], x[1]);
+    case 'in': return x.includes(v);
+  }
+  return false;
+}
+
+async function screenPage(body: object): Promise<ScreenerResponse> {
   return cached(`screen:${JSON.stringify(body)}`, 20_000, async () => {
     const j = await yahoo.request('/v1/finance/screener', {
       params: { formatted: false, lang: 'en-US', region: 'US' },
@@ -610,6 +644,79 @@ export async function runScreener(req: ScreenerRequest): Promise<ScreenerRespons
     const r = j?.finance?.result?.[0];
     return { total: r?.total ?? 0, quotes: (r?.quotes ?? []).map(normQuote) };
   });
+}
+
+/** Up to SCAN_MAX rows of a query, largest first, plus how many Yahoo matched in all. */
+async function scanAll(quoteType: string, query: any): Promise<ScreenerResponse> {
+  const sortField = quoteType === 'ETF' || quoteType === 'MUTUALFUND' ? 'fundnetassets' : 'intradaymarketcap';
+  const page = (offset: number) => screenPage({ size: SCAN_PAGE, offset, sortField, sortType: 'DESC', quoteType, query, userId: '', userIdType: 'guid' });
+  const first = await page(0);
+  const offsets: number[] = [];
+  for (let o = SCAN_PAGE; o < Math.min(first.total, SCAN_MAX); o += SCAN_PAGE) offsets.push(o);
+  const rest = await Promise.all(offsets.map(page));
+  const seen = new Set<string>();
+  const quotes = [first, ...rest].flatMap((r) => r.quotes).filter((q) => !seen.has(q.symbol) && seen.add(q.symbol));
+  return { total: first.total, quotes };
+}
+
+export async function runScreener(req: ScreenerRequest): Promise<ScreenerResponse> {
+  const quoteType = req.quoteType ?? 'EQUITY';
+  const scope: any[] = [];
+  const region = (req.region ?? 'us').toLowerCase();
+  if (region !== 'any' && quoteType !== 'CRYPTOCURRENCY') scope.push({ operator: 'eq', operands: ['region', region] });
+  if (quoteType === 'CRYPTOCURRENCY') scope.push({ operator: 'eq', operands: ['exchange', 'CCC'] });
+  const filters = req.filters ?? [];
+  const local = filters.filter((f) => f.field in LOCAL_FIELDS);
+  const conds = filters.filter((f) => !(f.field in LOCAL_FIELDS)).map(yahooCond).filter(Boolean);
+  const or = req.logic === 'or';
+  // "Match any" ORs the user's filters together; the region and asset scope above still apply to every row.
+  const queryOf = (cs: any[]) => {
+    const ops = [...scope, ...(or && cs.length > 1 ? [{ operator: 'or', operands: cs }] : cs)];
+    return ops.length === 1 ? ops[0] : { operator: 'and', operands: ops };
+  };
+  const sortField = req.sortField ?? 'intradaymarketcap';
+  const sortType = req.sortType ?? 'DESC';
+  const size = Math.min(Math.max(req.size ?? 100, 1), 250);
+  const offset = Math.max(req.offset ?? 0, 0);
+
+  if (!local.length && !(sortField in LOCAL_FIELDS)) {
+    return screenPage({ size, offset, sortField, sortType, quoteType, query: queryOf(conds), userId: '', userIdType: 'guid' });
+  }
+
+  // A local field is involved: scan the largest matches of Yahoo's part of the query, then filter and sort here.
+  const key = `scan:${JSON.stringify({ quoteType, region, conds, local, or, sortField, sortType })}`;
+  const all = await cached(key, 60_000, async () => {
+    let total: number, rows: ScreenerResponse['quotes'];
+    if (!or) {
+      const r = await scanAll(quoteType, queryOf(conds));
+      total = r.total;
+      rows = r.quotes.filter((q) => local.every((f) => localMatch(f, q)));
+    } else {
+      // Match any: rows Yahoo matched on its filters, plus scope rows matching a local filter.
+      const [a, b] = await Promise.all([
+        conds.length ? scanAll(quoteType, queryOf(conds)) : undefined,
+        local.length ? scanAll(quoteType, queryOf([])) : undefined,
+      ]);
+      total = Math.max(a?.total ?? 0, b?.total ?? 0);
+      const seen = new Set<string>();
+      rows = [...(a?.quotes ?? []), ...(b?.quotes ?? []).filter((q) => local.some((f) => localMatch(f, q)))].filter(
+        (q) => !seen.has(q.symbol) && seen.add(q.symbol),
+      );
+    }
+    const get = SORT_GETTERS[sortField];
+    if (get) {
+      const dir = sortType === 'ASC' ? 1 : -1;
+      // Missing values sink to the bottom whichever way the list is sorted.
+      rows.sort((x, y) => {
+        const vx = get(x),
+          vy = get(y);
+        if (vx === undefined || vy === undefined) return vx === vy ? 0 : vx === undefined ? 1 : -1;
+        return (vx - vy) * dir;
+      });
+    }
+    return { total: rows.length, quotes: rows, ...(total > SCAN_MAX ? { scanLimit: SCAN_MAX } : {}) };
+  }, 300_000);
+  return { ...all, quotes: all.quotes.slice(offset, offset + size) };
 }
 
 export const SECTORS = [

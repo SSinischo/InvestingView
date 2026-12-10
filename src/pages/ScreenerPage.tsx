@@ -51,6 +51,8 @@ const FIELDS: FieldDef[] = [
   { id: 'vol', label: 'Volume', field: 'dayvolume', kind: 'range', assets: ['EQUITY', 'ETF'], presets: [{ label: '> 100K', min: 1e5 }, { label: '> 500K', min: 5e5 }, { label: '> 1M', min: M }, { label: '> 5M', min: 5 * M }, { label: '> 20M', min: 20 * M }] },
   { id: 'avgvol', label: 'Avg volume (3M)', field: 'avgdailyvol3m', kind: 'range', assets: ['EQUITY', 'ETF'], presets: [{ label: '> 100K', min: 1e5 }, { label: '> 500K', min: 5e5 }, { label: '> 1M', min: M }, { label: '> 5M', min: 5 * M }] },
   { id: 'pe', label: 'P/E (TTM)', field: 'peratio.lasttwelvemonths', kind: 'range', assets: ['EQUITY'], presets: [{ label: 'Under 15', min: 0, max: 15 }, { label: '15–25', min: 15, max: 25 }, { label: '25–50', min: 25, max: 50 }, { label: 'Over 50', min: 50 }] },
+  // Yahoo can't screen on forward P/E; the server filters the largest matches itself.
+  { id: 'fpe', label: 'Forward P/E', field: 'forward_pe', kind: 'range', assets: ['EQUITY'], presets: [{ label: 'Under 10', min: 0, max: 10 }, { label: 'Under 15', min: 0, max: 15 }, { label: '15–25', min: 15, max: 25 }, { label: '25–50', min: 25, max: 50 }, { label: 'Over 50', min: 50 }] },
   { id: 'peg', label: 'PEG ratio', field: 'pegratio_5y', kind: 'range', assets: ['EQUITY'], presets: [{ label: 'Under 1', min: 0, max: 1 }, { label: '1–2', min: 1, max: 2 }, { label: 'Over 2', min: 2 }] },
   { id: 'pb', label: 'Price/book', field: 'pricebookratio.quarterly', kind: 'range', assets: ['EQUITY'], presets: [{ label: 'Under 1', min: 0, max: 1 }, { label: '1–3', min: 1, max: 3 }, { label: 'Over 3', min: 3 }] },
   { id: 'dy', label: 'Dividend yield', field: 'forward_dividend_yield', kind: 'range', unit: '%', assets: ['EQUITY'], presets: [{ label: '> 1%', min: 1 }, { label: '> 2%', min: 2 }, { label: '> 3%', min: 3 }, { label: '> 5%', min: 5 }, { label: '> 8%', min: 8 }] },
@@ -181,7 +183,7 @@ const COL_LIST: ColDef[] = [
   // Valuation
   { id: 'mcap', label: 'Mkt cap', group: 'Valuation', desc: 'Market cap (net assets for funds)', get: (q) => q.marketCap ?? q.netAssets, fmt: compact, sort: 'intradaymarketcap', sortEtf: 'fundnetassets' },
   { id: 'pe', label: 'P/E', group: 'Valuation', desc: 'Price / earnings, trailing 12 months', get: (q) => q.pe, fmt: num, sort: 'peratio.lasttwelvemonths' },
-  { id: 'fpe', label: 'Fwd P/E', group: 'Valuation', desc: 'Price / forward earnings', get: (q) => q.forwardPe, fmt: num },
+  { id: 'fpe', label: 'Fwd P/E', group: 'Valuation', desc: 'Price / forward earnings (next fiscal year estimate)', get: (q) => q.forwardPe, fmt: num, sort: 'forward_pe' },
   { id: 'pb', label: 'P/B', group: 'Valuation', desc: 'Price / book', get: (q) => q.priceToBook, fmt: num, sort: 'pricebookratio.quarterly' },
   { id: 'eps', label: 'EPS', group: 'Valuation', desc: 'Earnings per share, trailing 12 months', get: (q) => q.eps, fmt: num },
   { id: 'epsf', label: 'Fwd EPS', group: 'Valuation', desc: 'Forward earnings per share', get: (q) => q.epsForward, fmt: num },
@@ -250,7 +252,7 @@ function moveCol(cols: string[], id: string, target: string, after: boolean): st
 const PAGE = 100;
 
 /** Phones show one value column: whatever the list is sorted by (price & change are always visible). */
-const MOBILE_SORTS = ['mcap', 'chg', 'vol', 'relvol', 'price', 'pe', 'dy', 'w52', 'hi52', 'sma200', 'eps'];
+const MOBILE_SORTS = ['mcap', 'chg', 'vol', 'relvol', 'price', 'pe', 'fpe', 'dy', 'w52', 'hi52', 'sma200', 'eps'];
 
 function toFilters(vals: Record<string, FilterVal>, asset: Asset): ScreenerFilter[] {
   const out: ScreenerFilter[] = [];
@@ -291,6 +293,7 @@ export default function ScreenerPage() {
   const [sort, setSort] = useState<{ col: string; dir: 'ASC' | 'DESC' }>({ col: 'mcap', dir: 'DESC' });
   const [rows, setRows] = useState<Quote[]>([]);
   const [total, setTotal] = useState(0);
+  const [scanLimit, setScanLimit] = useState<number>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const reqId = useRef(0);
@@ -338,6 +341,7 @@ export default function ScreenerPage() {
           });
         if (id !== reqId.current) return;
         setTotal(res.total);
+        setScanLimit(res.scanLimit);
         setRows((prev) => (offset === 0 ? res.quotes : [...prev, ...res.quotes.filter((q) => !prev.some((p) => p.symbol === q.symbol))]));
       } catch (e) {
         if (id !== reqId.current) return;
@@ -513,7 +517,7 @@ export default function ScreenerPage() {
         <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-3 pb-1.5">
           {mobile && <span className="shrink-0 text-xs text-muted">Sort</span>}
           {mobile &&
-            MOBILE_SORTS.filter((c) => !(asset === 'CRYPTO' && ['pe', 'dy', 'eps', 'sma200'].includes(c))).map((c) => (
+            MOBILE_SORTS.filter((c) => !(asset === 'CRYPTO' && ['pe', 'fpe', 'dy', 'eps', 'sma200'].includes(c))).map((c) => (
               <button
                 key={c}
                 className={`shrink-0 whitespace-nowrap rounded px-2 py-1 text-xs font-medium ${sort.col === c ? 'bg-accent/15 text-accent' : 'text-muted'}`}
@@ -548,9 +552,13 @@ export default function ScreenerPage() {
             </>
           )}
           <span className="flex-1" />
-          <span className="shrink-0 whitespace-nowrap pl-2 text-xs text-muted">
+          <span
+            className="shrink-0 whitespace-nowrap pl-2 text-xs text-muted"
+            title={scanLimit ? `Forward P/E isn't screenable at the source, so it is checked across the ${fmtNum(scanLimit, 0)} largest matches by market cap` : undefined}
+          >
             {loading && <Loader2 size={12} className="mr-1 inline animate-spin" />}
             {fmtNum(total, 0)} {mobile ? '' : 'matches'}
+            {scanLimit ? ` ${mobile ? 'in' : 'in the'} top ${fmtCompact(scanLimit)}` : ''}
           </span>
         </div>
       </div>
