@@ -326,15 +326,18 @@ export const INDICATORS: IndicatorDef[] = [
       const conv = donch(n(i.conv)),
         base = donch(n(i.base));
       const d = n(i.disp) - 1;
-      const a = ta.shift(
-        conv.map((v, k) => (v + base[k]) / 2),
-        d,
-      );
-      const b = ta.shift(donch(n(i.spanB)), d);
+      // Leading spans are projected `d` bars into the future (arrays are longer than the bar count).
+      const project = (src: Arr) => {
+        const out = new Array(c.n + d).fill(NaN);
+        for (let k = 0; k < c.n; k++) out[k + d] = src[k];
+        return out;
+      };
+      const a = project(conv.map((v, k) => (v + base[k]) / 2));
+      const b = project(donch(n(i.spanB)));
       const lag = ta.shift(c.c, -d);
       return { plots: { conv, base, lag, a, b } };
     },
-    description: 'Leading spans are shifted forward; the cloud is clipped at the last bar.',
+    description: 'Leading spans are projected forward past the last bar, like TradingView.',
   },
   {
     id: 'psar',

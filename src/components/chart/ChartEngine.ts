@@ -596,13 +596,22 @@ export class ChartEngine {
   private renderIndicatorsData(lastOnly = false) {
     if (!this.indicators.length) return;
     const bars = this.data.bars;
+    const n = bars.length;
     const ctx = buildCtx(bars, this.data.intervalSec, this.data.intraday, this.data.gmtOffset);
     let markersChanged = false;
+    let maxLen = n;
     for (const r of this.indicators) {
       if (!r.inst.visible) continue;
       const prevMarkers = r.output?.markers?.length ?? 0;
       r.output = r.inst.type === 'script' ? runScript(r.inst.script ?? '', ctx, r.inst.inputs) : runIndicator(r.def, ctx, r.inst.inputs);
       if ((r.output.markers?.length ?? 0) !== prevMarkers) markersChanged = true;
+      for (const vals of Object.values(r.output.plots)) maxLen = Math.max(maxLen, vals.length);
+    }
+    // Plots longer than the bar count (e.g. Ichimoku leading spans) extend into future time slots.
+    const times = maxLen > n ? this.futureTimes(maxLen - n) : this.times;
+    if (maxLen > n) lastOnly = false;
+    for (const r of this.indicators) {
+      if (!r.inst.visible || !r.output) continue;
       for (const [pid, s] of Object.entries(r.series)) {
         const vals = r.output.plots[pid];
         const colors = r.output.colors?.[pid];
@@ -612,22 +621,36 @@ export class ChartEngine {
         }
         const point = (i: number) => {
           const v = vals[i];
-          if (!Number.isFinite(v) || i >= this.times.length) return { time: this.times[i] };
-          return colors?.[i] ? { time: this.times[i], value: v, color: colors[i] } : { time: this.times[i], value: v };
+          if (!Number.isFinite(v)) return { time: times[i] };
+          return colors?.[i] ? { time: times[i], value: v, color: colors[i] } : { time: times[i], value: v };
         };
-        if (lastOnly && vals.length) {
-          s.update(point(vals.length - 1) as never);
-        } else {
-          s.setData(vals.slice(0, this.times.length).map((_, i) => point(i)) as never);
-        }
+        if (lastOnly && vals.length) s.update(point(vals.length - 1) as never);
+        else s.setData(vals.slice(0, times.length).map((_, i) => point(i)) as never);
       }
       for (const f of r.fills) {
         const a = r.output.plots[f.from],
           b = r.output.plots[f.to];
-        if (a && b) f.prim.setData(this.times.map((time, i) => ({ time, upper: a[i], lower: b[i] })), f.color, f.colorDown);
+        if (a && b) f.prim.setData(times.map((time, i) => ({ time, upper: a[i], lower: b[i] })), f.color, f.colorDown);
       }
     }
     if (markersChanged && !lastOnly) this.renderMarkers();
+  }
+
+  /** Display times for all bars plus `extra` projected future bar slots. */
+  private futureTimes(extra: number): UTCTimestamp[] {
+    const bars = this.data.bars;
+    if (!bars.length) return this.times;
+    const out = this.times.slice();
+    const last = bars[bars.length - 1].t;
+    let prev = out[out.length - 1] as number;
+    for (let k = 1; k <= extra; k++) {
+      const raw = last + k * this.data.intervalSec;
+      let t = this.data.intraday ? raw + tzOffset(raw, this.display.timezone) : raw;
+      if (t <= prev) t = prev + 1;
+      out.push(ts(t));
+      prev = t;
+    }
+    return out;
   }
 
   /** Values of all indicator plots at bar index i (for legends). */

@@ -73,7 +73,8 @@ describe('indicator registry', () => {
     for (const p of def.plots) {
       const arr = out.plots[p.id];
       expect(arr, `plot ${p.id}`).toBeDefined();
-      expect(arr.length).toBe(bars.length);
+      // Projected plots (e.g. Ichimoku leading spans) may extend past the last bar.
+      expect(arr.length).toBeGreaterThanOrEqual(bars.length);
     }
     // Optional plots (e.g. RSI smoothing, VWAP bands) are empty by default; the primary plot must have values.
     if (def.plots[0]) expect(out.plots[def.plots[0].id].some((v) => Number.isFinite(v))).toBe(true);
