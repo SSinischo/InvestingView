@@ -29,7 +29,7 @@ export default function AlertsPage() {
         <div className="pb-safe shrink-0 border-t border-line bg-panel2/40 px-3 py-1.5">
           <div className="grid grid-cols-2 gap-x-6">
             <Toggle
-              label="Browser notifications"
+              label="Notifications"
               checked={s.notifications}
               onChange={(v) => {
                 s.set({ notifications: v });

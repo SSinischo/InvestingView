@@ -209,6 +209,8 @@ function AlertRow({ a }: { a: PriceAlert }) {
   const { update, remove } = useAlerts.getState();
   const q = useQuote(a.symbol);
   const dist = a.active ? alertDistance(a, q?.price) : null;
+  // A one-shot alert that fired switches itself off: say so instead of looking manually paused.
+  const fired = !a.active && a.trigger === 'once' && !!a.triggeredAt;
   const fmtV = (x: number) => (a.condition === 'volume_above' ? fmtCompact(x) : a.condition.startsWith('pct') ? `${x}%` : fmtPrice(x, q?.priceHint));
   return (
     <div className={`group flex items-center gap-2.5 border-b border-line px-3 py-2 text-[13px] ${a.active ? '' : 'opacity-60'}`}>
@@ -226,11 +228,11 @@ function AlertRow({ a }: { a: PriceAlert }) {
         </div>
       </button>
       <button
-        className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${a.active ? 'bg-up/15 text-up' : 'bg-panel2 text-muted'}`}
-        title={a.active ? 'Active — tap to pause' : 'Paused — tap to resume'}
-        onClick={() => update(a.id, { active: !a.active })}
+        className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${a.active ? 'bg-up/15 text-up' : fired ? 'bg-accent/15 text-accent' : 'bg-panel2 text-muted'}`}
+        title={a.active ? 'Active — tap to pause' : fired ? `Triggered ${timeAgo(a.triggeredAt!)} — tap to re-arm` : 'Paused — tap to resume'}
+        onClick={() => update(a.id, a.active ? { active: false } : { active: true, triggeredAt: undefined })}
       >
-        {a.active ? 'Active' : 'Paused'}
+        {a.active ? 'Active' : fired ? 'Triggered' : 'Paused'}
       </button>
       <button className="icon-btn h-8 w-8 shrink-0 text-muted md:opacity-60 md:group-hover:opacity-100" aria-label="Delete alert" title="Delete alert" onClick={() => remove(a.id)}>
         <Trash2 size={15} />
