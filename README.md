@@ -77,7 +77,7 @@ Platforms like Render, Railway and Fly.io work too: deploy the Dockerfile, mount
 
 [amplify.jsonc](./amplify.jsonc) deploys the app with Amplify's Node.js adapter. `npm run build` also bundles the API server into `build/server.cjs`, which Amplify runs for `/api`; everything else is served from `dist/`. Pushes to `main` deploy to production. Amplify Hosting has two limits to know about:
 
-- **No WebSockets.** `/ws` is unavailable, so the client refreshes subscribed quotes over `/api/quote` every 5 seconds instead of streaming ticks.
+- **No WebSockets on the server.** `/ws` is unavailable, so the browser connects to the live sources itself (Yahoo and Coinbase by default; see [Browser-direct sources](#browser-direct-sources)) and refreshes the other quote fields over `/api/quote`. If every source is unreachable, quotes refresh every 5 seconds.
 - **No persistent disk.** The server falls back to a temporary folder, so accounts and cross-device sync don't survive restarts there. Use Docker or another host with a volume if you need them.
 
 ### Privacy and security
@@ -133,7 +133,8 @@ The goal is the most up-to-date data possible. These are your options, roughly f
 | **Broker APIs** (Schwab Trader API, Tradier, tastytrade, Interactive Brokers) | Real-time consolidated quotes and streaming for account holders; IBKR adds global markets and CME futures through low-cost non-professional subscriptions. | Free or a few dollars a month with a funded account | Plug-in point (each needs OAuth or a session) |
 | **Databento** | Institutional-grade feeds (Nasdaq TotalView, CME Globex, OPRA) with microsecond timestamps; best for real-time futures. | From $199/mo per dataset | Plug-in point |
 | **Coinbase Exchange** (default for crypto) | True sub-100ms real-time exchange trades & live bid/ask across 800+ crypto pairs (`BTC-USD`, `ETH-USD`, `SOL-USD`, etc.). | Free, public WebSocket (no API key) | ✅ Built in |
-| **Crypto exchanges** (Binance, Kraken) | True real-time order-book and trade streams for additional altcoin pairs. | Free | Plug-in point |
+| **Kraken** | Real-time crypto prices and bid/ask, including pairs Coinbase doesn't list. | Free, public WebSocket (no API key) | ✅ Built in (browser-direct, off by default) |
+| **Other crypto exchanges** (Binance) | Real-time order-book and trade streams for more altcoin pairs. | Free | Plug-in point |
 
 **Recommendation**
 
@@ -142,6 +143,23 @@ The goal is the most up-to-date data possible. These are your options, roughly f
 3. **If you also want real-time futures and global markets:** use an Interactive Brokers account with non-professional data subscriptions, or Databento for CME.
 
 Adding another provider means implementing the small `StreamProvider` interface in [`server/stream.ts`](./server/stream.ts) (`accepts`, `setSymbols`, `start`). Providers listed earlier take priority for the symbols they accept, and Yahoo fills in everything else.
+
+### Browser-direct sources
+
+Where the server can't stream (Amplify Hosting has no WebSockets), the browser connects to public sources itself. **Settings → Market data** lets each user turn sources on or off and choose the mode:
+
+- **Automatic** (default): use the server's stream when it has one, otherwise connect from the browser.
+- **Direct**: always connect from the browser.
+- **Server only**: never connect from the browser; refresh every few seconds where the server can't stream.
+
+| Source | Covers | Default |
+| --- | --- | --- |
+| Finnhub | US stocks, trade by trade, with the user's own free API key (up to 50 symbols). The key stays on that device and is not synced. | Off |
+| Coinbase | Crypto, trade by trade | On |
+| Kraken | Crypto, including pairs Coinbase doesn't list | Off |
+| Yahoo Finance | Stocks, ETFs, indices, futures, FX and crypto | On |
+
+Each symbol uses the first enabled source in that order that carries it. If a source fails twice in a row or says it doesn't carry a symbol, the symbol moves to the next source, and the failed source keeps retrying in the background so it can take its symbols back. Crypto exchanges supply the price and bid/ask only: change is measured from Yahoo's previous close, so it matches the rest of the app. Paid feeds that need a secret (Alpaca) stay server-side. Yahoo's streamer is unofficial and currently accepts browser connections from any site; if that changes, those symbols fall back to the 5-second refresh.
 
 ## Disclaimer
 

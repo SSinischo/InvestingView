@@ -1,5 +1,5 @@
-// Minimal protobuf decoder for Yahoo's streamer "PricingData" message.
-import type { Tick } from '../shared/types.ts';
+// Minimal protobuf decoder for Yahoo's streamer "PricingData" message. Shared by the server and the browser.
+import type { Tick } from './types.ts';
 
 // field number -> [name, kind]
 const FIELDS: Record<number, [string, 'string' | 'float' | 'sint64' | 'int' | 'double']> = {

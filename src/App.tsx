@@ -97,7 +97,7 @@ function DesktopHeader() {
           </NavLink>
         ))}
       </nav>
-      <span title={!connected ? 'Connecting to live data…' : transport === 'poll' ? 'Live data (refreshed every few seconds)' : 'Live data streaming'} className={`h-2 w-2 rounded-full ${connected ? 'bg-up' : 'bg-down animate-pulse'}`} />
+      <span title={!connected ? 'Connecting to live data…' : transport === 'poll' ? 'Live data (refreshed every few seconds)' : transport === 'browser' ? 'Live data streaming from the sources in Settings' : 'Live data streaming'} className={`h-2 w-2 rounded-full ${connected ? 'bg-up' : 'bg-down animate-pulse'}`} />
       <NavLink to="/alerts" className="icon-btn relative" title="Alerts">
         <Bell size={18} />
         {alertCount > 0 && <span className="absolute -right-0.5 -top-0.5 rounded-full bg-accent px-1 text-[10px] text-white">{alertCount}</span>}

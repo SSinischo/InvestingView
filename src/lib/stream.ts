@@ -2,14 +2,16 @@ import { create } from 'zustand';
 import { useEffect, useMemo } from 'react';
 import type { Quote, Tick } from '../../shared/types';
 import { fetchQuotes, TOKEN_KEY } from './api';
+import { BrowserFeeds } from './feeds';
+import { useFeedSettings } from '../store/feeds';
 
 export type LiveQuote = Quote & { dir?: 1 | -1; tickAt?: number };
 
 interface QuoteState {
   quotes: Record<string, LiveQuote>;
-  /** Live data is flowing, over the WebSocket stream or, where the host has no WebSockets, by polling. */
+  /** Live data is flowing: the server's stream (ws), sources the browser connects to (browser), or REST polling. */
   connected: boolean;
-  transport: 'ws' | 'poll' | null;
+  transport: 'ws' | 'browser' | 'poll' | null;
   applyQuotes: (qs: Quote[]) => void;
   applyTicks: (ts: Tick[]) => void;
 }
@@ -95,11 +97,17 @@ export const useQuoteStore = create<QuoteState>((set) => ({
 
 type TickListener = (ticks: Tick[]) => void;
 
-/** How often subscribed quotes are refreshed over REST while the WebSocket stream is unavailable. */
+/** REST refresh of subscribed quotes while nothing streams, and alongside browser feeds (volume, day range, session). */
 const POLL_MS = 5_000;
+const POLL_WITH_FEEDS_MS = 10_000;
 /** Longest wait between WebSocket retries on a host where /ws has never opened (serverless hosting). */
 const MAX_WS_RETRY_NEVER_OPENED = 5 * 60_000;
 
+/**
+ * Live quotes. In order of preference: this server's WebSocket stream (/ws), which merges the server's providers;
+ * sources the browser connects to directly (Yahoo, Coinbase, ...; see feeds.ts), where the server can't stream;
+ * and REST polling of /api/quote, which also fills in the fields the feeds don't carry.
+ */
 class StreamClient {
   private ws: WebSocket | null = null;
   private refs = new Map<string, number>();
@@ -109,44 +117,93 @@ class StreamClient {
   private pendingUnsub = new Set<string>();
   private flushTimer: number | null = null;
   private everOpened = false;
+  private wsFailed = false;
   private polling = false;
+  private lastPoll = 0;
   private retryTimer: number | null = null;
+  private feeds = new BrowserFeeds((ticks) => this.deliver(ticks));
 
   constructor() {
-    if (typeof window !== 'undefined') {
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState !== 'visible') return;
-        // Reconnect right away after a background drop, but keep the slow retry on hosts where /ws never opens.
-        if ((!this.ws || this.ws.readyState > 1) && (this.everOpened || this.retryTimer === null)) this.connect();
-        this.poll();
-      });
-      window.setInterval(() => this.poll(), POLL_MS);
-    }
+    if (typeof window === 'undefined') return;
+    this.feeds.configure(useFeedSettings.getState());
+    useFeedSettings.subscribe((cfg, prev) => {
+      this.feeds.configure(cfg);
+      if (cfg.mode !== prev.mode) {
+        if (cfg.mode === 'browser') this.closeWs();
+        else if (!this.ws) this.connect();
+      }
+      this.updateFeeds();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      // Reconnect right away after a background drop, but keep the slow retry on hosts where /ws never opens.
+      if ((!this.ws || this.ws.readyState > 1) && (this.everOpened || this.retryTimer === null)) this.connect();
+      this.feeds.wake();
+      this.poll(true);
+    });
+    window.setInterval(() => this.poll(), 1_000);
+    // Pick the route at startup (server stream or browser feeds), so it's settled before the first subscription.
+    window.setTimeout(() => {
+      if (!this.ws) this.connect();
+      this.updateFeeds();
+    }, 0);
+  }
+
+  private get mode() {
+    return useFeedSettings.getState().mode;
   }
 
   private get streaming() {
     return this.ws?.readyState === WebSocket.OPEN;
   }
 
-  /** REST fallback: refresh every subscribed symbol while the stream is down or the host doesn't support it. */
-  private poll() {
+  /** Browser feeds run in "browser" mode, and in "auto" mode once the server's stream has proven unavailable. */
+  private updateFeeds() {
+    const mode = this.mode;
+    const want = !this.streaming && (mode === 'browser' || (mode === 'auto' && this.wsFailed && !this.everOpened));
+    if (want) {
+      if (this.feeds.active) this.feeds.setSymbols([...this.refs.keys()]);
+      else {
+        this.feeds.start([...this.refs.keys()]);
+        if (!useQuoteStore.getState().transport) useQuoteStore.setState({ transport: 'browser' });
+      }
+    } else if (this.feeds.active) {
+      this.feeds.stop();
+      if (useQuoteStore.getState().transport === 'browser') useQuoteStore.setState({ connected: false, transport: null });
+    }
+  }
+
+  private deliver(ticks: Tick[]) {
+    if (this.streaming) return;
+    useQuoteStore.getState().applyTicks(ticks);
+    for (const l of this.listeners) l(ticks);
+    const st = useQuoteStore.getState();
+    if (!st.connected || st.transport !== 'browser') useQuoteStore.setState({ connected: true, transport: 'browser' });
+  }
+
+  /** REST refresh of every subscribed symbol: the only source while nothing streams, a slower top-up beside feeds. */
+  private poll(force = false) {
     if (this.polling || this.streaming || document.visibilityState !== 'visible') return;
+    const feedsLive = this.feeds.active && this.feeds.live;
+    if (!force && Date.now() - this.lastPoll < (feedsLive ? POLL_WITH_FEEDS_MS : POLL_MS) - 250) return;
     const symbols = [...this.refs.keys()];
     if (!symbols.length) return;
     this.polling = true;
+    this.lastPoll = Date.now();
     const batches: Promise<boolean>[] = [];
     for (let i = 0; i < symbols.length; i += 100)
       batches.push(
         fetchQuotes(symbols.slice(i, i + 100))
           .then((qs) => {
             const before = useQuoteStore.getState().quotes;
-            // Regular-session price changes also go to tick listeners, so open charts keep their last bar moving.
+            // Without a feed, regular-session price changes also go to tick listeners so open charts keep moving.
             const ticks: Tick[] = [];
-            for (const q of qs) {
-              const prev = before[q.symbol];
-              if (prev && q.price && q.time && q.price !== prev.price && q.time > (prev.time ?? 0))
-                ticks.push({ s: q.symbol, p: q.price, t: q.time, v: q.volume, mh: 1 });
-            }
+            if (!feedsLive)
+              for (const q of qs) {
+                const prev = before[q.symbol];
+                if (prev && q.price && q.time && q.price !== prev.price && q.time > (prev.time ?? 0))
+                  ticks.push({ s: q.symbol, p: q.price, t: q.time, v: q.volume, mh: 1 });
+              }
             useQuoteStore.getState().applyQuotes(qs);
             if (ticks.length) for (const l of this.listeners) l(ticks);
             return true;
@@ -156,12 +213,29 @@ class StreamClient {
     Promise.all(batches).then((ok) => {
       this.polling = false;
       if (this.streaming) return;
+      if (this.feeds.active && this.feeds.live) {
+        useQuoteStore.setState({ connected: true, transport: 'browser' });
+        return;
+      }
       const live = ok.some(Boolean);
       useQuoteStore.setState({ connected: live, transport: live ? 'poll' : null });
     });
   }
 
+  private closeWs() {
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    const ws = this.ws;
+    this.ws = null;
+    if (ws) {
+      ws.onopen = ws.onclose = ws.onerror = ws.onmessage = null;
+      ws.close();
+    }
+    if (useQuoteStore.getState().transport === 'ws') useQuoteStore.setState({ connected: false, transport: null });
+  }
+
   private connect() {
+    if (this.mode === 'browser') return;
     if (this.ws && this.ws.readyState <= 1) return;
     if (this.retryTimer !== null) {
       clearTimeout(this.retryTimer);
@@ -175,6 +249,7 @@ class StreamClient {
       this.backoff = 1000;
       this.everOpened = true;
       useQuoteStore.setState({ connected: true, transport: 'ws' });
+      this.updateFeeds();
       if (this.refs.size) ws.send(JSON.stringify({ op: 'sub', symbols: [...this.refs.keys()] }));
       this.pendingSub.clear();
       this.pendingUnsub.clear();
@@ -194,13 +269,15 @@ class StreamClient {
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ws = null;
+      if (!this.everOpened) this.wsFailed = true;
       if (useQuoteStore.getState().transport === 'ws') useQuoteStore.setState({ connected: false, transport: null });
-      this.poll();
+      this.updateFeeds();
+      this.poll(true);
       this.retryTimer = window.setTimeout(() => {
         this.retryTimer = null;
         this.connect();
       }, this.backoff);
-      // Hosts without WebSockets (Amplify answers the handshake with 400) never open: retry rarely and keep polling.
+      // Hosts without WebSockets (Amplify answers the handshake with 400) never open: retry rarely.
       this.backoff = Math.min(this.backoff * 2, this.everOpened ? 20_000 : MAX_WS_RETRY_NEVER_OPENED);
     };
     ws.onerror = () => ws.close();
@@ -212,7 +289,11 @@ class StreamClient {
       this.flushTimer = null;
       if (!this.ws && this.retryTimer === null) this.connect();
       if (this.ws?.readyState !== WebSocket.OPEN) {
-        this.poll(); // onopen sends the full set; until then new symbols come from polling
+        // onopen sends the full set; until then symbols come from the browser feeds and polling (new ones already
+        // got a snapshot in subscribe()).
+        this.pendingSub.clear();
+        this.pendingUnsub.clear();
+        this.updateFeeds();
         return;
       }
       if (this.pendingSub.size) this.ws.send(JSON.stringify({ op: 'sub', symbols: [...this.pendingSub] }));

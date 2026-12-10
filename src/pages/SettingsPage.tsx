@@ -3,10 +3,9 @@ import { Cloud, Download, LogOut, RefreshCw, Upload } from 'lucide-react';
 import { useAuth } from '../store/sync';
 import { useSettings, type Theme } from '../store/settings';
 import { Toggle, toast, confirmDialog } from '../components/ui';
-import { useAsync } from '../hooks/common';
-import { api } from '../lib/api';
 import { downloadFile, timeAgo } from '../lib/format';
 import { PageHeader } from '../components/PageHeader';
+import { DataSources } from '../components/DataSources';
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -97,7 +96,6 @@ const SHORTCUTS: [string, string][] = [
 
 export default function SettingsPage() {
   const s = useSettings();
-  const health = useAsync(() => api<{ stream: { providers: string[]; clients: number; symbols: number } }>('/health'), []);
   const exportAll = () => {
     const data: Record<string, unknown> = {};
     for (let i = 0; i < localStorage.length; i++) {
@@ -226,14 +224,7 @@ export default function SettingsPage() {
           </div>
         </Card>
         <Card title="Market data">
-          <div className="space-y-1 text-sm">
-            <div>
-              Streaming providers: <span className="font-medium">{health.data?.stream.providers.join(', ') ?? '…'}</span>
-            </div>
-            <div className="text-muted">
-              Quotes stream in real time where the provider allows (most US stocks, ETFs, crypto and FX). Some exchanges, indices and futures are delayed by the provider; the delay is shown on each symbol page. See README → “Market data options” for upgrading to direct real-time feeds.
-            </div>
-          </div>
+          <DataSources />
         </Card>
         <Card title="Keyboard shortcuts">
           {SHORTCUTS.map(([k, v]) => (

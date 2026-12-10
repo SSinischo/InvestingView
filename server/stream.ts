@@ -1,6 +1,6 @@
 import type { IncomingMessage, Server } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
-import { decodePricingData, pricingToTick } from './protobuf.ts';
+import { decodePricingData, pricingToTick } from '../shared/yahooStream.ts';
 import { getQuotes } from './market.ts';
 import type { Quote, Tick } from '../shared/types.ts';
 
