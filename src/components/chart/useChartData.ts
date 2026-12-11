@@ -48,6 +48,10 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
   const intraday = iv.kind === 'intraday';
   const prepost = intraday && extendedHours;
   const [base, setBase] = useState<Bar[]>([]);
+  // Which symbol/base interval `base` holds. Right after a switch the old bars are still in state for one render;
+  // handing them out under the new interval made the chart apply range presets to the wrong dataset.
+  const loadKey = `${symbol}|${iv.base}|${prepost}`;
+  const [baseKey, setBaseKey] = useState('');
   const [meta, setMeta] = useState<ChartMeta>({ gmtOffset: 0, dividends: [], splits: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
@@ -69,6 +73,7 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
     // Drop the previous dataset so ticks/refreshes can't touch it while the new one loads.
     baseRef.current = [];
     setBase([]);
+    setBaseKey('');
     setRev((r) => r + 1);
     setLoading(true);
     setLoadingOlder(false);
@@ -92,6 +97,7 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
         metaRef.current = m;
         setMeta(m);
         setBase(bars);
+        setBaseKey(loadKey);
         setRev((r) => r + 1);
         setNoOlder(!!h.noOlder);
         if (!bars.length) setError('No data available for this symbol and interval');
@@ -216,7 +222,8 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
       .finally(() => gen === reqId.current && setLoadingOlder(false));
   }, [symbol, iv.base, prepost, noOlder, loadingOlder]);
 
-  const bars = useMemo(() => resample(base, iv, meta.gmtOffset), [base, iv, meta.gmtOffset]);
+  const current = baseKey === loadKey;
+  const bars = useMemo(() => (current ? resample(base, iv, meta.gmtOffset) : []), [current, base, iv, meta.gmtOffset]);
 
   return { bars, iv, meta, loading, error, noOlder, loadingOlder, loadOlder, reload: () => setNonce((n) => n + 1), rev };
 }
