@@ -121,7 +121,6 @@ export function OptionChainView({ symbol, initialExp, onBuilder }: { symbol: str
     if (!exps.length) return;
     setOpen((cur) => (cur.size ? cur : new Set([initialExp && exps.some((e) => e.expiration === initialExp) ? initialExp : exps[0].expiration])));
   }, [exps, initialExp]);
-  useEffect(() => setOpen(new Set()), [symbol]);
 
   const spot = useQuote(symbol)?.price ?? ov.data?.underlying?.price ?? base.data?.underlying?.price;
   if ((ov.loading && base.loading) || (!exps.length && (ov.loading || base.loading))) return <Spinner className="m-6" />;

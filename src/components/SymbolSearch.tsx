@@ -119,6 +119,11 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
 
   const choose = (r: SearchResult) => {
     pushRecent(r);
+    if (opts.addMode && !opts.onSelect) {
+      if (list.items.includes(r.symbol)) removeSymbol(r.symbol);
+      else addSymbol(r.symbol);
+      return;
+    }
     opts.onSelect?.(r.symbol, r);
     if (!opts.addMode) onClose();
   };
@@ -179,7 +184,10 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
               >
                 <SymbolLogo symbol={r.symbol} size={28} />
                 <div className="min-w-0 flex-1">
-                  <div className="font-semibold">{displaySymbol(r.symbol)}</div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-semibold">{displaySymbol(r.symbol)}</span>
+                    {r.type && <span className="rounded bg-panel2 px-1 py-0.5 text-[10px] font-medium text-muted sm:hidden">{typeLabel(r.type)}</span>}
+                  </div>
                   <div className="truncate text-xs text-muted">{r.name}</div>
                 </div>
                 <div className="hidden text-right text-xs text-muted sm:block">

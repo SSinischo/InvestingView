@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { AlertsPanel } from '../components/ChartSidebar';
 import { PageHeader } from '../components/PageHeader';
@@ -9,7 +10,7 @@ import { useActiveList, isSection } from '../store/watchlists';
 export default function AlertsPage() {
   const s = useSettings();
   const list = useActiveList();
-  const perm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+  const [perm, setPerm] = useState<string>(() => (typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'));
   const firstSymbol = list.items.find((i) => !isSection(i)) ?? 'AAPL';
   return (
     <div className="flex h-full flex-col">
@@ -26,14 +27,18 @@ export default function AlertsPage() {
         <div className="min-h-0 flex-1">
           <AlertsPanel hideHeader />
         </div>
-        <div className="pb-safe shrink-0 border-t border-line bg-panel2/40 px-3 py-1.5">
+        <div className="shrink-0 border-t border-line bg-panel2/40 px-3 py-1.5">
           <div className="grid grid-cols-2 gap-x-6">
             <Toggle
               label="Notifications"
               checked={s.notifications}
               onChange={(v) => {
                 s.set({ notifications: v });
-                if (v && perm === 'default') Notification.requestPermission();
+                if (v && perm === 'default' && typeof Notification !== 'undefined') {
+                  Notification.requestPermission()
+                    .then((r) => setPerm(r))
+                    .catch(() => {});
+                }
               }}
             />
             <Toggle

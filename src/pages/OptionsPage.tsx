@@ -33,7 +33,8 @@ const TABS: { id: Tab; label: string }[] = [
 export default function OptionsPage() {
   const params = useParams();
   if (!params.symbol) return <Navigate to={`/options/${encodeURIComponent(localStorage.getItem(LAST_KEY) ?? 'SPY')}`} replace />;
-  return <OptionsFor symbol={decodeURIComponent(params.symbol).toUpperCase()} />;
+  const sym = decodeURIComponent(params.symbol).toUpperCase();
+  return <OptionsFor key={sym} symbol={sym} />;
 }
 
 function OptionsFor({ symbol }: { symbol: string }) {

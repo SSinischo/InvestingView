@@ -1,13 +1,52 @@
 import { useState } from 'react';
-import { Cloud, Download, LogOut, RefreshCw, Upload } from 'lucide-react';
+import { Cloud, Download, LogOut, Plus, RefreshCw, Upload, X } from 'lucide-react';
 import { accountIdKind, minPasswordLength, useAuth } from '../store/sync';
-import { useSettings, type Theme } from '../store/settings';
+import {
+  cleanMobileTabs,
+  DEFAULT_MARKET_STRIP,
+  DEFAULT_MOBILE_TABS,
+  MOBILE_TAB_IDS,
+  useSettings,
+  type MobileTabId,
+  type Theme,
+  type UiDensity,
+  type UiScale,
+} from '../store/settings';
 import { Toggle, toast, confirmDialog } from '../components/ui';
-import { downloadFile, timeAgo } from '../lib/format';
+import { displaySymbol, downloadFile, timeAgo } from '../lib/format';
 import { PageHeader } from '../components/PageHeader';
 import { DataSources } from '../components/DataSources';
 import { WatchlistDisplayOptions, resetWatchlistDisplay } from '../components/watchlistDisplay';
 import { VolumeBarOptions } from '../components/chart/VolumeBarOptions';
+import { openSymbolSearch } from '../components/SymbolSearch';
+
+const TAB_LABELS: Record<MobileTabId, string> = {
+  '/': 'Watchlist',
+  '/markets': 'Markets',
+  '/chart': 'Chart',
+  '/screener': 'Screener',
+  '/options': 'Options',
+  '/portfolio': 'Paper',
+  '/alerts': 'Alerts',
+  '/heatmap': 'Heatmap',
+  '/news': 'News',
+  '/calendar': 'Calendar',
+};
+
+const COLOR_PRESETS: { label: string; up: string; down: string }[] = [
+  { label: 'Classic', up: '#089981', down: '#f23645' },
+  { label: 'Colorblind', up: '#2962ff', down: '#ff9800' },
+  { label: 'Red up', up: '#f23645', down: '#089981' },
+];
+
+const ACCENT_PRESETS: [string, string][] = [
+  ['Blue', '#2962ff'],
+  ['Indigo', '#6366f1'],
+  ['Emerald', '#10b981'],
+  ['Amber', '#f59e0b'],
+  ['Rose', '#f43f5e'],
+  ['Violet', '#8b5cf6'],
+];
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -120,17 +159,40 @@ export default function SettingsPage() {
     const data: Record<string, unknown> = {};
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i)!;
-      if (k.startsWith('sv-') && k !== 'sv-token') data[k] = localStorage.getItem(k);
+      if (!k.startsWith('sv-') || k === 'sv-token') continue;
+      if (k === 'sv-feeds') {
+        // Strip device-local API keys from backup exports.
+        try {
+          const parsed = JSON.parse(localStorage.getItem(k) || '{}');
+          if (parsed?.state) parsed.state.finnhubKey = '';
+          data[k] = JSON.stringify(parsed);
+        } catch {
+          /* ignore */
+        }
+        continue;
+      }
+      data[k] = localStorage.getItem(k);
     }
     downloadFile(`stonksview-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data, null, 2), 'application/json');
   };
   const importAll = (file: File) =>
     file.text().then(async (t) => {
-      const data = JSON.parse(t) as Record<string, string>;
+      let data: Record<string, string>;
+      try {
+        data = JSON.parse(t) as Record<string, string>;
+        if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid backup format');
+      } catch {
+        toast('Import failed', 'Could not parse backup JSON file.', 'error');
+        return;
+      }
       if (!(await confirmDialog('Replace all local StonksView data with this backup?'))) return;
-      for (const [k, v] of Object.entries(data)) if (k.startsWith('sv-')) localStorage.setItem(k, v);
+      for (const [k, v] of Object.entries(data)) {
+        if (k.startsWith('sv-') && k !== 'sv-token' && typeof v === 'string') localStorage.setItem(k, v);
+      }
       location.reload();
     });
+  const mobileTabs = cleanMobileTabs(s.mobileTabs);
+  const stripSymbols = s.marketStripSymbols?.length ? s.marketStripSymbols : DEFAULT_MARKET_STRIP;
   return (
     <div className="flex h-full flex-col">
       <PageHeader title="Settings" back />
@@ -145,17 +207,169 @@ export default function SettingsPage() {
               </button>
             ))}
           </div>
-          <div className="flex items-center justify-between py-1.5">
-            <span>Up / down colors</span>
-            <span className="flex items-center gap-2">
-              <input type="color" value={s.upColor} onChange={(e) => s.set({ upColor: e.target.value })} />
-              <input type="color" value={s.downColor} onChange={(e) => s.set({ downColor: e.target.value })} />
-              <button className="text-xs text-accent" onClick={() => s.set({ upColor: '#089981', downColor: '#f23645' })}>
-                Reset
-              </button>
+          <Toggle label="OLED pure black (dark theme)" checked={s.oledBlack} onChange={(v) => s.set({ oledBlack: v })} />
+          <div className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+            <span>Accent color</span>
+            <span className="flex items-center gap-1.5">
+              {ACCENT_PRESETS.map(([name, hex]) => (
+                <button
+                  key={hex}
+                  title={name}
+                  className={`h-5 w-5 rounded-full border-2 ${s.accentColor.toLowerCase() === hex ? 'border-fg scale-110' : 'border-transparent'}`}
+                  style={{ background: hex }}
+                  onClick={() => s.set({ accentColor: hex })}
+                />
+              ))}
+              <input type="color" value={s.accentColor} onChange={(e) => s.set({ accentColor: e.target.value })} />
             </span>
           </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+            <span>Up / down colors</span>
+            <span className="flex flex-wrap items-center gap-1.5">
+              {COLOR_PRESETS.map((p) => (
+                <button
+                  key={p.label}
+                  className={`chip h-6 px-2 text-[11px] ${s.upColor.toLowerCase() === p.up && s.downColor.toLowerCase() === p.down ? 'active' : ''}`}
+                  onClick={() => s.set({ upColor: p.up, downColor: p.down })}
+                >
+                  {p.label}
+                </button>
+              ))}
+              <input type="color" value={s.upColor} onChange={(e) => s.set({ upColor: e.target.value })} />
+              <input type="color" value={s.downColor} onChange={(e) => s.set({ downColor: e.target.value })} />
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2 py-1.5">
+            <span>Text size</span>
+            <div className="flex gap-1">
+              {([['sm', 'Small'], ['md', 'Default'], ['lg', 'Large'], ['xl', 'XL']] as [UiScale, string][]).map(([id, label]) => (
+                <button key={id} className={`chip h-7 ${s.uiScale === id ? 'active' : ''}`} onClick={() => s.set({ uiScale: id })}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-2 py-1.5">
+            <span>UI density</span>
+            <div className="flex gap-1">
+              {([['normal', 'Default'], ['compact', 'Compact']] as [UiDensity, string][]).map(([id, label]) => (
+                <button key={id} className={`chip h-7 ${s.uiDensity === id ? 'active' : ''}`} onClick={() => s.set({ uiDensity: id })}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
           <Toggle label="Show company logos" checked={s.logoIcons} onChange={(v) => s.set({ logoIcons: v })} />
+          <Toggle label="Haptic feedback on touch gestures" checked={s.haptics} onChange={(v) => s.set({ haptics: v })} />
+        </Card>
+        <Card title="Mobile & layout">
+          <div className="py-1.5">
+            <div className="mb-1.5 flex items-center justify-between">
+              <div>
+                <div>Bottom tab bar (4 slots + Menu)</div>
+                <div className="text-xs text-muted">Pick which tabs appear along the bottom on phones</div>
+              </div>
+              <button className="text-xs text-accent" onClick={() => s.set({ mobileTabs: [...DEFAULT_MOBILE_TABS] })}>
+                Reset
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {mobileTabs.map((tabId, idx) => (
+                <label key={idx} className="block">
+                  <span className="text-[11px] text-muted">Tab {idx + 1}</span>
+                  <select
+                    className="input mt-0.5 h-8 w-full text-xs"
+                    value={tabId}
+                    onChange={(e) => {
+                      const nextId = e.target.value as MobileTabId;
+                      const next = [...mobileTabs];
+                      const swapIdx = next.indexOf(nextId);
+                      if (swapIdx >= 0) next[swapIdx] = tabId;
+                      next[idx] = nextId;
+                      s.set({ mobileTabs: next });
+                    }}
+                  >
+                    {MOBILE_TAB_IDS.map((id) => (
+                      <option key={id} value={id}>
+                        {TAB_LABELS[id]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </div>
+          </div>
+          <label className="flex items-center justify-between py-1.5">
+            <span>Mobile start screen</span>
+            <select className="input" value={s.mobileStartTab} onChange={(e) => s.set({ mobileStartTab: e.target.value as MobileTabId })}>
+              {MOBILE_TAB_IDS.map((id) => (
+                <option key={id} value={id}>
+                  {TAB_LABELS[id]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Toggle label="Hide bottom tabs on Supercharts (full-screen chart)" checked={s.hideTabsOnChart} onChange={(v) => s.set({ hideTabsOnChart: v })} />
+          <div className="flex items-center justify-between gap-3 py-1.5">
+            <div>
+              <div>Home-screen top clearance (iOS)</div>
+              <div className="text-xs text-muted">{s.standaloneTopGap === null ? 'Auto (14px)' : `${s.standaloneTopGap}px`} below status bar</div>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="range"
+                min={0}
+                max={28}
+                step={2}
+                value={s.standaloneTopGap ?? 14}
+                onChange={(e) => s.set({ standaloneTopGap: Number(e.target.value) })}
+                className="w-24 accent-[var(--sv-accent)]"
+              />
+              {s.standaloneTopGap !== null && (
+                <button className="text-xs text-accent" onClick={() => s.set({ standaloneTopGap: null })}>
+                  Auto
+                </button>
+              )}
+            </div>
+          </div>
+          <Toggle label="Show market index strip" checked={s.showMarketStrip} onChange={(v) => s.set({ showMarketStrip: v })} />
+          {s.showMarketStrip && (
+            <div className="pb-1 pt-1">
+              <div className="mb-1.5 flex items-center justify-between text-xs text-muted">
+                <span>Market strip symbols</span>
+                <button className="text-accent" onClick={() => s.set({ marketStripSymbols: [...DEFAULT_MARKET_STRIP] })}>
+                  Reset
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {stripSymbols.map((sym) => (
+                  <span key={sym} className="chip h-7 gap-1 pr-1.5">
+                    {displaySymbol(sym)}
+                    <button
+                      aria-label={`Remove ${sym}`}
+                      className="text-muted hover:text-fg"
+                      onClick={() => s.set({ marketStripSymbols: stripSymbols.filter((x) => x !== sym) })}
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+                <button
+                  className="chip h-7 text-accent"
+                  onClick={() =>
+                    openSymbolSearch({
+                      title: 'Add to market strip',
+                      onSelect: (sym) => {
+                        if (!stripSymbols.includes(sym)) s.set({ marketStripSymbols: [...stripSymbols, sym] });
+                      },
+                    })
+                  }
+                >
+                  <Plus size={12} /> Add
+                </button>
+              </div>
+            </div>
+          )}
         </Card>
         <section className="mb-3 overflow-hidden rounded-lg border border-line md:mb-4">
           <div className="flex items-center justify-between px-3 pt-3 md:px-4 md:pt-4">
@@ -175,6 +389,10 @@ export default function SettingsPage() {
           <Toggle label="Previous close line" checked={s.showPrevClose} onChange={(v) => s.set({ showPrevClose: v })} />
           <Toggle label="Dividend & split markers" checked={s.showDividends} onChange={(v) => s.set({ showDividends: v })} />
           <Toggle label="Candle borders" checked={s.candleBorders} onChange={(v) => s.set({ candleBorders: v })} />
+          <Toggle label="OHLC values in chart legend" checked={s.chartLegendOhlc} onChange={(v) => s.set({ chartLegendOhlc: v })} />
+          <Toggle label="Indicator values in chart legend" checked={s.chartLegendIndValues} onChange={(v) => s.set({ chartLegendIndValues: v })} />
+          <Toggle label="Indicator price-axis labels" checked={s.chartIndPriceLabels} onChange={(v) => s.set({ chartIndPriceLabels: v })} />
+          <Toggle label="Collapse indicator list by default on mobile" checked={s.chartMobileCollapseInds} onChange={(v) => s.set({ chartMobileCollapseInds: v })} />
           <details className="group border-y border-line py-1.5">
             <summary className="flex cursor-pointer list-none items-center justify-between py-1">
               <span>

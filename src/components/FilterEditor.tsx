@@ -48,8 +48,8 @@ export function FilterEditor({ def, anchor, value, onChange, onClose }: { def: F
             </div>
             <div className="mt-3 text-xs text-muted">Custom range {def.unit === '%' ? '(%)' : def.unit === '$' ? '($)' : ''}</div>
             <div className="mt-1 flex gap-2">
-              <input className="input w-full" placeholder="Min" inputMode="decimal" value={min} onChange={(e) => setMin(e.target.value)} />
-              <input className="input w-full" placeholder="Max" inputMode="decimal" value={max} onChange={(e) => setMax(e.target.value)} />
+              <input className="input w-full" placeholder="Min (e.g. -5, 300M)" inputMode="text" value={min} onChange={(e) => setMin(e.target.value)} />
+              <input className="input w-full" placeholder="Max (e.g. 2B)" inputMode="text" value={max} onChange={(e) => setMax(e.target.value)} />
             </div>
             <button
               className="btn-primary mt-2 w-full"
@@ -58,9 +58,12 @@ export function FilterEditor({ def, anchor, value, onChange, onClose }: { def: F
                   const m = /^([-\d.]+)\s*([kmbt])?$/i.exec(s.trim());
                   if (!m) return undefined;
                   const mult = { k: 1e3, m: 1e6, b: 1e9, t: 1e12 }[(m[2] ?? '').toLowerCase()] ?? 1;
-                  return Number(m[1]) * mult;
+                  const n = Number(m[1]) * mult;
+                  return Number.isFinite(n) ? n : undefined;
                 };
-                onChange({ min: parse(min), max: parse(max) });
+                const lo = parse(min);
+                const hi = parse(max);
+                onChange(lo === undefined && hi === undefined ? null : { min: lo, max: hi });
                 onClose();
               }}
             >

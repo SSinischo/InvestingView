@@ -2,19 +2,19 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import { fetchCalendar } from '../lib/api';
-import { useAsync } from '../hooks/common';
+import { useAsync, useIsMobile, useLocalState } from '../hooks/common';
 import { changeClass, fmtCompact, fmtNum, fmtPct, fmtPrice, isNum } from '../lib/format';
 import { SymbolLogo } from '../components/SymbolLogo';
 import { Tabs, Toggle, Empty } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
-import { useIsMobile } from '../hooks/common';
 import { useWatchlists, isSection } from '../store/watchlists';
 
 type Cal = 'earnings' | 'economic' | 'ipo' | 'splits';
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
+const localIso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 function weekStart(d: Date) {
-  const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const x = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
   x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7));
   return x;
 }
@@ -35,9 +35,18 @@ export default function CalendarPage() {
   const mobile = useIsMobile();
   const [cal, setCal] = useState<Cal>('earnings');
   const [week, setWeek] = useState(() => weekStart(new Date()));
-  const [day, setDay] = useState<string | null>(iso(new Date()));
-  const [mine, setMine] = useState(false);
-  const [country, setCountry] = useState<string>('US');
+  const [day, setDay] = useState<string | null>(() => localIso(new Date()));
+  const [mine, setMine] = useLocalState('sv-cal-mine', false);
+  const [country, setCountry] = useLocalState<string>('sv-cal-country', 'US');
+  const todayIso = localIso(new Date());
+  const shiftWeek = (deltaDays: number) => {
+    const nextWeek = new Date(week.getTime() + deltaDays * 86400000);
+    setWeek(nextWeek);
+    if (day !== null) {
+      const shifted = new Date(Date.parse(day + 'T00:00:00Z') + deltaDays * 86400000);
+      setDay(iso(shifted));
+    }
+  };
   const lists = useWatchlists((s) => s.lists);
   const watch = useMemo(() => new Set(lists.flatMap((l) => l.items.filter((i) => !isSection(i)))), [lists]);
   const days = Array.from({ length: 7 }, (_, i) => {
@@ -60,22 +69,31 @@ export default function CalendarPage() {
     300_000,
   );
 
-  const rows = useMemo(() => {
+  const filtered = useMemo(() => {
     let r = data.data?.rows ?? [];
-    if (day) r = r.filter((x) => String(x.startdatetime ?? '').slice(0, 10) === day || (cal === 'economic' && new Date(String(x.startdatetime)).toLocaleDateString('en-CA') === day));
     if (mine && (cal === 'earnings' || cal === 'splits' || cal === 'ipo')) r = r.filter((x) => watch.has(String(x.ticker)));
     if (cal === 'economic' && country !== 'ALL') r = r.filter((x) => x.country_code === country);
     return r;
-  }, [data.data, day, mine, watch, cal, country]);
+  }, [data.data, mine, watch, cal, country]);
+
+  const rowDate = (x: Record<string, unknown>) =>
+    cal === 'economic' ? new Date(String(x.startdatetime)).toLocaleDateString('en-CA') : String(x.startdatetime ?? '').slice(0, 10);
+
+  const rows = useMemo(() => {
+    if (!day) return filtered;
+    return filtered.filter((x) => rowDate(x) === day);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filtered, day, cal]);
 
   const counts = useMemo(() => {
     const m: Record<string, number> = {};
-    for (const x of data.data?.rows ?? []) {
-      const k = String(x.startdatetime ?? '').slice(0, 10);
+    for (const x of filtered) {
+      const k = rowDate(x);
       m[k] = (m[k] ?? 0) + 1;
     }
     return m;
-  }, [data.data]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filtered, cal]);
 
   return (
     <div className="flex h-full flex-col">
@@ -92,7 +110,7 @@ export default function CalendarPage() {
           ]}
         />
         <div className="flex items-center gap-1 px-1 py-1.5">
-          <button className="icon-btn" onClick={() => setWeek(new Date(week.getTime() - 7 * 86400000))}>
+          <button className="icon-btn" onClick={() => shiftWeek(-7)}>
             <ChevronLeft size={18} />
           </button>
           <div className="no-scrollbar flex flex-1 gap-1 overflow-x-auto">
@@ -102,7 +120,7 @@ export default function CalendarPage() {
             {days.map((d) => {
               const k = iso(d);
               return (
-                <button key={k} className={`chip flex-col !h-auto !px-2.5 py-0.5 ${day === k ? 'active' : ''} ${k === iso(new Date()) && day !== k ? 'border-accent/60' : ''}`} onClick={() => setDay(k)}>
+                <button key={k} className={`chip flex-col !h-auto !px-2.5 py-0.5 ${day === k ? 'active' : ''} ${k === todayIso && day !== k ? 'border-accent/60' : ''}`} onClick={() => setDay(k)}>
                   <span className="text-[10px] uppercase">{d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })}</span>
                   <span className="font-semibold">{d.getUTCDate()}</span>
                   {counts[k] ? <span className="text-[9px] text-muted">{counts[k]}</span> : null}
@@ -110,7 +128,7 @@ export default function CalendarPage() {
               );
             })}
           </div>
-          <button className="icon-btn" onClick={() => setWeek(new Date(week.getTime() + 7 * 86400000))}>
+          <button className="icon-btn" onClick={() => shiftWeek(7)}>
             <ChevronRight size={18} />
           </button>
         </div>
@@ -133,7 +151,18 @@ export default function CalendarPage() {
         </div>
       </PageHeader>
       <div className="min-h-0 flex-1 overflow-auto">
-        {!rows.length && !data.loading && <Empty>No events for this selection.</Empty>}
+        {data.error && !rows.length && !data.loading ? (
+          <Empty>
+            <div className="flex flex-col items-center gap-2">
+              <span>Could not load calendar: {data.error}</span>
+              <button className="btn-outline h-8 text-xs" onClick={data.refresh}>
+                Retry
+              </button>
+            </div>
+          </Empty>
+        ) : (
+          !rows.length && !data.loading && <Empty>No events for this selection.</Empty>
+        )}
         {cal === 'earnings' && mobile && (
           <div>
             {rows.map((r, i) => (

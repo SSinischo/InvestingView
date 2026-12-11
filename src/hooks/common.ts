@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
-const MOBILE_QUERY = '(max-width: 767px)';
+// Treat both narrow screens and landscape phones (coarse pointer with short viewport) as mobile so rotating a phone
+// never abruptly swaps Watchlist/MobileTabs for the desktop layout.
+const MOBILE_QUERY = '(max-width: 767px), (pointer: coarse) and (max-height: 500px)';
 
 export function useMediaQuery(query: string) {
   const [match, setMatch] = useState(() => typeof window !== 'undefined' && matchMedia(query).matches);
@@ -16,6 +18,10 @@ export function useMediaQuery(query: string) {
 
 export const useIsMobile = () => useMediaQuery(MOBILE_QUERY);
 
+export const isStandalone = () =>
+  typeof window !== 'undefined' &&
+  (matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true);
+
 export function useInterval(fn: () => void, ms: number | null) {
   useEffect(() => {
     if (ms === null) return;
@@ -24,9 +30,11 @@ export function useInterval(fn: () => void, ms: number | null) {
   }, [fn, ms]);
 }
 
-/** Simple async data hook with refresh interval. */
+/** Simple async data hook with refresh interval and manual refresh(). */
 export function useAsync<T>(fn: () => Promise<T>, deps: unknown[], refreshMs?: number) {
   const [state, setState] = useState<{ data?: T; error?: string; loading: boolean }>({ loading: true });
+  const [nonce, setNonce] = useState(0);
+  const refresh = useCallback(() => setNonce((n) => n + 1), []);
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -45,8 +53,8 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[], refreshMs?: n
       if (timer) clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-  return state;
+  }, [...deps, nonce]);
+  return { ...state, refresh };
 }
 
 export function useLocalState<T>(key: string, initial: T) {
@@ -59,7 +67,11 @@ export function useLocalState<T>(key: string, initial: T) {
     }
   });
   useEffect(() => {
-    localStorage.setItem(key, JSON.stringify(v));
+    try {
+      localStorage.setItem(key, JSON.stringify(v));
+    } catch {
+      /* storage unavailable or full */
+    }
   }, [key, v]);
   return [v, setV] as const;
 }
@@ -73,7 +85,10 @@ export function useKeyboardInset(active = true): { inset: number; height: number
   const [state, setState] = useState({ inset: 0, height: 0 });
   useEffect(() => {
     const vv = window.visualViewport;
-    if (!active || !vv) return;
+    if (!active || !vv) {
+      setState((s) => (s.inset === 0 && s.height === 0 ? s : { inset: 0, height: 0 }));
+      return;
+    }
     const update = () => {
       const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
       // Ignore small differences (browser toolbars collapsing); only a keyboard covers this much.

@@ -18,6 +18,8 @@ function EquityChart() {
   const history = usePaper((s) => s.equityHistory);
   const start = usePaper((s) => s.startingCash);
   const dark = resolvedDark(useSettings((s) => s.theme));
+  const upColor = useSettings((s) => s.upColor);
+  const downColor = useSettings((s) => s.downColor);
   useEffect(() => {
     if (!ref.current) return;
     const chart = createChart(ref.current, {
@@ -34,9 +36,10 @@ function EquityChart() {
     const data = [...pts].sort((a, b) => a[0] - b[0]).map(([t, v]) => ({ time: t as UTCTimestamp, value: v }));
     const last = data[data.length - 1]?.value ?? start;
     const up = last >= start;
+    const lineCol = up ? upColor : downColor;
     const s = chart.addSeries(AreaSeries, {
-      lineColor: up ? '#089981' : '#f23645',
-      topColor: up ? 'rgba(8,153,129,0.3)' : 'rgba(242,54,69,0.3)',
+      lineColor: lineCol,
+      topColor: `${lineCol}4d`,
       bottomColor: 'rgba(0,0,0,0)',
       lineWidth: 2,
       priceLineVisible: false,
@@ -45,7 +48,7 @@ function EquityChart() {
     s.createPriceLine({ price: start, color: '#787b86', lineStyle: 2, lineWidth: 1, axisLabelVisible: false, title: 'Start' });
     chart.timeScale().fitContent();
     return () => chart.remove();
-  }, [history, start, dark]);
+  }, [history, start, dark, upColor, downColor]);
   if (history.length < 2) return <div className="flex h-14 items-center justify-center text-xs text-muted">Your equity curve appears here after your first trades.</div>;
   return <div ref={ref} className="h-40 w-full md:h-48" />;
 }
@@ -108,7 +111,17 @@ export default function PortfolioPage() {
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
           <label className="flex items-center gap-1">
             Commission $
-            <input className="input h-7 w-16" type="number" min={0} step={0.01} value={paper.commission} onChange={(e) => paper.setConfig({ commission: Number(e.target.value) })} />
+            <input
+              className="input h-7 w-16"
+              type="number"
+              min={0}
+              step={0.01}
+              value={paper.commission}
+              onChange={(e) => {
+                const n = Number(e.target.value);
+                paper.setConfig({ commission: Number.isFinite(n) && n >= 0 ? n : 0 });
+              }}
+            />
           </label>
           <label className="flex items-center gap-1">
             Leverage
@@ -138,7 +151,16 @@ export default function PortfolioPage() {
             mobile ? (
               <div>
                 {positions.map((p) => (
-                  <PositionCard key={p.symbol} symbol={p.symbol} qty={p.qty} avg={p.avgPrice} onOpen={() => nav(`/symbol/${encodeURIComponent(p.symbol)}`)} onClose={() => paper.closePosition(p.symbol)} />
+                  <PositionCard
+                    key={p.symbol}
+                    symbol={p.symbol}
+                    qty={p.qty}
+                    avg={p.avgPrice}
+                    onOpen={() => nav(`/symbol/${encodeURIComponent(p.symbol)}`)}
+                    onClose={async () => {
+                      if (await confirmDialog(`Close ${fmtNum(Math.abs(p.qty), Math.abs(p.qty) % 1 ? 4 : 0)} ${displaySymbol(p.symbol)} at market?`)) paper.closePosition(p.symbol);
+                    }}
+                  />
                 ))}
               </div>
             ) : (
@@ -225,7 +247,7 @@ function PositionCard({ symbol, qty, avg, onOpen, onClose }: { symbol: string; q
   const q = useQuote(symbol);
   const last = q?.price ?? avg;
   const pnl = (last - avg) * qty * contractMultiplier(symbol);
-  const pct = ((last - avg) / avg) * 100 * Math.sign(qty);
+  const pct = avg ? ((last - avg) / avg) * 100 * Math.sign(qty) : 0;
   return (
     <div className="flex items-center gap-2.5 border-b border-line py-2">
       <button className="flex min-w-0 flex-1 items-center gap-2.5 text-left" onClick={onOpen}>
@@ -258,7 +280,7 @@ function PositionRow({ symbol, qty, avg, onOpen, onClose }: { symbol: string; qt
   const q = useQuote(symbol);
   const last = q?.price ?? avg;
   const pnl = (last - avg) * qty * contractMultiplier(symbol);
-  const pct = ((last - avg) / avg) * 100 * Math.sign(qty);
+  const pct = avg ? ((last - avg) / avg) * 100 * Math.sign(qty) : 0;
   return (
     <tr className="border-b border-line hover:bg-hover">
       <td className="py-2">

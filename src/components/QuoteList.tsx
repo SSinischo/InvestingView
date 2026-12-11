@@ -22,6 +22,7 @@ const QuoteRow = memo(function QuoteRow({ symbol, name, showVolume, showCap, spa
   const q = useQuote(symbol);
   const nav = useNavigate();
   const showSpark = useSettings((s) => s.showSparklines) && spark;
+  const flashOn = useSettings((s) => s.wlFlash);
   const ticker = displaySymbol(symbol);
   const label = name ?? symbolName(symbol);
   // Indices already display by name ("S&P 500"), so they keep it as the title and show the full name below.
@@ -41,7 +42,7 @@ const QuoteRow = memo(function QuoteRow({ symbol, name, showVolume, showCap, spa
       {showVolume && <span className="tabular hidden w-16 text-right text-xs text-muted sm:inline">{fmtCompact(q?.volume)}</span>}
       {showCap && <span className="tabular hidden w-16 text-right text-xs text-muted sm:inline">{fmtCompact(q?.marketCap)}</span>}
       <div className="w-[92px] text-right">
-        <div key={q?.tickAt} className={`tabular text-[13px] font-medium ${q?.tickAt && Date.now() - q.tickAt < 1000 ? (q.dir === 1 ? 'flash-up' : 'flash-down') : ''}`}>
+        <div key={q?.tickAt} className={`tabular text-[13px] font-medium ${flashOn && q?.tickAt && Date.now() - q.tickAt < 1000 ? (q.dir === 1 ? 'flash-up' : q.dir === -1 ? 'flash-down' : '') : ''}`}>
           {fmtPrice(q?.price, q?.priceHint)}
         </div>
         <div className={`tabular text-[12px] ${changeClass(q?.changePercent)}`}>{fmtPct(q?.changePercent)}</div>

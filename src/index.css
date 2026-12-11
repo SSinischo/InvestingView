@@ -29,6 +29,9 @@
   --sv-down: #f23645;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-top: env(safe-area-inset-top, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --sv-font-size: 14px;
   color-scheme: light;
 }
 
@@ -41,6 +44,14 @@
   --sv-text: #d1d4dc;
   --sv-muted: #868993;
   color-scheme: dark;
+}
+
+.dark.oled {
+  --sv-bg: #000000;
+  --sv-panel: #000000;
+  --sv-panel2: #101218;
+  --sv-hover: #1b1f29;
+  --sv-border: #1e222d;
 }
 
 /*
@@ -65,7 +76,7 @@ body {
   background: var(--sv-panel);
   color: var(--sv-text);
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: var(--sv-font-size, 14px);
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior: none;
@@ -76,21 +87,21 @@ body {
 }
 
 /*
- * Home-screen mode (see main.tsx): pin the shell to the full screen height, since iOS reports a viewport
+ * iOS home-screen mode (see main.tsx): pin the shell to the full screen height, since iOS reports a viewport
  * shorter than the screen there. iOS 27 also draws a frosted band under the status bar that reaches a little
  * past the safe-area inset and cannot be removed from the page, so push headers a bit further down to keep
- * them legible. Tune --standalone-top-gap if the band changes.
+ * them legible. Users can tune --standalone-top-gap in Settings -> Mobile & layout.
  */
-html.standalone {
+html.standalone-ios {
   --standalone-top-gap: 14px;
   --safe-top: calc(env(safe-area-inset-top, 0px) + var(--standalone-top-gap));
 }
-html.standalone,
-html.standalone body {
+html.standalone-ios,
+html.standalone-ios body {
   height: 100lvh;
   height: var(--app-h, 100lvh);
 }
-html.standalone body {
+html.standalone-ios body {
   bottom: auto;
 }
 
@@ -131,11 +142,20 @@ option {
   display: none;
 }
 
-.pb-safe {
+@utility pb-safe {
   padding-bottom: var(--safe-bottom);
 }
-.pt-safe {
+@utility pt-safe {
   padding-top: var(--safe-top);
+}
+@utility px-safe {
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
+}
+
+/* Optional compact density mode (off by default, toggleable in Settings). */
+html.ui-compact {
+  --spacing: 0.225rem;
 }
 
 @keyframes flash-up {

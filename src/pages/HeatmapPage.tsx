@@ -263,27 +263,39 @@ export default function HeatmapPage() {
             </div>
           );
         })}
-        {data.error && <div className="absolute inset-0 flex items-center justify-center text-sm text-white/70">{data.error}</div>}
+        {data.error && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-white/80">
+            <span>{data.error}</span>
+            <button className="btn-outline h-8 text-xs text-white" onClick={data.refresh}>
+              Retry
+            </button>
+          </div>
+        )}
       </div>
       {mobile && picked && (
-        <button className="flex shrink-0 items-center gap-2.5 border-t border-line bg-panel2 px-3 py-2 text-left" onClick={() => nav(`/symbol/${encodeURIComponent(picked.symbol)}`)}>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-baseline gap-1.5">
-              <span className="font-semibold">{displaySymbol(picked.symbol)}</span>
-              <span className="truncate text-xs text-muted">{picked.name}</span>
+        <div className="flex shrink-0 items-center gap-1 border-t border-line bg-panel2 px-2 py-2">
+          <button className="flex min-w-0 flex-1 items-center gap-2.5 px-1 text-left" onClick={() => nav(`/symbol/${encodeURIComponent(picked.symbol)}`)}>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline gap-1.5">
+                <span className="font-semibold">{displaySymbol(picked.symbol)}</span>
+                <span className="truncate text-xs text-muted">{picked.name}</span>
+              </div>
+              <div className="text-[11px] text-muted">
+                {picked.sector} · {source === 'etfs' ? 'Assets' : 'Mkt cap'} {fmtCompact(picked.marketCap)}
+              </div>
             </div>
-            <div className="text-[11px] text-muted">
-              {picked.sector} · {source === 'etfs' ? 'Assets' : 'Mkt cap'} {fmtCompact(picked.marketCap)}
+            <div className="tabular text-right leading-tight">
+              <div className="text-sm font-semibold">{fmtPrice(quotes[picked.symbol]?.price ?? picked.price)}</div>
+              <div className={`text-xs ${(metric(picked) ?? 0) >= 0 ? 'up' : 'down'}`}>{fmtPct(metric(picked))}</div>
             </div>
-          </div>
-          <div className="tabular text-right leading-tight">
-            <div className="text-sm font-semibold">{fmtPrice(quotes[picked.symbol]?.price ?? picked.price)}</div>
-            <div className={`text-xs ${(metric(picked) ?? 0) >= 0 ? 'up' : 'down'}`}>{fmtPct(metric(picked))}</div>
-          </div>
-          <span className="text-sm font-semibold text-accent">Open ›</span>
-        </button>
+            <span className="text-sm font-semibold text-accent">Open ›</span>
+          </button>
+          <button className="icon-btn h-8 w-8 shrink-0 text-muted" aria-label="Dismiss" onClick={() => setPicked(null)}>
+            ×
+          </button>
+        </div>
       )}
-      <div className="flex shrink-0 items-center justify-center gap-2 border-t border-line px-2 py-1.5 md:gap-3 md:px-3">
+      <div className="no-scrollbar flex shrink-0 items-center justify-start gap-2 overflow-x-auto border-t border-line px-2 py-1.5 md:justify-center md:gap-3 md:px-3">
         {breadth.total > 0 && (
           <div className="flex items-center gap-2 text-[11px]">
             <span className="tabular font-medium text-up">▲ {breadth.up}</span>

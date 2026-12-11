@@ -643,6 +643,7 @@ export default function ScreenerPage() {
       )}
       {editing && (
         <FilterEditor
+          key={editing.id}
           def={FIELDS.find((f) => f.id === editing.id)!}
           anchor={editing.el}
           value={filters[editing.id]}

@@ -40,7 +40,7 @@ import { openDynamicListDialog } from './DynamicListDialog';
 import { useSettings, type ExtFormat, type ExtLabel, type ExtMode, type NameDisplay, type WlColumnId } from '../store/settings';
 import { SymbolLogo } from './SymbolLogo';
 import { Sparkline } from './Sparkline';
-import { Menu, Modal, confirmDialog, promptText, useMenu, toast, type MenuItem } from './ui';
+import { Menu, Modal, confirmDialog, promptText, useMenu, toast, useToasts, type MenuItem } from './ui';
 import {
   COLUMNS,
   extColumn,
@@ -691,7 +691,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
             <div
               key={item + index}
               data-wl-index={index}
-              draggable={!page && !fixedSection(item)}
+              draggable={reorderable && !page && !fixedSection(item)}
               onDragStart={() => setDrag({ from: index, over: index })}
               onDragOver={(e) => {
                 e.preventDefault();
@@ -748,10 +748,20 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
                 onOpen(item);
               }}
               onMenu={(anchor) => rowMenu.show(anchor, { symbol: item, index })}
-              onRemove={() => wl.removeItem(index)}
-              onHandleDown={dyn && !dyn.pinned.includes(item) ? undefined : (e) => startHandleDrag(e, index)}
+              onRemove={() => {
+                wl.removeItem(index);
+                useToasts.getState().push(
+                  {
+                    title: `Removed ${displaySymbol(item)}`,
+                    body: 'Tap to undo',
+                    onClick: () => wl.addSymbol(item, list.id, index),
+                  },
+                  4500,
+                );
+              }}
+              onHandleDown={!reorderable || (dyn && !dyn.pinned.includes(item)) ? undefined : (e) => startHandleDrag(e, index)}
               onReorderStart={reorderable && !(dyn && !dyn.pinned.includes(item)) ? (row, y) => beginReorder(row, index, y, true) : undefined}
-              onDragStart={() => setDrag({ from: index, over: index })}
+              onDragStart={reorderable ? () => setDrag({ from: index, over: index }) : undefined}
               onDragOver={() => drag && drag.over !== index && setDrag({ ...drag, over: index })}
               onDrop={() => onDrop(index)}
               onDragEnd={() => setDrag(null)}
@@ -898,7 +908,7 @@ interface RowProps {
   onHandleDown?: (e: React.PointerEvent) => void;
   /** Start a swipe-right reorder of this row; absent when the list can't be reordered. */
   onReorderStart?: (row: HTMLElement, y: number) => Reorder | null;
-  onDragStart: () => void;
+  onDragStart?: () => void;
   onDragOver: () => void;
   onDrop: () => void;
   onDragEnd: () => void;
@@ -909,7 +919,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
   const setSettings = useSettings((s) => s.set);
   const v = p.view;
   const [swipe, setSwipe] = useState(0);
-  const touch = useRef<{ x: number; y: number; dx: number; locked?: 'h' | 'v'; timer?: ReturnType<typeof setTimeout>; long?: boolean; reorder?: Reorder | null } | null>(null);
+  const touch = useRef<{ x: number; y: number; dx: number; startSwipe: number; locked?: 'h' | 'v'; timer?: ReturnType<typeof setTimeout>; long?: boolean; reorder?: Reorder | null } | null>(null);
   const lastLongPress = useRef(0);
   const swipeEl = useRef<HTMLDivElement>(null);
   // React's touch listeners are passive, so a native one stops the list scrolling during a sideways swipe or a reorder.
@@ -933,8 +943,9 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
 
   const common = {
     'data-wl-index': p.index,
-    draggable: !p.page && !p.editing,
+    draggable: !p.page && !p.editing && !!p.onDragStart,
     onDragStart: (e: React.DragEvent) => {
+      if (!p.onDragStart) return;
       e.dataTransfer.effectAllowed = 'move';
       e.dataTransfer.setData('text/plain', p.symbol);
       p.onDragStart();
@@ -958,12 +969,12 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
     const t = e.touches[0];
     const x = t.clientX,
       y = t.clientY;
-    touch.current = { x, y, dx: 0 };
+    touch.current = { x, y, dx: 0, startSwipe: swipe };
     touch.current.timer = setTimeout(() => {
       if (touch.current && !touch.current.locked) {
         touch.current.long = true;
         lastLongPress.current = Date.now();
-        navigator.vibrate?.(10);
+        if (useSettings.getState().haptics) navigator.vibrate?.(10);
         p.onMenu({ x, y });
       }
     }, 500);
@@ -980,15 +991,16 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
       clearTimeout(s.timer);
     }
     if (s.locked === 'h') {
-      if (dx > 12 && swipe === 0 && p.onReorderStart) {
+      // Leave a 24px left-edge zone so iOS edge-back swipe still works naturally.
+      if (dx > 12 && s.startSwipe === 0 && s.x > 24 && p.onReorderStart) {
         const row = e.currentTarget.closest<HTMLElement>('[data-wl-index]');
         s.reorder = row && p.onReorderStart(row, t.clientY);
         if (s.reorder) {
-          navigator.vibrate?.(10);
+          if (useSettings.getState().haptics) navigator.vibrate?.(10);
           return;
         }
       }
-      s.dx = Math.min(0, Math.max(-140, dx + (swipe < 0 ? -88 : 0)));
+      s.dx = Math.min(0, Math.max(-140, dx + s.startSwipe));
       setSwipe(s.dx);
     }
   };

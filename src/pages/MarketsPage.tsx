@@ -69,7 +69,7 @@ const NAMES: Record<string, string> = {
 
 function Card({ id, title, children, right, className = '' }: { id?: string; title: string; children: ReactNode; right?: ReactNode; className?: string }) {
   return (
-    <section id={id} className={`scroll-mt-11 overflow-hidden border-line bg-panel md:scroll-mt-2 md:rounded-lg md:border ${className}`}>
+    <section id={id} className={`scroll-mt-[calc(var(--safe-top)+46px)] overflow-hidden border-line bg-panel md:scroll-mt-2 md:rounded-lg md:border ${className}`}>
       <div className="flex items-center justify-between px-3 pb-1 pt-3">
         <h2 className="text-[15px] font-semibold">{title}</h2>
         {right}
@@ -100,22 +100,39 @@ function Movers() {
           { id: 'trending', label: 'Trending' },
         ]}
       />
-      {data.data ? <QuoteList symbols={data.data} showVolume /> : <div className="h-64 animate-pulse" />}
+      {data.data ? (
+        <QuoteList symbols={data.data} showVolume />
+      ) : data.error ? (
+        <div className="flex flex-col items-center gap-2 py-8 text-sm text-muted">
+          <span>Could not load movers</span>
+          <button className="btn-outline h-7 text-xs" onClick={data.refresh}>
+            Retry
+          </button>
+        </div>
+      ) : (
+        <div className="h-64 animate-pulse" />
+      )}
     </Card>
   );
 }
 
+function localIso(d: Date) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 /** Today's biggest reporters (TradingView's markets overview shows the same widget). */
-function EarningsToday() {
+function EarningsToday({ onEmpty }: { onEmpty?: (empty: boolean) => void }) {
   const nav = useNavigate();
-  const today = new Date().toISOString().slice(0, 10);
-  const tomorrow = new Date(Date.now() + 86400_000).toISOString().slice(0, 10);
+  const today = localIso(new Date());
+  const tomorrow = localIso(new Date(Date.now() + 86400_000));
   const data = useAsync(() => fetchCalendar('earnings', today, tomorrow, 0, 100), [today], 600_000);
   const rows = (data.data?.rows ?? [])
     .filter((r) => String(r.startdatetime ?? '').slice(0, 10) === today && typeof r.ticker === 'string')
     .sort((a, b) => Number(b.intradaymarketcap ?? 0) - Number(a.intradaymarketcap ?? 0))
     .slice(0, 8);
-  if (!data.loading && !rows.length) return null;
+  const empty = !data.loading && !rows.length;
+  onEmpty?.(empty);
+  if (empty) return null;
   return (
     <Card id="mk-earnings" title="Earnings today" right={<button className="text-xs text-accent" onClick={() => nav('/calendar')}>Calendar →</button>}>
       {!rows.length && <div className="h-32 animate-pulse" />}
@@ -188,13 +205,15 @@ export default function MarketsPage() {
   const mobile = useIsMobile();
   const nav = useNavigate();
   const [region, setRegion] = useState<'us' | 'world'>('us');
+  const [noEarnings, setNoEarnings] = useState(false);
 
   const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const visibleSections = noEarnings ? SECTIONS.filter(([id]) => id !== 'mk-earnings') : SECTIONS;
   return (
     <div className="flex h-full">
       <div className="min-w-0 flex-1 overflow-y-auto overscroll-contain">
         {mobile && (
-          <div className="pt-safe flex items-center gap-2 px-3 pt-1">
+          <div className="flex items-center gap-2 px-3 pb-1 pt-[max(4px,var(--safe-top))]">
             <h1 className="text-xl font-bold">Markets</h1>
             <div className="flex-1" />
             <button className="icon-btn h-9 w-9" aria-label="Search symbols" onClick={() => openSymbolSearch({ onSelect: (s) => nav(`/symbol/${encodeURIComponent(s)}`) })}>
@@ -204,8 +223,8 @@ export default function MarketsPage() {
         )}
         <MarketStrip compact={mobile} />
         {mobile && (
-          <div className="no-scrollbar sticky top-0 z-10 flex gap-1.5 overflow-x-auto border-y border-line bg-panel/95 px-3 py-1.5 backdrop-blur">
-            {SECTIONS.map(([id, label]) => (
+          <div className="no-scrollbar sticky top-0 z-10 flex gap-1.5 overflow-x-auto border-y border-line bg-panel/95 px-3 pb-1.5 pt-[max(6px,var(--safe-top))] backdrop-blur">
+            {visibleSections.map(([id, label]) => (
               <button key={id} className="chip shrink-0" onClick={() => jump(id)}>
                 {label}
               </button>
@@ -230,7 +249,7 @@ export default function MarketsPage() {
             <QuoteList symbols={region === 'us' ? US_INDICES : WORLD} names={NAMES} />
           </Card>
           <Movers />
-          <EarningsToday />
+          <EarningsToday onEmpty={(e) => { if (e !== noEarnings) setTimeout(() => setNoEarnings(e), 0); }} />
           <SectorPerformance />
           <Card id="mk-futures" title="Futures & commodities">
             <QuoteList symbols={FUTURES} names={NAMES} />

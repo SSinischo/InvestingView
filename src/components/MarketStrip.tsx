@@ -3,8 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { useQuote } from '../lib/stream';
 import { changeClass, displaySymbol, fmtPct, fmtPrice } from '../lib/format';
 import { Sparkline } from './Sparkline';
+import { DEFAULT_MARKET_STRIP, useSettings } from '../store/settings';
 
-export const INDEX_STRIP = ['^GSPC', '^IXIC', '^DJI', '^RUT', '^VIX', 'ES=F', 'NQ=F', 'CL=F', 'GC=F', 'BTC-USD', '^TNX', 'EURUSD=X'];
+export const INDEX_STRIP = DEFAULT_MARKET_STRIP;
 const NAMES: Record<string, string> = {
   '^GSPC': 'S&P 500',
   '^IXIC': 'Nasdaq',
@@ -21,10 +22,14 @@ const NAMES: Record<string, string> = {
 };
 
 /** Horizontally scrolling cards for major markets (Yahoo Finance app style). */
-export function MarketStrip({ symbols = INDEX_STRIP, compact = false }: { symbols?: string[]; compact?: boolean }) {
+export function MarketStrip({ symbols, compact = false }: { symbols?: string[]; compact?: boolean }) {
+  const show = useSettings((s) => s.showMarketStrip);
+  const custom = useSettings((s) => s.marketStripSymbols);
+  if (!symbols && !show) return null;
+  const list = symbols ?? (custom?.length ? custom : INDEX_STRIP);
   return (
     <div className={`no-scrollbar flex gap-2 overflow-x-auto px-3 ${compact ? 'py-1.5' : 'py-2'}`}>
-      {symbols.map((s) => (
+      {list.map((s) => (
         <MarketCard key={s} symbol={s} compact={compact} />
       ))}
     </div>

@@ -1,9 +1,67 @@
 import { create } from 'zustand';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, X } from 'lucide-react';
 import { useIsMobile, useKeyboardInset } from '../hooks/common';
 import { uid } from '../lib/format';
+
+// Track open overlays in a stack so pressing Escape only dismisses the topmost modal/popover.
+const escapeStack: (() => void)[] = [];
+let escapeListening = false;
+function handleGlobalEscape(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !escapeStack.length) return;
+  const top = escapeStack[escapeStack.length - 1];
+  e.preventDefault();
+  top();
+}
+function useEscapeLayer(active: boolean, onClose: () => void) {
+  const fnRef = useRef(onClose);
+  fnRef.current = onClose;
+  useEffect(() => {
+    if (!active) return;
+    if (!escapeListening && typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleGlobalEscape);
+      escapeListening = true;
+    }
+    const handler = () => fnRef.current();
+    escapeStack.push(handler);
+    return () => {
+      const idx = escapeStack.lastIndexOf(handler);
+      if (idx >= 0) escapeStack.splice(idx, 1);
+    };
+  }, [active]);
+}
+
+/** Drag-down-to-dismiss touch handlers for mobile bottom-sheet handle bars. */
+function useSheetDragDismiss(onClose: () => void) {
+  const startY = useRef<number | null>(null);
+  const [dy, setDy] = useState(0);
+  return {
+    dy,
+    handleProps: {
+      onTouchStart: (e: React.TouchEvent) => {
+        if (e.touches.length !== 1) return;
+        startY.current = e.touches[0].clientY;
+        setDy(0);
+      },
+      onTouchMove: (e: React.TouchEvent) => {
+        if (startY.current === null) return;
+        const delta = Math.max(0, e.touches[0].clientY - startY.current);
+        setDy(delta);
+      },
+      onTouchEnd: () => {
+        if (startY.current === null) return;
+        startY.current = null;
+        if (dy > 72) onClose();
+        setDy(0);
+      },
+      onTouchCancel: () => {
+        startY.current = null;
+        setDy(0);
+      },
+    },
+  };
+}
 
 // ------------------------------------------------------------------ Modal / bottom sheet
 export function Modal({
@@ -27,12 +85,8 @@ export function Modal({
 }) {
   const mobile = useIsMobile();
   const kb = useKeyboardInset(open && mobile && sheet);
-  useEffect(() => {
-    if (!open) return;
-    const fn = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', fn);
-    return () => window.removeEventListener('keydown', fn);
-  }, [open, onClose]);
+  const drag = useSheetDragDismiss(onClose);
+  useEscapeLayer(open, onClose);
   if (!open) return null;
   const asSheet = mobile && sheet;
   return createPortal(
@@ -48,9 +102,20 @@ export function Modal({
             : `max-h-[85vh] w-full rounded-lg border border-line ${full ? 'h-[85vh]' : ''}`
         }`}
         // With the keyboard up, the sheet sits on top of it and fits in the space that's left.
-        style={asSheet ? (kb.inset ? { maxHeight: kb.height - 12, ...(full ? { height: kb.height - 12 } : {}), paddingBottom: 0 } : undefined) : { maxWidth: width }}
+        style={
+          asSheet
+            ? {
+                ...(kb.inset ? { maxHeight: kb.height - 12, ...(full ? { height: kb.height - 12 } : {}), paddingBottom: 0 } : {}),
+                ...(drag.dy ? { transform: `translateY(${drag.dy}px)`, transition: 'none' } : {}),
+              }
+            : { maxWidth: width }
+        }
       >
-        {asSheet && <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-line" />}
+        {asSheet && (
+          <div className="flex shrink-0 cursor-grab justify-center pb-1 pt-2 touch-none" {...drag.handleProps}>
+            <div className="h-1 w-10 rounded-full bg-line" />
+          </div>
+        )}
         {title !== undefined && (
           <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
             <div className="text-base font-semibold">{title}</div>
@@ -109,8 +174,10 @@ export function Popover({
   const mobile = useIsMobile();
   const asSheet = mobile && sheet;
   const kb = useKeyboardInset(open && asSheet);
+  const drag = useSheetDragDismiss(onClose);
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  useEscapeLayer(open, onClose);
   useLayoutEffect(() => {
     if (!open || asSheet || !anchor || !ref.current) return;
     const el = ref.current.getBoundingClientRect();
@@ -129,17 +196,12 @@ export function Popover({
     setPos({ left, top });
   }, [open, anchor, align, asSheet]);
   useEffect(() => {
-    if (!open) return;
+    if (!open || asSheet) return;
     const down = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node) && !(anchor instanceof HTMLElement && anchor.contains(e.target as Node))) onClose();
     };
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    if (!asSheet) window.addEventListener('pointerdown', down, true);
-    window.addEventListener('keydown', key);
-    return () => {
-      window.removeEventListener('pointerdown', down, true);
-      window.removeEventListener('keydown', key);
-    };
+    window.addEventListener('pointerdown', down, true);
+    return () => window.removeEventListener('pointerdown', down, true);
   }, [open, onClose, anchor, asSheet]);
   useEffect(() => {
     if (!open) setPos(null);
@@ -148,8 +210,15 @@ export function Popover({
   if (asSheet)
     return createPortal(
       <div className="fixed inset-0 z-[60] flex items-end bg-black/50" style={kb.inset ? { paddingBottom: kb.inset } : undefined} onClick={(e) => e.target === e.currentTarget && onClose()}>
-        <div ref={ref} style={kb.inset ? { maxHeight: kb.height - 12, paddingBottom: 0 } : undefined} className={`animate-slide-up pb-safe max-h-[82dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl bg-panel text-[15px] text-fg shadow-2xl [&>*]:!w-full ${className}`}>
-          <div className="sticky top-0 z-[1] bg-panel pb-1 pt-2">
+        <div
+          ref={ref}
+          style={{
+            ...(kb.inset ? { maxHeight: kb.height - 12, paddingBottom: 0 } : {}),
+            ...(drag.dy ? { transform: `translateY(${drag.dy}px)`, transition: 'none' } : {}),
+          }}
+          className={`animate-slide-up pb-safe max-h-[82dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl bg-panel text-[15px] text-fg shadow-2xl [&>*]:!w-full ${className}`}
+        >
+          <div className="sticky top-0 z-[1] bg-panel pb-1 pt-2 touch-none" {...drag.handleProps}>
             <div className="mx-auto h-1 w-10 rounded-full bg-line" />
             {title && <div className="truncate px-4 pt-2 text-[15px] font-semibold">{title}</div>}
           </div>
@@ -219,12 +288,13 @@ export function Menu(props: {
 /** Small helper to manage a menu's anchor state. */
 export function useMenu<T = undefined>() {
   const [state, setState] = useState<{ anchor: HTMLElement | { x: number; y: number }; data?: T } | null>(null);
-  const close = () => setState(null);
+  const close = useCallback(() => setState(null), []);
+  const show = useCallback((anchor: HTMLElement | { x: number; y: number }, data?: T) => setState({ anchor, data }), []);
   return {
     open: !!state,
     anchor: state?.anchor ?? null,
     data: state?.data,
-    show: (anchor: HTMLElement | { x: number; y: number }, data?: T) => setState({ anchor, data }),
+    show,
     close,
     onClose: close,
   };
@@ -339,10 +409,12 @@ interface PromptState {
 }
 const usePromptStore = create<PromptState>(() => ({ open: false, title: '', value: '' }));
 export function promptText(title: string, value = ''): Promise<string | null> {
+  usePromptStore.getState().resolve?.(null);
   return new Promise((resolve) => usePromptStore.setState({ open: true, title, value, resolve }));
 }
 const useConfirmStore = create<{ open: boolean; title: string; resolve?: (v: boolean) => void }>(() => ({ open: false, title: '' }));
 export function confirmDialog(title: string): Promise<boolean> {
+  useConfirmStore.getState().resolve?.(false);
   return new Promise((resolve) => useConfirmStore.setState({ open: true, title, resolve }));
 }
 

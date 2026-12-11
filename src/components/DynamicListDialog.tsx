@@ -372,6 +372,7 @@ function DynamicListDialog({ listId, seed, onClose }: { listId?: string; seed?: 
       />
       {editing && (
         <FilterEditor
+          key={editing.id}
           def={FIELDS.find((f) => f.id === editing.id)!}
           anchor={editing.el}
           value={spec.filters[editing.id]}

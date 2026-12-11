@@ -3,6 +3,34 @@ import { persist } from 'zustand/middleware';
 import { VOLUME_BAR_DEFAULTS, type VolumeBarSettings } from '../components/chart/volumeBars';
 
 export type Theme = 'dark' | 'light' | 'system';
+export type UiScale = 'sm' | 'md' | 'lg' | 'xl';
+export type UiDensity = 'normal' | 'compact';
+
+/** Routes available as customizable tabs in the mobile bottom bar (the 5th slot is always Menu). */
+export const MOBILE_TAB_IDS = [
+  '/',
+  '/markets',
+  '/chart',
+  '/screener',
+  '/options',
+  '/portfolio',
+  '/alerts',
+  '/heatmap',
+  '/news',
+  '/calendar',
+] as const;
+export type MobileTabId = (typeof MOBILE_TAB_IDS)[number];
+
+export const DEFAULT_MOBILE_TABS: MobileTabId[] = ['/', '/markets', '/chart', '/screener'];
+
+export function cleanMobileTabs(tabs: unknown): MobileTabId[] {
+  const known = new Set<string>(MOBILE_TAB_IDS);
+  const kept = (Array.isArray(tabs) ? tabs : []).filter((x, i, a): x is MobileTabId => known.has(x) && a.indexOf(x) === i);
+  if (kept.length >= 4) return kept.slice(0, 4);
+  return [...kept, ...DEFAULT_MOBILE_TABS.filter((x) => !kept.includes(x))].slice(0, 4);
+}
+
+export const DEFAULT_MARKET_STRIP = ['^GSPC', '^IXIC', '^DJI', '^RUT', '^VIX', 'ES=F', 'NQ=F', 'CL=F', 'GC=F', 'BTC-USD', '^TNX', 'EURUSD=X'];
 
 /** Data columns the watchlist can show, in the user's chosen order (desktop grid; extra stats on list rows). */
 export const WL_COLUMN_IDS = [
@@ -62,8 +90,31 @@ export type NameDisplay = 'both' | 'ticker' | 'name' | 'nameFirst';
 
 export interface SettingsState {
   theme: Theme;
+  /** Pure black (#000000) dark theme for OLED screens (off by default to preserve classic dark theme). */
+  oledBlack: boolean;
+  accentColor: string;
   upColor: string;
   downColor: string;
+  uiScale: UiScale;
+  uiDensity: UiDensity;
+  haptics: boolean;
+  /** Four customizable mobile bottom tabs (Menu is always 5th). */
+  mobileTabs: MobileTabId[];
+  /** Which tab `/` opens on mobile (Watchlist by default). */
+  mobileStartTab: MobileTabId;
+  /** Hide the mobile bottom tab bar on /chart for maximum vertical chart space (off by default). */
+  hideTabsOnChart: boolean;
+  /** Optional override (px) for the iOS standalone top status-bar clearance; null = auto (14px). */
+  standaloneTopGap: number | null;
+  /** Show the horizontally scrolling market strip on Watchlist & Markets. */
+  showMarketStrip: boolean;
+  /** Ordered symbols shown in the market strip. */
+  marketStripSymbols: string[];
+  /** Chart legend & mobile chart display preferences. */
+  chartLegendOhlc: boolean;
+  chartLegendIndValues: boolean;
+  chartMobileCollapseInds: boolean;
+  chartIndPriceLabels: boolean;
   timezone: string; // 'exchange' | 'local' | IANA name
   extendedHours: boolean;
   showSparklines: boolean;
@@ -151,8 +202,23 @@ export const useSettings = create<SettingsState>()(
   persist(
     (set) => ({
       theme: 'dark',
+      oledBlack: false,
+      accentColor: '#2962ff',
       upColor: '#089981',
       downColor: '#f23645',
+      uiScale: 'md',
+      uiDensity: 'normal',
+      haptics: true,
+      mobileTabs: [...DEFAULT_MOBILE_TABS],
+      mobileStartTab: '/',
+      hideTabsOnChart: false,
+      standaloneTopGap: null,
+      showMarketStrip: true,
+      marketStripSymbols: [...DEFAULT_MARKET_STRIP],
+      chartLegendOhlc: true,
+      chartLegendIndValues: true,
+      chartMobileCollapseInds: false,
+      chartIndPriceLabels: true,
       timezone: 'exchange',
       extendedHours: true,
       ...WATCHLIST_DISPLAY_DEFAULTS,

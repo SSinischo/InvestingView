@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Bell, Code2, Layers, CalendarDays, CandlestickChart, ChevronRight, LayoutGrid, List, Moon, Newspaper, Settings, StickyNote, Sun, Wallet, Globe2, SlidersHorizontal, UserRound } from 'lucide-react';
 import { resolvedDark, useSettings } from '../store/settings';
+import { isStandalone } from '../hooks/common';
 import { useAuth } from '../store/sync';
 import { useAlerts } from '../store/alerts';
 import { equityOf, usePaper } from '../store/paper';
@@ -171,7 +172,9 @@ export default function MorePage() {
             <StickyNote size={13} /> Add notes to any symbol from its overview; they show up here.
           </p>
         )}
-        <p className="mt-6 text-center text-xs text-muted">Tip: add StonksView to your home screen from the browser’s share menu for a full-screen app.</p>
+        {!isStandalone() && (
+          <p className="mt-6 text-center text-xs text-muted">Tip: add StonksView to your home screen from the browser’s share menu for a full-screen app.</p>
+        )}
       </div>
     </div>
   );

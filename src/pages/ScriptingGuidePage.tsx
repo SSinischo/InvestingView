@@ -133,7 +133,7 @@ export default function ScriptingGuidePage() {
           ))}
         </nav>
         <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
-          <article className="pb-safe mx-auto max-w-3xl px-4 py-4 text-[14.5px] leading-relaxed md:px-6">
+          <article className="mx-auto max-w-3xl px-4 py-4 text-[14.5px] leading-relaxed md:px-6">
             {blocks.map((b, i) => {
               switch (b.k) {
                 case 'h': {

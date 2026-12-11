@@ -17,7 +17,18 @@
       try {
         const s = JSON.parse(localStorage.getItem('sv-settings') || '{}').state || {};
         const dark = s.theme ? s.theme === 'dark' || (s.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches) : true;
-        document.documentElement.classList.toggle('dark', dark);
+        const r = document.documentElement;
+        r.classList.toggle('dark', dark);
+        r.classList.toggle('oled', !!(dark && s.oledBlack));
+        r.classList.toggle('ui-compact', s.uiDensity === 'compact');
+        if (s.upColor) r.style.setProperty('--sv-up', s.upColor);
+        if (s.downColor) r.style.setProperty('--sv-down', s.downColor);
+        if (s.accentColor) r.style.setProperty('--sv-accent', s.accentColor);
+        const scales = { sm: '13px', md: '14px', lg: '15px', xl: '16px' };
+        if (s.uiScale && scales[s.uiScale]) r.style.setProperty('--sv-font-size', scales[s.uiScale]);
+        if (typeof s.standaloneTopGap === 'number') r.style.setProperty('--standalone-top-gap', s.standaloneTopGap + 'px');
+        const tc = document.querySelector('meta[name=theme-color]');
+        if (tc) tc.setAttribute('content', dark ? (s.oledBlack ? '#000000' : '#131722') : '#ffffff');
       } catch {}
     </script>
   </head>
