@@ -14,6 +14,17 @@ const standalone =
   matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
 if (standalone) {
   document.documentElement.classList.add('standalone');
+  // WebKit bug 301994 (iOS 26.5+ / 27.x): in home-screen mode innerHeight, 100% and 100dvh come up about one
+  // status-bar height short of the screen, leaving a dead band under the tab bar. Size the shell to the full
+  // screen instead. screen.width/height are portrait values on iOS, so pick the one matching the orientation.
+  const fitShell = () => {
+    const landscape = matchMedia('(orientation: landscape)').matches;
+    const screenH = landscape ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+    document.documentElement.style.setProperty('--app-h', `${Math.max(innerHeight, screenH)}px`);
+  };
+  fitShell();
+  addEventListener('resize', fitShell);
+  addEventListener('orientationchange', () => setTimeout(fitShell, 300));
   // Safari ignores maximum-scale for pinch, so zooming the page would shift the whole app shell. In-app pinch
   // gestures (charts) are driven by touch events and are unaffected by cancelling Safari's gesture events.
   document.addEventListener('gesturestart', (e) => e.preventDefault());

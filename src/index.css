@@ -75,6 +75,25 @@ body {
   height: 100%;
 }
 
+/*
+ * Home-screen mode (see main.tsx): pin the shell to the full screen height, since iOS reports a viewport
+ * shorter than the screen there. iOS 27 also draws a frosted band under the status bar that reaches a little
+ * past the safe-area inset and cannot be removed from the page, so push headers a bit further down to keep
+ * them legible. Tune --standalone-top-gap if the band changes.
+ */
+html.standalone {
+  --standalone-top-gap: 14px;
+  --safe-top: calc(env(safe-area-inset-top, 0px) + var(--standalone-top-gap));
+}
+html.standalone,
+html.standalone body {
+  height: 100lvh;
+  height: var(--app-h, 100lvh);
+}
+html.standalone body {
+  bottom: auto;
+}
+
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--sv-border) transparent;
