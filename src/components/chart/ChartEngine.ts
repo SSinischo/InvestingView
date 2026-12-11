@@ -160,6 +160,8 @@ export class ChartEngine {
         horzLine: { color: theme.crosshair, labelBackgroundColor: theme.dark ? '#363a45' : '#131722', style: LineStyle.LargeDashed },
       },
       rightPriceScale: { borderColor: theme.border, scaleMargins: { top: 0.1, bottom: 0.12 } },
+      // Drag the price axis to zoom it vertically (mouse and touch); double-click/tap it to go back to auto.
+      handleScale: { axisPressedMouseMove: { time: true, price: true }, axisDoubleClickReset: { time: true, price: true }, mouseWheel: true, pinch: true },
       timeScale: { borderColor: theme.border, rightOffset: 8, barSpacing: 7, minBarSpacing: 0.3, timeVisible: true, secondsVisible: false, shiftVisibleRangeOnNewBar: true },
       localization: { timeFormatter: (t: number) => this.formatTime(t) },
       kineticScroll: { touch: true, mouse: false },
@@ -987,6 +989,31 @@ export class ChartEngine {
   }
   autoScale() {
     this.chart.priceScale('right').applyOptions({ autoScale: true });
+  }
+  /** False once the price axis has been dragged (or zoomed) by hand. */
+  isAutoScale() {
+    return this.chart.priceScale('right').options().autoScale;
+  }
+  timeAxisHeight() {
+    return this.chart.timeScale().height();
+  }
+  /** Scroll the time axis by a pixel distance (positive drags the chart right, toward older bars). */
+  panBy(dx: number) {
+    const ts = this.chart.timeScale();
+    const r = ts.getVisibleLogicalRange();
+    const w = ts.width();
+    if (!r || w <= 0 || r.to <= r.from) return;
+    // The barSpacing option isn't kept current while zooming, so work it out from what's on screen.
+    const d = (dx * (r.to - r.from)) / w;
+    this.chart.timeScale().setVisibleLogicalRange({ from: r.from - d, to: r.to - d });
+  }
+  /** Show `width` bars with the bar at time `anchorT` under pixel `x` of the plot area. */
+  zoomAt(anchorT: number, x: number, width: number) {
+    const plotW = this.chart.timeScale().width();
+    if (plotW <= 0) return;
+    const w = Math.max(5, Math.min(width, plotW / 0.3));
+    const from = this.timeToLogical(anchorT) - (x / plotW) * w;
+    this.chart.timeScale().setVisibleLogicalRange({ from, to: from + w });
   }
   screenshot(): HTMLCanvasElement {
     return this.chart.takeScreenshot();

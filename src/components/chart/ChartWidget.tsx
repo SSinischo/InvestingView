@@ -75,6 +75,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   const [panes, setPanes] = useState<{ top: number; height: number }[]>([]);
   const [activeInd, setActiveInd] = useState<string | null>(null);
   const [indCollapsed, setIndCollapsed] = useState(false);
+  const [manualScale, setManualScale] = useState(false);
   const ctxMenu = useMenu<{ price?: number; index: number | null }>();
   const quote = useQuote(chart.symbol);
   const data = useChartData(chart.symbol, chart.interval, settings.extendedHours);
@@ -338,6 +339,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
     const id = setInterval(() => {
       const p = engine.paneTops();
       setPanes((prev) => (JSON.stringify(prev) === JSON.stringify(p) ? prev : p));
+      setManualScale(!engine.isAutoScale());
     }, 300);
     return () => clearInterval(id);
   }, [engine]);
@@ -637,6 +639,19 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
             Click a bar to start replay from there
           </div>
         )}
+        {engine && manualScale && !props.showRangeBar && (
+          <button
+            className="absolute z-[3] rounded bg-panel2/90 px-1.5 py-0.5 text-[11px] font-semibold text-muted shadow hover:text-fg"
+            style={{ right: engine.priceScaleWidth() + 6, bottom: engine.timeAxisHeight() + 6 }}
+            title="Price axis was zoomed by hand: tap to fit prices again"
+            onClick={() => {
+              engine.autoScale();
+              setManualScale(false);
+            }}
+          >
+            Auto
+          </button>
+        )}
         {engine && !compact && (
           <button
             className="absolute bottom-9 right-[calc(var(--psw)+8px)] z-[3] hidden rounded bg-panel2/90 p-1 text-muted shadow hover:text-fg md:block"
@@ -690,10 +705,20 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
 });
 
 /**
- * Yahoo Finance-style touch reading for the symbol page: one finger shows the bar under it (the legend follows),
- * two fingers shade the span between them and show the change from the left point to the right one. Vertical
- * swipes still scroll the page; the chart itself doesn't pan or zoom here.
+ * Touch handling for the symbol page. A horizontal drag pans the chart (with a flick carrying on) and loads older
+ * history at the left edge; two fingers pinch to zoom; vertical swipes scroll the page. Touch and hold for a moment
+ * to read bars Yahoo Finance-style: the finger shows the bar under it (the legend follows), and a second finger
+ * then shades the span between them with the change from the left point to the right one. The price axis is left
+ * uncovered so it can be dragged to zoom vertically (double-tap it to go back to auto).
  */
+const HOLD_MS = 280;
+const MOVE_SLOP = 7;
+type Gesture =
+  | { kind: 'pending'; id: number; x0: number; y0: number; timer: ReturnType<typeof setTimeout> }
+  | { kind: 'pan'; id: number; lastX: number; lastT: number; v: number }
+  | { kind: 'pinch'; dist0: number; width0: number; anchorT: number }
+  | { kind: 'scrub' }
+  | { kind: 'page' };
 function ScrubLayer({
   engine,
   bars,
@@ -714,7 +739,12 @@ function ScrubLayer({
   onHover: (i: number | null) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  /** Scrub points (pointer id -> x): the finger(s) reading bars, or the hovering mouse. */
   const pts = useRef(new Map<number, number>());
+  /** Every touch pointer currently down, for panning and pinching. */
+  const touches = useRef(new Map<number, { x: number; y: number }>());
+  const gesture = useRef<Gesture | null>(null);
+  const kinetic = useRef(0);
   const [xs, setXs] = useState<number[]>([]);
   const idxAt = (x: number) => {
     const l = engine.xToLogical(x);
@@ -725,14 +755,77 @@ function ScrubLayer({
     setXs(v);
     onHover(v.length === 1 ? idxAt(v[0]) : null);
   };
-  const localX = (e: RPointerEvent) => {
+  const local = (e: RPointerEvent) => {
     const r = ref.current!.getBoundingClientRect();
-    return Math.max(0, Math.min(r.width - engine.priceScaleWidth() - 1, e.clientX - r.left));
+    return { x: Math.max(0, Math.min(r.width - 1, e.clientX - r.left)), y: e.clientY - r.top };
   };
-  const drop = (e: RPointerEvent) => {
+  const stopKinetic = () => {
+    cancelAnimationFrame(kinetic.current);
+    kinetic.current = 0;
+  };
+  // A flick keeps the chart gliding, slowing down like the chart page's kinetic scroll.
+  const glide = (v0: number) => {
+    let v = v0;
+    let prev = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(48, now - prev);
+      prev = now;
+      engine.panBy(v * dt);
+      v *= Math.pow(0.995, dt);
+      kinetic.current = Math.abs(v) > 0.02 ? requestAnimationFrame(step) : 0;
+    };
+    kinetic.current = requestAnimationFrame(step);
+  };
+  const startPinch = () => {
+    const [a, b] = [...touches.current.values()];
+    const r = engine.getVisibleLogicalRange();
+    const anchorT = engine.xToTime((a.x + b.x) / 2);
+    if (!r || anchorT === null) return (gesture.current = { kind: 'page' });
+    gesture.current = { kind: 'pinch', dist0: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), width0: r.to - r.from, anchorT };
+  };
+  const release = (e: RPointerEvent, cancelled: boolean) => {
+    touches.current.delete(e.pointerId);
     if (pts.current.delete(e.pointerId)) sync();
+    const g = gesture.current;
+    if (e.pointerType === 'mouse') {
+      if (g?.kind === 'pan') gesture.current = null;
+      return;
+    }
+    const left = touches.current.size;
+    switch (g?.kind) {
+      case 'pending':
+        clearTimeout(g.timer);
+        gesture.current = null;
+        break;
+      case 'pan':
+        if (g.id !== e.pointerId) break;
+        if (!cancelled && Math.abs(g.v) > 0.15 && e.timeStamp - g.lastT < 80) glide(g.v);
+        gesture.current = null;
+        break;
+      case 'pinch':
+        if (left === 1) {
+          // Lifting one finger of a pinch carries on as a pan with the other.
+          const [[id, p]] = [...touches.current.entries()];
+          gesture.current = { kind: 'pan', id, lastX: p.x, lastT: e.timeStamp, v: 0 };
+        } else if (!left) gesture.current = null;
+        break;
+      default:
+        if (!left) gesture.current = null;
+    }
   };
   useEffect(() => () => onHover(null), [onHover]);
+  useEffect(() => stopKinetic, []);
+  // Once the chart owns the gesture, stop the browser from scrolling the page underneath it.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fn = (e: TouchEvent) => {
+      const k = gesture.current?.kind;
+      if (k === 'pan' || k === 'pinch' || k === 'scrub') e.preventDefault();
+    };
+    el.addEventListener('touchmove', fn, { passive: false });
+    return () => el.removeEventListener('touchmove', fn);
+  }, []);
 
   const idx = [...new Set(xs.map(idxAt).filter((i): i is number => i !== null))].sort((a, b) => a - b);
   const h = engine.mainPaneHeight();
@@ -748,22 +841,95 @@ function ScrubLayer({
     <>
       <div
         ref={ref}
-        className="absolute inset-0 z-[2] select-none"
-        style={{ touchAction: 'pan-y', WebkitTouchCallout: 'none' }}
+        className="absolute left-0 top-0 z-[2] select-none"
+        style={{ right: engine.priceScaleWidth(), bottom: engine.timeAxisHeight(), touchAction: 'pan-y', WebkitTouchCallout: 'none' }}
         onPointerDown={(e) => {
           if (e.pointerType === 'mouse' && e.button !== 0) return;
+          stopKinetic();
           e.currentTarget.setPointerCapture(e.pointerId);
-          pts.current.set(e.pointerId, localX(e));
-          sync();
+          const p = local(e);
+          if (e.pointerType === 'mouse') {
+            // Mouse: hovering reads bars, dragging pans.
+            pts.current.clear();
+            sync();
+            gesture.current = { kind: 'pan', id: e.pointerId, lastX: p.x, lastT: e.timeStamp, v: 0 };
+            return;
+          }
+          touches.current.set(e.pointerId, p);
+          const g = gesture.current;
+          if (touches.current.size === 1) {
+            const id = e.pointerId;
+            const timer = setTimeout(() => {
+              if (gesture.current?.kind !== 'pending' || gesture.current.id !== id) return;
+              gesture.current = { kind: 'scrub' };
+              pts.current.set(id, touches.current.get(id)?.x ?? p.x);
+              sync();
+            }, HOLD_MS);
+            gesture.current = { kind: 'pending', id, x0: p.x, y0: p.y, timer };
+          } else if (touches.current.size === 2) {
+            if (g?.kind === 'scrub') {
+              pts.current.set(e.pointerId, p.x);
+              sync();
+            } else if (g?.kind !== 'page') {
+              if (g?.kind === 'pending') clearTimeout(g.timer);
+              startPinch();
+            }
+          }
         }}
         onPointerMove={(e) => {
-          if (!pts.current.has(e.pointerId) && e.pointerType !== 'mouse') return;
-          pts.current.set(e.pointerId, localX(e));
-          sync();
+          const p = local(e);
+          const g = gesture.current;
+          if (e.pointerType === 'mouse' && g?.kind !== 'pan') {
+            pts.current.set(e.pointerId, p.x);
+            sync();
+            return;
+          }
+          if (e.pointerType !== 'mouse') {
+            if (!touches.current.has(e.pointerId)) return;
+            touches.current.set(e.pointerId, p);
+          }
+          switch (g?.kind) {
+            case 'pending': {
+              const dx = p.x - g.x0,
+                dy = p.y - g.y0;
+              if (Math.hypot(dx, dy) < MOVE_SLOP) return;
+              clearTimeout(g.timer);
+              if (Math.abs(dy) > Math.abs(dx)) gesture.current = { kind: 'page' };
+              else {
+                engine.panBy(dx);
+                gesture.current = { kind: 'pan', id: g.id, lastX: p.x, lastT: e.timeStamp, v: 0 };
+              }
+              return;
+            }
+            case 'pan': {
+              if (e.pointerId !== g.id) return;
+              const dx = p.x - g.lastX,
+                dt = e.timeStamp - g.lastT;
+              engine.panBy(dx);
+              if (dt > 0) g.v = 0.7 * (dx / dt) + 0.3 * g.v;
+              g.lastX = p.x;
+              g.lastT = e.timeStamp;
+              return;
+            }
+            case 'pinch': {
+              const [a, b] = [...touches.current.values()];
+              if (!b) return;
+              const dist = Math.max(10, Math.hypot(a.x - b.x, a.y - b.y));
+              engine.zoomAt(g.anchorT, (a.x + b.x) / 2, (g.width0 * g.dist0) / dist);
+              return;
+            }
+            case 'scrub':
+              if (pts.current.has(e.pointerId)) {
+                pts.current.set(e.pointerId, p.x);
+                sync();
+              }
+          }
         }}
-        onPointerUp={(e) => e.pointerType !== 'mouse' && drop(e)}
-        onPointerCancel={drop}
-        onPointerLeave={(e) => e.pointerType === 'mouse' && drop(e)}
+        onPointerUp={(e) => release(e, false)}
+        onPointerCancel={(e) => release(e, true)}
+        onPointerLeave={(e) => {
+          if (e.pointerType === 'mouse' && gesture.current?.kind !== 'pan' && pts.current.delete(e.pointerId)) sync();
+        }}
       />
       {points.length > 0 && (
         <div className="pointer-events-none absolute inset-0 z-[4]">
