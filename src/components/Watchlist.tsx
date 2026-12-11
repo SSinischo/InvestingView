@@ -749,8 +749,8 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
               }}
               onMenu={(anchor) => rowMenu.show(anchor, { symbol: item, index })}
               onRemove={() => wl.removeItem(index)}
-              onHandleDown={(e) => startHandleDrag(e, index)}
-              onReorderStart={reorderable ? (row, y) => beginReorder(row, index, y, true) : undefined}
+              onHandleDown={dyn && !dyn.pinned.includes(item) ? undefined : (e) => startHandleDrag(e, index)}
+              onReorderStart={reorderable && !(dyn && !dyn.pinned.includes(item)) ? (row, y) => beginReorder(row, index, y, true) : undefined}
               onDragStart={() => setDrag({ from: index, over: index })}
               onDragOver={() => drag && drag.over !== index && setDrag({ ...drag, over: index })}
               onDrop={() => onDrop(index)}
@@ -894,7 +894,8 @@ interface RowProps {
   onClick: () => void;
   onMenu: (anchor: HTMLElement | { x: number; y: number }) => void;
   onRemove: () => void;
-  onHandleDown: (e: React.PointerEvent) => void;
+  /** Absent for rows that can't be moved (a dynamic list's matches follow the screen's order). */
+  onHandleDown?: (e: React.PointerEvent) => void;
   /** Start a swipe-right reorder of this row; absent when the list can't be reordered. */
   onReorderStart?: (row: HTMLElement, y: number) => Reorder | null;
   onDragStart: () => void;
@@ -1130,11 +1131,11 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
                 <ExtValue e={extInline} format={v.ext.format} label={v.ext.label} hint={hint} layout="inline" className={`max-w-[160px] px-1 ${v.compact ? 'text-[10px] leading-tight' : 'text-[11px]'}`} />
               )}
             </div>
-          ) : (
+          ) : p.onHandleDown ? (
             <span className="touch-none p-2 text-muted" onPointerDown={p.onHandleDown} onClick={(e) => e.stopPropagation()}>
               <GripVertical size={20} />
             </span>
-          )}
+          ) : null}
         </div>
       </div>
     );

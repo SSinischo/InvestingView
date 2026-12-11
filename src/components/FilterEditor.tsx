@@ -4,11 +4,17 @@ import { isNum } from '../lib/format';
 import type { FieldDef } from '../lib/screenerFields';
 import type { FilterVal, RangeVal } from '../store/screens';
 
+/** 300000000 → "300M": the range inputs read K, M, B and T suffixes back. */
+function short(v: number): string {
+  for (const [d, u] of [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as const) if (Math.abs(v) >= d && Number.isInteger((v / d) * 100)) return `${+(v / d).toFixed(2)}${u}`;
+  return String(v);
+}
+
 /** Popover for one screener filter: preset chips and a custom range, or checkboxes for a multi-select field. */
 export function FilterEditor({ def, anchor, value, onChange, onClose }: { def: FieldDef; anchor: HTMLElement; value: FilterVal | undefined; onChange: (v: FilterVal | null) => void; onClose: () => void }) {
   const range = (value && !Array.isArray(value) ? value : {}) as RangeVal;
-  const [min, setMin] = useState(isNum(range.min) ? String(range.min) : '');
-  const [max, setMax] = useState(isNum(range.max) ? String(range.max) : '');
+  const [min, setMin] = useState(isNum(range.min) ? short(range.min) : '');
+  const [max, setMax] = useState(isNum(range.max) ? short(range.max) : '');
   const multi = Array.isArray(value) ? value : [];
   return (
     <Popover anchor={anchor} open onClose={onClose} title={def.label}>
@@ -32,8 +38,8 @@ export function FilterEditor({ def, anchor, value, onChange, onClose }: { def: F
                   className={`chip ${range.min === p.min && range.max === p.max ? 'active' : ''}`}
                   onClick={() => {
                     onChange({ min: p.min, max: p.max });
-                    setMin(p.min !== undefined ? String(p.min) : '');
-                    setMax(p.max !== undefined ? String(p.max) : '');
+                    setMin(p.min !== undefined ? short(p.min) : '');
+                    setMax(p.max !== undefined ? short(p.max) : '');
                   }}
                 >
                   {p.label}
