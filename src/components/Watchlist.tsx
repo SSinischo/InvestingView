@@ -68,7 +68,7 @@ interface RowView {
   colorPrice: boolean;
   badgeStyle: 'badge' | 'text';
   badge: 'change' | 'percent' | 'marketCap';
-  spark: { range: string; width: number; height: number; fill: boolean; baseline: boolean } | null;
+  spark: { range: string; width: number; height: number; fill: boolean; baseline: boolean; maxMove: number } | null;
   compact: boolean;
   grid?: CSSProperties;
 }
@@ -163,7 +163,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
       colorPrice: settings.wlColorPrice,
       badgeStyle: settings.wlBadgeStyle,
       badge: settings.watchlistDisplay,
-      spark: settings.showSparklines ? { range: settings.sparkRange, width: spark.width, height: spark.height, fill: settings.sparkStyle !== 'line', baseline: settings.sparkBaseline } : null,
+      spark: settings.showSparklines ? { range: settings.sparkRange, width: spark.width, height: spark.height, fill: settings.sparkStyle !== 'line', baseline: settings.sparkBaseline, maxMove: settings.sparkMaxMove } : null,
       compact: compactRows,
       grid: grid?.style,
     };
@@ -180,6 +180,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
     settings.sparkRange,
     settings.sparkStyle,
     settings.sparkBaseline,
+    settings.sparkMaxMove,
     settings.wlLogos,
     settings.wlFlash,
     settings.wlColorPrice,
@@ -938,6 +939,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
       height={v.spark.height}
       fill={v.spark.fill}
       baseline={v.spark.baseline}
+      maxMove={v.spark.maxMove}
       livePrice={v.spark.range === '1d' ? q?.price : undefined}
       className="shrink-0"
     />
@@ -991,6 +993,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
                 height={v.spark.height}
                 fill={v.spark.fill}
                 baseline={v.spark.baseline}
+                maxMove={v.spark.maxMove}
                 livePrice={v.spark.range === '1d' ? q?.price : undefined}
                 className="block !w-full"
               />

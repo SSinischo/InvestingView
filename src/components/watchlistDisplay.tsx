@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, Moon, Sunrise } from 'lucide-react';
 import type { LiveQuote } from '../lib/stream';
 import { changeClass, fmtChange, fmtCompact, fmtDate, fmtNum, fmtPct, fmtPrice, isNum, priceDecimals } from '../lib/format';
@@ -24,14 +24,16 @@ export const SPARK_HEIGHTS: Record<SparkSize, { page: number; sidebar: number }>
   md: { page: 30, sidebar: 22 },
   lg: { page: 42, sidebar: 32 },
   xl: { page: 56, sidebar: 44 },
+  xxl: { page: 72, sidebar: 56 },
 };
 export const SPARK_WIDTHS: Record<SparkSize, { page: number; sidebar: number }> = {
   sm: { page: 44, sidebar: 36 },
   md: { page: 64, sidebar: 56 },
   lg: { page: 88, sidebar: 76 },
   xl: { page: 120, sidebar: 100 },
+  xxl: { page: 168, sidebar: 140 },
 };
-const SIZE_LABEL: Record<SparkSize, string> = { sm: 'S', md: 'M', lg: 'L', xl: 'XL' };
+const SIZE_LABEL: Record<SparkSize, string> = { sm: 'S', md: 'M', lg: 'L', xl: 'XL', xxl: 'XXL' };
 
 export function sparkSize(s: Pick<SettingsState, 'sparkWidth' | 'sparkHeight'>, page: boolean) {
   const k = page ? 'page' : 'sidebar';
@@ -272,6 +274,33 @@ function Seg<T extends string>({ value, options, onChange }: { value: T; options
   );
 }
 
+/** Custom fixed-scale percentage; commits on blur or Enter, empty or 0 means Auto. */
+function SparkMoveInput({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  const [text, setText] = useState(value > 0 ? String(value) : '');
+  useEffect(() => setText(value > 0 ? String(value) : ''), [value]);
+  const commit = () => {
+    const n = Number(text);
+    const v = Number.isFinite(n) && n > 0 ? Math.min(100, Math.round(n * 100) / 100) : 0;
+    if (v !== value) onChange(v);
+    else setText(v > 0 ? String(v) : '');
+  };
+  return (
+    <span className="flex items-center gap-0.5 text-xs text-muted">
+      <input
+        className="input w-14 !px-1.5 !py-0.5 text-right text-sm"
+        inputMode="decimal"
+        placeholder="Custom"
+        aria-label="Custom scale in percent"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
+      />
+      %
+    </span>
+  );
+}
+
 function Row({ label, hint, children, disabled }: { label: ReactNode; hint?: ReactNode; children: ReactNode; disabled?: boolean }) {
   return (
     <div className={`flex items-center justify-between gap-3 py-1.5 ${disabled ? 'pointer-events-none opacity-40' : ''}`}>
@@ -343,6 +372,19 @@ export function WatchlistDisplayOptions({ scope }: { scope: 'page' | 'sidebar' |
           </Row>
           <Row label="Style">
             <Seg value={s.sparkStyle} options={[['area', 'Area'], ['line', 'Line']]} onChange={(v) => s.set({ sparkStyle: v })} />
+          </Row>
+          <Row
+            label="Scale"
+            hint={s.sparkMaxMove > 0 ? `Every chart shows ±${s.sparkMaxMove}% from the ${s.sparkRange === '1d' ? 'previous close' : 'start'}; bigger moves pin to the edge with a marker` : 'Each chart fits its own movement'}
+          >
+            <span className="flex flex-wrap items-center justify-end gap-1">
+              <Seg
+                value={String(s.sparkMaxMove)}
+                options={(['0', '1', '2', '3', '5', '10'] as const).map((v) => [v, v === '0' ? 'Auto' : `${v}%`] as [string, string])}
+                onChange={(v) => s.set({ sparkMaxMove: Number(v) })}
+              />
+              <SparkMoveInput value={s.sparkMaxMove} onChange={(v) => s.set({ sparkMaxMove: v })} />
+            </span>
           </Row>
           <Toggle label={s.sparkRange === '1d' ? 'Previous-close line' : 'Starting-price line'} checked={s.sparkBaseline} onChange={(v) => s.set({ sparkBaseline: v })} />
         </div>

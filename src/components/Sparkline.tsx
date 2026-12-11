@@ -74,6 +74,7 @@ export const Sparkline = memo(function Sparkline({
   className = '',
   fill = true,
   baseline = true,
+  maxMove = 0,
 }: {
   symbol: string;
   range?: string;
@@ -85,17 +86,24 @@ export const Sparkline = memo(function Sparkline({
   fill?: boolean;
   /** Dashed reference line at the previous close (1D) or the first price. */
   baseline?: boolean;
+  /** Fixed scale of ±maxMove% around the baseline (0 = fit the data); moves beyond it pin to the edge with a marker. */
+  maxMove?: number;
 }) {
   const data = useSpark(symbol, range);
   const gid = useId();
   if (!data || data.c.length < 2) return <div style={{ width, height }} className={className} />;
   const closes = livePrice !== undefined ? [...data.c, livePrice] : data.c;
   const base = range === '1d' ? (data.prevClose ?? closes[0]) : closes[0];
-  const min = Math.min(...closes, base);
-  const max = Math.max(...closes, base);
+  const limit = maxMove > 0 ? (Math.abs(base) * maxMove) / 100 : 0;
+  const hi = Math.max(...closes, base);
+  const lo = Math.min(...closes, base);
+  const min = limit ? base - limit : lo;
+  const max = limit ? base + limit : hi;
+  const over = limit > 0 && hi > max;
+  const under = limit > 0 && lo < min;
   const span = max - min || 1;
   const pad = 2;
-  const y = (v: number) => pad + (height - pad * 2) * (1 - (v - min) / span);
+  const y = (v: number) => pad + (height - pad * 2) * (1 - (Math.min(max, Math.max(min, v)) - min) / span);
   // For the 1-day view, scale x across the full session so partial days look partial (like Yahoo).
   let xs: number[];
   if (range === '1d' && data.t.length > 1) {
@@ -120,6 +128,20 @@ export const Sparkline = memo(function Sparkline({
       {baseline && <line x1="0" x2={width} y1={y(base)} y2={y(base)} stroke="var(--sv-muted)" strokeWidth="0.75" strokeDasharray="2 2" opacity="0.6" />}
       {fill && <polygon points={`${xs[0]},${height} ${pts} ${xs[xs.length - 1]},${height}`} fill={`url(#${gid})`} />}
       <polyline points={pts} fill="none" stroke={color} strokeWidth="1.25" strokeLinejoin="round" />
+      {over && <EdgeMarker x={xs[closes.indexOf(hi)]} width={width} height={height} dir="up" />}
+      {under && <EdgeMarker x={xs[closes.indexOf(lo)]} width={width} height={height} dir="down" />}
     </svg>
   );
 });
+
+/** Small arrowhead on the top or bottom edge where a fixed-scale preview runs off the chart. */
+function EdgeMarker({ x, width, height, dir }: { x: number; width: number; height: number; dir: 'up' | 'down' }) {
+  const r = 3.5;
+  const cx = Math.min(width - r, Math.max(r, x));
+  const pts = dir === 'up' ? `${cx - r},${r + 1} ${cx + r},${r + 1} ${cx},0` : `${cx - r},${height - r - 1} ${cx + r},${height - r - 1} ${cx},${height}`;
+  return (
+    <polygon points={pts} fill={dir === 'up' ? 'var(--sv-up)' : 'var(--sv-down)'}>
+      <title>{dir === 'up' ? 'Moved above the chart scale' : 'Moved below the chart scale'}</title>
+    </polygon>
+  );
+}

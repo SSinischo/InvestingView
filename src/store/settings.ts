@@ -49,7 +49,7 @@ export function cleanSummaryOrder(order: unknown): SummarySectionId[] {
   return [...kept, ...SUMMARY_SECTION_IDS.filter((x) => !kept.includes(x))];
 }
 
-export type SparkSize = 'sm' | 'md' | 'lg' | 'xl';
+export type SparkSize = 'sm' | 'md' | 'lg' | 'xl' | 'xxl';
 
 /** Where pre/post-market moves appear: hidden, under the price (or symbol), or in their own column. */
 export type ExtMode = 'off' | 'inline' | 'column';
@@ -72,6 +72,8 @@ export interface SettingsState {
   sparkStyle: 'area' | 'line';
   /** Dashed previous-close (or range start) reference line in the preview. */
   sparkBaseline: boolean;
+  /** Fixed preview scale: the largest move (%) from the baseline shown before the line pins to the edge; 0 = fit each chart. */
+  sparkMaxMove: number;
   /** Denser watchlist rows; only takes effect while the chart previews are hidden. */
   compactRows: boolean;
   /** Ordered data columns. */
@@ -125,6 +127,7 @@ export const WATCHLIST_DISPLAY_DEFAULTS = {
   sparkWidth: 'md',
   sparkStyle: 'area',
   sparkBaseline: true,
+  sparkMaxMove: 0,
   compactRows: false,
   wlColumns: ['last', 'change', 'changePct'],
   extMode: 'inline',
