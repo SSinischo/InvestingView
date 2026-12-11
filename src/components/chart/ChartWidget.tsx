@@ -243,6 +243,8 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   const applyRange = useCallback(
     (r: RangeSpec) => {
       if (!engine || !engine.barCount) return;
+      // A new range always refits the price axis, even after it was zoomed by hand.
+      engine.autoScale();
       if (r === 'all') engine.fit();
       else if (r === 'ytd') engine.showRange(Date.UTC(new Date().getUTCFullYear(), 0, 1) / 1000);
       else if (r === 'session') {
