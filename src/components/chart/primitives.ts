@@ -171,3 +171,43 @@ export class SessionShade extends BasePrimitive {
     });
   }
 }
+
+/** Shades whole bars of its pane, each in its own color (scripts' background()). */
+export class BarShade extends BasePrimitive {
+  private colors: (string | undefined)[] = [];
+  constructor() {
+    super('bottom');
+  }
+  /** colors[i] shades bar i (logical index); undefined leaves it clear. */
+  setData(colors: (string | undefined)[]) {
+    this.colors = colors;
+    this.update();
+  }
+  protected drawBackgroundImpl(target: CanvasRenderingTarget2D) {
+    const chart = this.chart;
+    if (!chart || !this.colors.length) return;
+    const ts = chart.timeScale();
+    const vr = ts.getVisibleLogicalRange();
+    if (!vr) return;
+    const spacing = ts.options().barSpacing;
+    const from = Math.max(0, Math.floor(vr.from) - 1),
+      to = Math.min(this.colors.length - 1, Math.ceil(vr.to) + 1);
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      // Runs of the same color are drawn as one rectangle so neighbours don't leave seams.
+      let start = -1;
+      for (let i = from; i <= to + 1; i++) {
+        const c = i <= to ? this.colors[i] : undefined;
+        if (start >= 0 && c !== this.colors[start]) {
+          const x1 = ts.logicalToCoordinate(start as never),
+            x2 = ts.logicalToCoordinate((i - 1) as never);
+          if (x1 !== null && x2 !== null) {
+            ctx.fillStyle = this.colors[start]!;
+            ctx.fillRect(Math.round(x1 - spacing / 2), 0, Math.round(x2 - x1 + spacing), mediaSize.height);
+          }
+          start = -1;
+        }
+        if (c && start < 0) start = i;
+      }
+    });
+  }
+}

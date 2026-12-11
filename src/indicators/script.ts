@@ -1,13 +1,28 @@
-// User-defined indicators written in JavaScript ("Pine-lite").
+// User-defined indicators: StonksScript (Python-like, ./lang) or the older JavaScript "Pine-lite" mode.
 import * as ta from './ta';
 import { maByType, type Ctx, type Marker, type Output } from './registry';
+import { runLang, type InputMeta } from './lang/runtime';
+import { ScriptError } from './lang/lexer';
+
+export type ScriptLang = 'stonks' | 'js';
 
 export interface ScriptMeta {
+  title?: string;
   overlay: boolean;
-  plots: { id: string; label: string; color: string; type?: string }[];
-  levels: { value: number; color?: string }[];
-  inputs: { name: string; default: number | string | boolean }[];
+  precision?: number;
+  minMax?: [number, number];
+  plots: { id: string; label: string; color: string; type?: string; width?: number; style?: 0 | 1 | 2 | 3 }[];
+  levels: { value: number; color?: string; style?: 0 | 1 | 2 | 3 }[];
+  fills?: { from: string; to: string; color: string }[];
+  levelFill?: { from: number; to: number; color: string };
+  /** JavaScript scripts only record name and default. */
+  inputs: (Pick<InputMeta, 'name' | 'default'> & Partial<InputMeta>)[];
   error?: string;
+  errorLine?: number;
+  /** print() output (StonksScript), newest last. */
+  logs?: string[];
+  /** What the last check run drew besides plots and levels. */
+  drawn?: { markers: number; barColors: boolean; background: boolean };
 }
 
 export const SCRIPT_TEMPLATE = `// StonksView script: JavaScript with TradingView-like helpers.
@@ -100,19 +115,29 @@ function execute(code: string, ctx: Ctx, inputValues: Record<string, unknown>) {
   return { meta, output: { plots, colors, markers } as Output };
 }
 
-export function analyzeScript(code: string, ctx: Ctx, inputs: Record<string, unknown> = {}): ScriptMeta {
+export function analyzeScript(code: string, ctx: Ctx, inputs: Record<string, unknown> = {}, lang: ScriptLang = 'js'): ScriptMeta {
   try {
-    return execute(code, ctx, inputs).meta;
+    const r = lang === 'stonks' ? runLang(code, ctx, inputs) : execute(code, ctx, inputs);
+    const o = r.output;
+    return { ...r.meta, drawn: { markers: o.markers?.length ?? 0, barColors: !!o.barColors?.some(Boolean), background: !!o.background?.some(Boolean) } };
   } catch (e) {
-    return { overlay: true, plots: [], levels: [], inputs: [], error: (e as Error).message };
+    const se = e instanceof ScriptError ? e : null;
+    return { overlay: true, plots: [], levels: [], inputs: [], error: se ? se.pretty : (e as Error).message, errorLine: se?.line };
   }
 }
 
-export function runScript(code: string, ctx: Ctx, inputs: Record<string, unknown>): Output {
+export function runScript(code: string, ctx: Ctx, inputs: Record<string, unknown>, lang: ScriptLang = 'js'): Output {
   try {
+    if (lang === 'stonks') return runLang(code, ctx, inputs).output;
     return execute(code, ctx, inputs).output;
   } catch (e) {
     console.warn('Script error', e);
     return { plots: {} };
   }
+}
+
+/** Saved meta without the run-specific parts (logs, errors). */
+export function storedMeta(m: ScriptMeta): ScriptMeta {
+  const { logs: _l, error: _e, errorLine: _el, drawn: _d, ...rest } = m;
+  return rest;
 }

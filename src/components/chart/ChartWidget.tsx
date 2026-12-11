@@ -420,7 +420,11 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
           .slice(0, 4)
           .map((i) => inst.inputs[i.id] ?? i.default)
           .join(' ')
-      : '';
+      : (inst.scriptMeta?.inputs ?? [])
+          .filter((i) => typeof i.default === 'number' || i.type === 'source')
+          .slice(0, 4)
+          .map((i) => inst.inputs[`in_${i.name}`] ?? i.default)
+          .join(' ');
     const expanded = activeInd === inst.id;
     return (
       <div

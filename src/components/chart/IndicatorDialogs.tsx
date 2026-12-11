@@ -1,11 +1,14 @@
 import { create } from 'zustand';
 import { useMemo, useState } from 'react';
-import { Code2, Search, Star, Trash2 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { AlertTriangle, BookOpen, Check, Code2, Play, Search, Star, Trash2 } from 'lucide-react';
 import { CATEGORIES, INDICATORS, INDICATOR_MAP, SOURCES, buildCtx, defaultInputs, type Bar } from '../../indicators/registry';
-import { analyzeScript, SCRIPT_TEMPLATE } from '../../indicators/script';
+import { analyzeScript, storedMeta, SCRIPT_TEMPLATE, type ScriptLang, type ScriptMeta } from '../../indicators/script';
+import { EXAMPLES, STARTER } from '../../indicators/lang/examples';
 import { useCharts, type IndicatorInstance, type PlotStyle } from '../../store/charts';
 import { uid } from '../../lib/format';
-import { Modal, Tabs, promptText, toast } from '../ui';
+import { Modal, Tabs, confirmDialog, promptText, toast } from '../ui';
+import { CodeEditor } from './CodeEditor';
 import { DRAW_COLORS } from './drawingTools';
 import { controllers } from './chartUi';
 
@@ -70,10 +73,12 @@ function IndicatorPicker({ opts, onClose }: { opts: PickerOpts; onClose: () => v
   return (
     <Modal open onClose={onClose} title="Indicators, metrics & strategies" width={720} full>
       <div className="flex h-full flex-col">
-        <div className="flex items-center gap-2 border-b border-line px-4 py-2">
-          <Search size={16} className="text-muted" />
-          <input autoFocus className="h-9 flex-1 outline-none" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
-        </div>
+        {tab !== 'scripts' && (
+          <div className="flex items-center gap-2 border-b border-line px-4 py-2">
+            <Search size={16} className="text-muted" />
+            <input autoFocus className="h-9 flex-1 outline-none" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+        )}
         <Tabs
           className="px-2"
           value={tab}
@@ -82,7 +87,7 @@ function IndicatorPicker({ opts, onClose }: { opts: PickerOpts; onClose: () => v
             { id: 'all', label: 'Technicals' },
             { id: 'favorites', label: 'Favorites' },
             { id: 'templates', label: 'Templates' },
-            { id: 'scripts', label: 'My scripts' },
+            { id: 'scripts', label: 'Scripts' },
           ]}
         />
         {(tab === 'all' || tab === 'favorites') && (
@@ -150,47 +155,174 @@ function IndicatorPicker({ opts, onClose }: { opts: PickerOpts; onClose: () => v
             {!templates.length && <div className="text-sm text-muted">No templates yet. Templates let you apply a set of indicators to any chart in one click.</div>}
           </div>
         )}
-        {tab === 'scripts' && <ScriptEditor chartId={opts.chartId} onAdd={(i) => { opts.onAdd(i); onClose(); }} />}
+        {tab === 'scripts' && <ScriptEditor chartId={opts.chartId} onClose={onClose} onAdd={(i) => { opts.onAdd(i); onClose(); }} />}
       </div>
     </Modal>
   );
 }
 
-const SCRIPTS_KEY = 'sv-scripts';
-function ScriptEditor({ onAdd, chartId, initial }: { onAdd: (i: IndicatorInstance) => void; chartId?: string; initial?: { name: string; code: string } }) {
-  const [saved, setSaved] = useState<{ name: string; code: string }[]>(() => JSON.parse(localStorage.getItem(SCRIPTS_KEY) ?? '[]'));
-  const [name, setName] = useState(initial?.name ?? 'My Script');
-  const [code, setCode] = useState(initial?.code ?? SCRIPT_TEMPLATE);
-  const [err, setErr] = useState<string>();
-  const persist = (list: { name: string; code: string }[]) => {
-    setSaved(list);
-    localStorage.setItem(SCRIPTS_KEY, JSON.stringify(list));
+/** Bars to test a script on: the chart's own data when available, else a synthetic series. */
+function scriptCtx(chartId?: string, instanceId?: string) {
+  let eng = chartId ? controllers.get(chartId)?.engine : undefined;
+  if (!eng && instanceId) for (const c of controllers.values()) if (c.engine.indicatorConfig.some((i) => i.id === instanceId)) eng = c.engine;
+  if (eng?.bars.length) return eng.indicatorCtx();
+  const bars: Bar[] = Array.from({ length: 300 }, (_, i) => {
+    const c = 100 + Math.sin(i / 9) * 5 + Math.cos(i / 23) * 3;
+    return { t: 1_700_000_000 + i * 86400, o: c - Math.sin(i) * 0.6, h: c + 1 + Math.abs(Math.sin(i / 3)), l: c - 1 - Math.abs(Math.cos(i / 4)), c, v: 1000 + (i % 13) * 90 };
+  });
+  return buildCtx(bars, 86400, false, 0);
+}
+
+function summary(m: ScriptMeta) {
+  const parts: string[] = [];
+  const n = (k: number, w: string) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  if (m.plots.length) parts.push(n(m.plots.length, 'plot'));
+  if (m.levels.length) parts.push(n(m.levels.length, 'level'));
+  if (m.drawn?.markers) parts.push(n(m.drawn.markers, 'marker'));
+  if (m.drawn?.barColors) parts.push('bar colors');
+  if (m.drawn?.background) parts.push('background');
+  if (m.inputs.length) parts.push(n(m.inputs.length, 'input'));
+  parts.push(m.overlay ? 'on the price chart' : 'in its own pane');
+  return parts.join(' · ');
+}
+
+const hasOutput = (m: ScriptMeta) => m.plots.length > 0 || m.levels.length > 0 || !!m.drawn?.markers || !!m.drawn?.barColors || !!m.drawn?.background;
+
+function ScriptResult({ meta, onJump }: { meta: ScriptMeta | null; onJump: (line: number) => void }) {
+  if (!meta) return null;
+  if (meta.error)
+    return (
+      <div className="flex items-start gap-2 rounded bg-down/10 px-3 py-2 text-sm text-down">
+        <AlertTriangle size={15} className="mt-0.5 shrink-0" />
+        <span className="min-w-0 flex-1 break-words">{meta.error}</span>
+        {meta.errorLine && (
+          <button className="shrink-0 underline" onClick={() => onJump(meta.errorLine!)}>
+            Go to line
+          </button>
+        )}
+      </div>
+    );
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center gap-2 rounded bg-up/10 px-3 py-1.5 text-sm text-up">
+        <Check size={15} className="shrink-0" />
+        <span className="min-w-0 flex-1">{hasOutput(meta) ? summary(meta) : 'Runs, but draws nothing yet: call plot(), hline(), mark() or bar_color()'}</span>
+      </div>
+      {!!meta.logs?.length && (
+        <pre className="max-h-28 overflow-auto rounded border border-line bg-panel2 px-3 py-1.5 font-mono text-[11.5px] leading-[18px] text-muted">{meta.logs.join('\n')}</pre>
+      )}
+    </div>
+  );
+}
+
+function ScriptEditor({ onAdd, chartId, onClose }: { onAdd: (i: IndicatorInstance) => void; chartId?: string; onClose: () => void }) {
+  const scripts = useCharts((s) => s.scripts);
+  const saveScript = useCharts((s) => s.saveScript);
+  const deleteScript = useCharts((s) => s.deleteScript);
+  const nav = useNavigate();
+  const [id, setId] = useState<string>();
+  const [name, setName] = useState('My Script');
+  const [lang, setLang] = useState<ScriptLang>('stonks');
+  const [code, setCode] = useState(STARTER);
+  const [result, setResult] = useState<ScriptMeta | null>(null);
+  const [jump, setJump] = useState<{ line: number; n: number }>();
+
+  const check = () => {
+    const meta = analyzeScript(code, scriptCtx(chartId), {}, lang);
+    setResult(meta);
+    return meta;
   };
-  const sampleCtx = () => {
-    const eng = chartId ? controllers.get(chartId)?.engine : undefined;
-    const bars: Bar[] = eng?.bars.length
-      ? eng.bars
-      : Array.from({ length: 300 }, (_, i) => ({ t: i * 86400, o: 100 + Math.sin(i / 10) * 5, h: 102 + Math.sin(i / 10) * 5, l: 98 + Math.sin(i / 10) * 5, c: 100 + Math.sin(i / 9) * 5, v: 1000 }));
-    return buildCtx(bars, eng?.intervalSec ?? 86400, false, 0);
+  const load = (n: string, c: string, l: ScriptLang, sid?: string) => {
+    setName(n);
+    setCode(c);
+    setLang(l);
+    setId(sid);
+    setResult(null);
   };
   const addToChart = () => {
-    const meta = analyzeScript(code, sampleCtx());
-    if (meta.error) return setErr(meta.error);
-    if (!meta.plots.length && !meta.levels.length) return setErr('Script must call plot() at least once');
-    setErr(undefined);
-    const inputs: Record<string, string | number | boolean> = { name };
+    const meta = check();
+    if (meta.error) return setJump({ line: meta.errorLine ?? 1, n: Date.now() });
+    if (!hasOutput(meta)) return;
+    const title = name.trim() && name !== 'My Script' ? name.trim() : meta.title ?? (name.trim() || 'Script');
+    const inputs: Record<string, string | number | boolean> = { name: title };
     for (const i of meta.inputs) inputs[`in_${i.name}`] = i.default;
-    onAdd({ id: uid(), type: 'script', script: code, scriptMeta: meta, inputs, styles: {}, visible: true });
+    onAdd({ id: uid(), type: 'script', script: code, scriptLang: lang, scriptMeta: storedMeta(meta), inputs, styles: {}, visible: true });
   };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Code2 size={16} className="text-muted" />
-        <input className="input flex-1" value={name} onChange={(e) => setName(e.target.value)} />
+        <Code2 size={16} className="shrink-0 text-muted" />
+        <input className="input min-w-0 flex-1" value={name} onChange={(e) => setName(e.target.value)} aria-label="Script name" />
+        <select
+          className="input w-auto"
+          value={lang}
+          onChange={(e) => {
+            const l = e.target.value as ScriptLang;
+            setLang(l);
+            setResult(null);
+            if (code === STARTER || code === SCRIPT_TEMPLATE) setCode(l === 'stonks' ? STARTER : SCRIPT_TEMPLATE);
+          }}
+          aria-label="Language"
+        >
+          <option value="stonks">StonksScript</option>
+          <option value="js">JavaScript</option>
+        </select>
+      </div>
+      <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
+        <select
+          className="chip shrink-0"
+          value=""
+          onChange={(e) => {
+            const ex = EXAMPLES.find((x) => x.name === e.target.value);
+            if (ex) load(ex.name, ex.code, 'stonks');
+          }}
+          aria-label="Load an example"
+        >
+          <option value="">Examples…</option>
+          {EXAMPLES.map((ex) => (
+            <option key={ex.name} value={ex.name}>
+              {ex.name}
+            </option>
+          ))}
+        </select>
         <button
-          className="btn-outline"
+          className="chip shrink-0"
           onClick={() => {
-            persist([...saved.filter((s) => s.name !== name), { name, code }]);
+            onClose();
+            nav('/guide/scripting');
+          }}
+        >
+          <BookOpen size={13} /> Guide
+        </button>
+        {scripts.map((s) => (
+          <span key={s.id} className={`chip shrink-0 ${s.id === id ? 'active' : ''}`}>
+            <button onClick={() => load(s.name, s.code, s.lang, s.id)}>{s.name}</button>
+            <button
+              className="text-muted hover:text-down"
+              aria-label={`Delete ${s.name}`}
+              onClick={async () => {
+                if (await confirmDialog(`Delete the script "${s.name}"?`)) {
+                  deleteScript(s.id);
+                  if (id === s.id) setId(undefined);
+                }
+              }}
+            >
+              ×
+            </button>
+          </span>
+        ))}
+      </div>
+      <CodeEditor className="flex-1" value={code} onChange={setCode} lang={lang} errorLine={result?.errorLine} jumpTo={jump} />
+      <ScriptResult meta={result} onJump={(line) => setJump({ line, n: Date.now() })} />
+      <div className="flex items-center gap-2">
+        <button className="btn-ghost" onClick={check}>
+          <Play size={14} /> Check
+        </button>
+        <button
+          className="btn-outline ml-auto"
+          onClick={() => {
+            setId(saveScript({ id, name: name.trim() || 'Script', code, lang }));
             toast('Script saved', name, 'success');
           }}
         >
@@ -200,35 +332,52 @@ function ScriptEditor({ onAdd, chartId, initial }: { onAdd: (i: IndicatorInstanc
           Add to chart
         </button>
       </div>
-      {saved.length > 0 && (
-        <div className="no-scrollbar flex gap-1.5 overflow-x-auto">
-          {saved.map((s) => (
-            <span key={s.name} className="chip">
-              <button onClick={() => { setName(s.name); setCode(s.code); }}>{s.name}</button>
-              <button className="text-muted hover:text-down" onClick={() => persist(saved.filter((x) => x.name !== s.name))}>
-                ×
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-      <textarea
-        spellCheck={false}
-        className="min-h-[260px] flex-1 resize-none rounded border border-line bg-panel2 p-3 font-mono text-[12.5px] leading-5 outline-none focus:border-accent"
-        value={code}
-        onChange={(e) => setCode(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Tab') {
-            e.preventDefault();
-            const t = e.currentTarget;
-            const s = t.selectionStart;
-            setCode(code.slice(0, s) + '  ' + code.slice(t.selectionEnd));
-            requestAnimationFrame(() => (t.selectionStart = t.selectionEnd = s + 2));
-          }
-        }}
-      />
-      {err && <div className="rounded bg-down/10 px-3 py-2 text-sm text-down">Error: {err}</div>}
     </div>
+  );
+}
+
+function ScriptInputs({ meta, inputs, setInputs }: { meta?: ScriptMeta; inputs: Record<string, string | number | boolean>; setInputs: (v: Record<string, string | number | boolean>) => void }) {
+  const list = meta?.inputs ?? [];
+  if (!list.length) return <div className="text-sm text-muted">This script has no inputs. Add some with input("Name", default).</div>;
+  return (
+    <>
+      {list.map((i) => {
+        const key = `in_${i.name}`;
+        const v = inputs[key] ?? i.default;
+        const set = (x: string | number | boolean) => setInputs({ ...inputs, [key]: x });
+        return (
+          <label key={i.name} className="flex items-center justify-between gap-3">
+            <span className="min-w-0 flex-1 truncate text-sm">{i.name}</span>
+            {i.type === 'bool' || typeof i.default === 'boolean' ? (
+              <input type="checkbox" checked={v === true || v === 'true'} onChange={(e) => set(e.target.checked)} />
+            ) : i.type === 'select' || i.type === 'source' ? (
+              <select className="input w-40" value={String(v)} onChange={(e) => set(e.target.value)}>
+                {(i.type === 'source' ? [...SOURCES, 'volume'] : i.options ?? []).map((o) => (
+                  <option key={o} value={o}>
+                    {o}
+                  </option>
+                ))}
+              </select>
+            ) : i.type === 'color' ? (
+              <input type="color" className="h-8 w-14" value={String(v).slice(0, 7)} onChange={(e) => set(e.target.value)} />
+            ) : i.type === 'int' || i.type === 'float' || typeof i.default === 'number' ? (
+              <input
+                type="number"
+                inputMode="decimal"
+                className="input w-40"
+                value={String(v)}
+                min={i.min}
+                max={i.max}
+                step={i.step ?? (i.type === 'int' ? 1 : 'any')}
+                onChange={(e) => set(e.target.value === '' ? '' : Number(e.target.value))}
+              />
+            ) : (
+              <input className="input w-40" value={String(v)} onChange={(e) => set(e.target.value)} />
+            )}
+          </label>
+        );
+      })}
+    </>
   );
 }
 
@@ -240,14 +389,21 @@ function IndicatorSettings({ opts, onClose }: { opts: SettingsOpts; onClose: () 
   const [inputs, setInputs] = useState({ ...(def ? defaultInputs(def) : {}), ...inst.inputs });
   const [styles, setStyles] = useState<Record<string, PlotStyle>>({ ...inst.styles });
   const [code, setCode] = useState(inst.script ?? '');
+  const [result, setResult] = useState<ScriptMeta | null>(null);
+  const [jump, setJump] = useState<{ line: number; n: number }>();
+  const lang = inst.scriptLang ?? 'js';
   const plots = def?.plots ?? inst.scriptMeta?.plots ?? [];
 
   const save = () => {
     if (inst.type === 'script') {
-      const ctxBars: Bar[] = Array.from({ length: 300 }, (_, i) => ({ t: i * 86400, o: 100, h: 101 + (i % 5), l: 99 - (i % 3), c: 100 + Math.sin(i / 7) * 3, v: 1000 }));
-      const meta = analyzeScript(code, buildCtx(ctxBars, 86400, false, 0), inputs);
-      if (meta.error) return toast('Script error', meta.error, 'error');
-      opts.onSave({ inputs, styles, script: code, scriptMeta: meta });
+      const meta = analyzeScript(code, scriptCtx(undefined, inst.id), inputs, lang);
+      if (meta.error) {
+        setResult(meta);
+        setTab('code');
+        setJump({ line: meta.errorLine ?? 1, n: Date.now() });
+        return;
+      }
+      opts.onSave({ inputs, styles, script: code, scriptMeta: storedMeta(meta) });
     } else opts.onSave({ inputs, styles });
     onClose();
   };
@@ -257,7 +413,7 @@ function IndicatorSettings({ opts, onClose }: { opts: SettingsOpts; onClose: () 
       open
       onClose={onClose}
       title={def?.name ?? String(inst.inputs.name ?? 'Script')}
-      width={460}
+      width={inst.type === 'script' ? 640 : 460}
       footer={
         <>
           {def && (
@@ -310,16 +466,13 @@ function IndicatorSettings({ opts, onClose }: { opts: SettingsOpts; onClose: () 
                   )}
                 </label>
               ))
-            : (inst.scriptMeta?.inputs ?? []).map((i) => (
-                <label key={i.name} className="flex items-center justify-between gap-3">
-                  <span className="text-sm">{i.name}</span>
-                  <input
-                    className="input w-40"
-                    value={String(inputs[`in_${i.name}`] ?? i.default)}
-                    onChange={(e) => setInputs({ ...inputs, [`in_${i.name}`]: typeof i.default === 'number' ? Number(e.target.value) : e.target.value })}
-                  />
-                </label>
-              )))}
+            : <ScriptInputs meta={inst.scriptMeta} inputs={inputs} setInputs={setInputs} />)}
+        {tab === 'inputs' && inst.type === 'script' && (
+          <label className="flex items-center justify-between gap-3 border-t border-line pt-3">
+            <span className="text-sm">Name</span>
+            <input className="input w-40" value={String(inputs.name ?? '')} onChange={(e) => setInputs({ ...inputs, name: e.target.value })} />
+          </label>
+        )}
         {tab === 'style' &&
           plots.map((p) => {
             const st = styles[p.id] ?? {};
@@ -350,12 +503,16 @@ function IndicatorSettings({ opts, onClose }: { opts: SettingsOpts; onClose: () 
             );
           })}
         {tab === 'code' && (
-          <textarea
-            spellCheck={false}
-            className="h-80 w-full resize-none rounded border border-line bg-panel2 p-3 font-mono text-[12.5px] leading-5 outline-none focus:border-accent"
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-          />
+          <>
+            <CodeEditor className="h-[min(55dvh,420px)]" minHeight={220} value={code} onChange={setCode} lang={lang} errorLine={result?.errorLine} jumpTo={jump} />
+            <ScriptResult meta={result} onJump={(line) => setJump({ line, n: Date.now() })} />
+            <div className="flex items-center gap-2">
+              <button className="btn-ghost" onClick={() => setResult(analyzeScript(code, scriptCtx(undefined, inst.id), inputs, lang))}>
+                <Play size={14} /> Check
+              </button>
+              <span className="text-xs text-muted">{lang === 'stonks' ? 'StonksScript' : 'JavaScript'}</span>
+            </div>
+          </>
         )}
       </div>
     </Modal>

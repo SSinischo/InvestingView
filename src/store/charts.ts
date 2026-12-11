@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { uid } from '../lib/format';
+import type { ScriptLang, ScriptMeta } from '../indicators/script';
 
 export type ChartType =
   | 'candles'
@@ -46,12 +47,17 @@ export interface IndicatorInstance {
   visible: boolean;
   /** Source code for user scripts (type === 'script'). */
   script?: string;
-  scriptMeta?: {
-    overlay: boolean;
-    plots: { id: string; label: string; color: string; type?: string }[];
-    levels: { value: number; color?: string }[];
-    inputs: { name: string; default: number | string | boolean }[];
-  };
+  /** Script language; missing means the older JavaScript mode. */
+  scriptLang?: ScriptLang;
+  scriptMeta?: ScriptMeta;
+}
+
+export interface SavedScript {
+  id: string;
+  name: string;
+  code: string;
+  lang: ScriptLang;
+  updated: number;
 }
 
 export interface CompareItem {
@@ -138,6 +144,8 @@ interface ChartsStore {
   templates: IndicatorTemplate[];
   favoriteIntervals: string[];
   favoriteIndicators: string[];
+  /** Saved indicator scripts (synced with the rest of the chart settings). */
+  scripts: SavedScript[];
   updatedAt: number;
   setActiveLayout: (id: string) => void;
   setActiveIndex: (i: number) => void;
@@ -152,6 +160,18 @@ interface ChartsStore {
   deleteTemplate: (id: string) => void;
   toggleFavoriteInterval: (iv: string) => void;
   toggleFavoriteIndicator: (id: string) => void;
+  saveScript: (s: Omit<SavedScript, 'id' | 'updated'> & { id?: string }) => string;
+  deleteScript: (id: string) => void;
+}
+
+/** Scripts saved before they moved into this store lived under their own key, in JavaScript. */
+function legacyScripts(): SavedScript[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem('sv-scripts') ?? '[]') as { name: string; code: string }[];
+    return raw.map((r) => ({ id: uid(), name: r.name, code: r.code, lang: 'js' as const, updated: 0 }));
+  } catch {
+    return [];
+  }
 }
 
 const touch = () => ({ updatedAt: Date.now() });
@@ -168,6 +188,7 @@ export const useCharts = create<ChartsStore>()(
       templates: [],
       favoriteIntervals: ['1m', '5m', '15m', '1h', '4h', '1D', '1W'],
       favoriteIndicators: [],
+      scripts: typeof localStorage === 'undefined' ? [] : legacyScripts(),
       updatedAt: 0,
       setActiveLayout: (id) => set({ activeLayoutId: id, activeIndex: 0, ...touch() }),
       setActiveIndex: (i) => set({ activeIndex: i }),
@@ -231,6 +252,13 @@ export const useCharts = create<ChartsStore>()(
           favoriteIndicators: s.favoriteIndicators.includes(id) ? s.favoriteIndicators.filter((x) => x !== id) : [...s.favoriteIndicators, id],
           ...touch(),
         })),
+      saveScript: (sc) => {
+        const id = sc.id ?? get().scripts.find((x) => x.name === sc.name)?.id ?? uid();
+        const next: SavedScript = { id, name: sc.name, code: sc.code, lang: sc.lang, updated: Date.now() };
+        set((s) => ({ scripts: [...s.scripts.filter((x) => x.id !== id), next], ...touch() }));
+        return id;
+      },
+      deleteScript: (id) => set((s) => ({ scripts: s.scripts.filter((x) => x.id !== id), ...touch() })),
     }),
     { name: 'sv-charts', version: 1 },
   ),

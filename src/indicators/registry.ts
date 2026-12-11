@@ -69,6 +69,10 @@ export interface Output {
   plots: Record<string, Arr>;
   colors?: Record<string, (string | undefined)[]>;
   markers?: Marker[];
+  /** Per-bar candle colors (scripts' bar_color()). */
+  barColors?: (string | undefined)[];
+  /** Per-bar background shading of the indicator's pane (scripts' background()). */
+  background?: (string | undefined)[];
   /** First bar whose look-back is complete. Set by indicators whose look-back is a span of time: the chart loads older history while this is past the first visible bar. */
   warmup?: number;
 }

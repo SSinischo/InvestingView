@@ -28,7 +28,7 @@ import { INDICATOR_MAP, buildCtx, runIndicator, type Bar, type IndicatorDef, typ
 import type { ChartType, CompareItem, IndicatorInstance, ScaleMode } from '../../store/charts';
 import { heikinAshi, tzOffset } from '../../lib/intervals';
 import { priceDecimals } from '../../lib/format';
-import { BandFill, LevelFill, SessionShade } from './primitives';
+import { BandFill, BarShade, LevelFill, SessionShade } from './primitives';
 import { runScript } from '../../indicators/script';
 
 export interface EngineTheme {
@@ -96,6 +96,8 @@ interface IndicatorRender {
   pane: number;
   series: Record<string, ISeriesApi<SeriesType>>;
   fills: { prim: BandFill; from: string; to: string; color: string; colorDown?: string }[];
+  /** Per-bar background shading (scripts' background()), attached to the pane's first series. */
+  shade?: { prim: BarShade; host: AnySeries };
   output?: Output;
 }
 
@@ -127,6 +129,8 @@ export class ChartEngine {
   private drawnBars: Bar[] = [];
   private indicatorList: IndicatorInstance[] = [];
   private paneHeights: number[] = [];
+  /** Candle colors set by scripts' bar_color(), merged across indicators. */
+  private barColors: (string | undefined)[] | null = null;
   onCrosshair?: (info: CrosshairInfo) => void;
   onRange?: (range: LogicalRange | null) => void;
   /** Latest first bar with a complete look-back among indicators that report one (-1: none). */
@@ -368,6 +372,25 @@ export class ChartEngine {
   }
 
   private mainPoint(b: Bar, i: number, bars: Bar[]) {
+    const p = this.basePoint(b, i, bars);
+    const bc = this.barColors?.[i];
+    if (!bc) return p;
+    switch (this.mainType) {
+      case 'columns':
+      case 'bars':
+        return { ...p, color: bc };
+      case 'candles':
+      case 'heikin':
+      case 'hollow':
+      case 'hilo':
+      case null:
+        return { ...p, color: this.mainType === 'hollow' && b.c > b.o ? 'rgba(0,0,0,0)' : bc, borderColor: bc, wickColor: bc };
+      default:
+        return p;
+    }
+  }
+
+  private basePoint(b: Bar, i: number, bars: Bar[]) {
     const time = this.times[i];
     const { up, down } = this.theme;
     switch (this.mainType) {
@@ -544,6 +567,7 @@ export class ChartEngine {
     this.savePaneHeights();
     for (const r of this.indicators) {
       for (const f of r.fills) r.series[f.from]?.detachPrimitive(f.prim);
+      if (r.shade) r.shade.host.detachPrimitive(r.shade.prim);
       for (const s of Object.values(r.series)) this.chart.removeSeries(s);
     }
     this.indicators = [];
@@ -592,11 +616,21 @@ export class ChartEngine {
         render.series[p.id] = s;
       }
       const first = Object.values(render.series)[0];
-      if (first && pane > 0) {
-        for (const lv of def.levels ?? [])
-          first.createPriceLine({ price: lv.value, color: lv.color ?? '#787b86', lineStyle: DASH[lv.style ?? 2], lineWidth: 1, axisLabelVisible: false, title: '' });
+      // Scripts may draw levels on the price pane too (hline on an overlay script).
+      if (first && (pane > 0 || inst.type === 'script')) {
+        if (inst.visible)
+          for (const lv of def.levels ?? [])
+            first.createPriceLine({ price: lv.value, color: lv.color ?? '#787b86', lineStyle: DASH[lv.style ?? 2], lineWidth: 1, axisLabelVisible: false, title: '' });
         if (def.levelFill && inst.visible) first.attachPrimitive(new LevelFill(def.levelFill.from, def.levelFill.to, def.levelFill.color));
-        if (def.minMax) first.applyOptions({ autoscaleInfoProvider: () => ({ priceRange: { minValue: def.minMax![0], maxValue: def.minMax![1] } }) } as never);
+        if (def.minMax && pane > 0) first.applyOptions({ autoscaleInfoProvider: () => ({ priceRange: { minValue: def.minMax![0], maxValue: def.minMax![1] } }) } as never);
+      }
+      if (inst.type === 'script' && inst.visible) {
+        const host = first ?? (pane === 0 ? this.main : undefined);
+        if (host) {
+          const prim = new BarShade();
+          host.attachPrimitive(prim);
+          render.shade = { prim, host };
+        }
       }
       for (const f of def.fills ?? []) {
         const s = render.series[f.from];
@@ -628,17 +662,20 @@ export class ChartEngine {
   }
 
   private renderIndicatorsData(lastOnly = false) {
-    if (!this.indicators.length) return;
+    if (!this.indicators.length) {
+      if (this.barColors) this.applyScriptPaint(false);
+      return;
+    }
     const bars = this.data.bars;
     const n = bars.length;
-    const ctx = buildCtx(bars, this.data.intervalSec, this.data.intraday, this.data.gmtOffset, { tz: this.data.exchangeTz, regular: this.data.regular });
+    const ctx = this.indicatorCtx();
     let markersChanged = false;
     let maxLen = n;
     let warmup = -1;
     for (const r of this.indicators) {
       if (!r.inst.visible) continue;
       const prevMarkers = r.output?.markers?.length ?? 0;
-      r.output = r.inst.type === 'script' ? runScript(r.inst.script ?? '', ctx, r.inst.inputs) : runIndicator(r.def, ctx, r.inst.inputs);
+      r.output = r.inst.type === 'script' ? runScript(r.inst.script ?? '', ctx, r.inst.inputs, r.inst.scriptLang) : runIndicator(r.def, ctx, r.inst.inputs);
       if ((r.output.markers?.length ?? 0) !== prevMarkers) markersChanged = true;
       if (r.output.warmup !== undefined) warmup = Math.max(warmup, r.output.warmup);
       for (const vals of Object.values(r.output.plots)) maxLen = Math.max(maxLen, vals.length);
@@ -671,6 +708,29 @@ export class ChartEngine {
     }
     if (markersChanged) this.renderMarkers();
     this.warmup = warmup;
+    this.applyScriptPaint(lastOnly);
+  }
+
+  /** Applies scripts' background() shading and bar_color() candle colors. */
+  private applyScriptPaint(lastOnly: boolean) {
+    let merged: (string | undefined)[] | null = null;
+    for (const r of this.indicators) {
+      const on = r.inst.visible;
+      r.shade?.prim.setData(on ? r.output?.background ?? [] : []);
+      const bc = on ? r.output?.barColors : undefined;
+      if (!bc) continue;
+      merged ??= new Array(this.data.bars.length);
+      for (let i = 0; i < bc.length; i++) if (bc[i]) merged[i] = bc[i];
+    }
+    const had = this.barColors !== null;
+    this.barColors = merged;
+    if (!merged && !had) return;
+    const bars = this.drawnBars;
+    if (!bars.length) return;
+    if (lastOnly && merged && had) {
+      const i = bars.length - 1;
+      this.main.update(this.mainPoint(bars[i], i, bars) as never);
+    } else this.main.setData(bars.map((b, i) => this.mainPoint(b, i, bars)) as never);
   }
 
   /** Display times for all bars plus `extra` projected future bar slots. */
@@ -797,6 +857,11 @@ export class ChartEngine {
   get intervalSec() {
     return this.data.intervalSec;
   }
+  /** The indicator context for the current data (scripts are checked against it in the editor). */
+  indicatorCtx() {
+    const d = this.data;
+    return buildCtx(d.bars, d.intervalSec, d.intraday, d.gmtOffset, { tz: d.exchangeTz, regular: d.regular });
+  }
   priceToY(p: number) {
     return this.main.priceToCoordinate(p);
   }
@@ -918,7 +983,11 @@ function scriptDef(inst: IndicatorInstance): IndicatorDef {
     overlay: meta?.overlay ?? true,
     inputs: [],
     plots: (meta?.plots ?? []).map((p) => ({ ...p, type: p.type as never })),
-    levels: (meta?.levels ?? []).map((l) => ({ value: l.value, color: l.color, style: 2 as const })),
+    levels: (meta?.levels ?? []).map((l) => ({ value: l.value, color: l.color, style: l.style ?? 2 })),
+    fills: meta?.fills,
+    levelFill: meta?.levelFill,
+    precision: meta?.precision,
+    minMax: meta?.minMax,
     calc: () => ({ plots: {} }),
   };
 }

@@ -37,6 +37,7 @@ const AlertsPage = lazy(() => import('./pages/AlertsPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const MorePage = lazy(() => import('./pages/MorePage'));
 const OptionsPage = lazy(() => import('./pages/OptionsPage'));
+const ScriptingGuidePage = lazy(() => import('./pages/ScriptingGuidePage'));
 
 function ThemeSync() {
   const theme = useSettings((s) => s.theme);
@@ -188,6 +189,7 @@ function Shell() {
             <Route path="/alerts" element={<AlertsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/more" element={<MorePage />} />
+            <Route path="/guide/scripting" element={<ScriptingGuidePage />} />
             <Route path="*" element={<div className="p-8 text-center text-muted">Page not found</div>} />
           </Routes>
         </Suspense>
