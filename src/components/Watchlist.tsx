@@ -341,43 +341,84 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
     setDrag(null);
   };
 
-  // Pointer-driven reorder for touch (edit mode handles).
-  const startHandleDrag = (e: React.PointerEvent, from: number) => {
-    e.preventDefault();
-    const target = e.currentTarget as HTMLElement;
-    target.setPointerCapture(e.pointerId);
-    let over = from;
-    setDrag({ from, over });
-    const scroller = target.closest('.overflow-y-auto') as HTMLElement | null;
-    let lastY = e.clientY;
-    let raf = 0;
+  // Live reorder for touch and pen: the row follows the finger and the rows it passes slide aside to
+  // make room. Positions are taken once at the start (in scroll-content coordinates) so the shifted
+  // rows don't feed back into the hit test. lockScroll stops the list scrolling under a swipe gesture.
+  const beginReorder = (row: HTMLElement, from: number, startY: number, lockScroll = false): Reorder | null => {
+    const scroller = row.closest('.overflow-y-auto') as HTMLElement | null;
+    const base = () => (scroller ? scroller.getBoundingClientRect().top - scroller.scrollTop : 0);
+    const b0 = base();
+    const items = Array.from((scroller ?? document).querySelectorAll<HTMLElement>('[data-wl-index]'))
+      .filter((el) => Number(el.dataset.wlIndex) < list.items.length)
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        return { el, index: Number(el.dataset.wlIndex), mid: r.top - b0 + r.height / 2 };
+      });
+    const fromPos = items.findIndex((it) => it.el === row);
+    if (fromPos < 0) return null;
+    const h = row.getBoundingClientRect().height;
+    let k = fromPos;
+    let lastY = startY;
+    Object.assign(row.style, { position: 'relative', zIndex: '1', background: 'var(--sv-panel)', boxShadow: '0 6px 20px rgba(0,0,0,.3)' });
+    for (const it of items) if (it.el !== row) it.el.style.transition = 'transform .15s';
+    if (scroller && lockScroll) scroller.style.overflowY = 'hidden';
+    const update = () => {
+      const dy = lastY - base() - (startY - b0);
+      row.style.transform = `translateY(${dy}px)`;
+      const mid = items[fromPos].mid + dy;
+      k = fromPos;
+      while (k + 1 < items.length && items[k + 1].mid < mid) k++;
+      while (k > 0 && items[k - 1].mid > mid) k--;
+      items.forEach((it, p) => {
+        if (p === fromPos) return;
+        const s = p > fromPos && p <= k ? -h : p < fromPos && p >= k ? h : 0;
+        it.el.style.transform = s ? `translateY(${s}px)` : '';
+      });
+    };
     // Auto-scroll when dragging near the top/bottom edge of the list.
+    let raf = 0;
     const tick = () => {
       if (scroller) {
         const r = scroller.getBoundingClientRect();
         if (lastY < r.top + 40) scroller.scrollTop -= 8;
         else if (lastY > r.bottom - 40) scroller.scrollTop += 8;
       }
+      update();
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    const move = (ev: PointerEvent) => {
-      lastY = ev.clientY;
-      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-wl-index]') as HTMLElement | null;
-      if (el) {
-        const idx = Number(el.dataset.wlIndex);
-        const r = el.getBoundingClientRect();
-        over = ev.clientY > r.top + r.height / 2 ? idx + 1 : idx;
-        setDrag({ from, over });
-      }
+    return {
+      move: (y) => {
+        lastY = y;
+      },
+      end: (commit) => {
+        cancelAnimationFrame(raf);
+        for (const it of items) Object.assign(it.el.style, { transform: '', transition: '', position: '', zIndex: '', background: '', boxShadow: '' });
+        if (scroller && lockScroll) scroller.style.overflowY = '';
+        if (!commit || k === fromPos) return;
+        // Dropped after the row now at k when moving down, before it when moving up.
+        const over = k > fromPos ? items[k].index + 1 : items[k].index;
+        wl.moveItem(from, from < over ? over - 1 : over);
+      },
     };
+  };
+  // Sorted or filtered views don't show list order, so a swipe can't reorder them.
+  const reorderable = !sort && !filterText.trim() && !flagFilter;
+
+  // Pointer-driven reorder for edit-mode handles.
+  const startHandleDrag = (e: React.PointerEvent, from: number) => {
+    e.preventDefault();
+    const target = e.currentTarget as HTMLElement;
+    const row = target.closest<HTMLElement>('[data-wl-index]');
+    const r = row && beginReorder(row, from, e.clientY);
+    if (!r) return;
+    target.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => r.move(ev.clientY);
     const up = () => {
-      cancelAnimationFrame(raf);
       target.removeEventListener('pointermove', move);
       target.removeEventListener('pointerup', up);
       target.removeEventListener('pointercancel', up);
-      if (over !== from && over !== from + 1) wl.moveItem(from, from < over ? over - 1 : over);
-      setDrag(null);
+      r.end(true);
     };
     target.addEventListener('pointermove', move);
     target.addEventListener('pointerup', up);
@@ -649,6 +690,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
               onMenu={(anchor) => rowMenu.show(anchor, { symbol: item, index })}
               onRemove={() => wl.removeItem(index)}
               onHandleDown={(e) => startHandleDrag(e, index)}
+              onReorderStart={reorderable ? (row, y) => beginReorder(row, index, y, true) : undefined}
               onDragStart={() => setDrag({ from: index, over: index })}
               onDragOver={() => drag && drag.over !== index && setDrag({ ...drag, over: index })}
               onDrop={() => onDrop(index)}
@@ -738,6 +780,9 @@ function RowMenuTitle({ symbol }: { symbol: string }) {
   );
 }
 
+/** A reorder in progress: feed it the finger's Y, then end it (commit to apply the move). */
+type Reorder = { move: (y: number) => void; end: (commit: boolean) => void };
+
 interface RowProps {
   symbol: string;
   index: number;
@@ -752,6 +797,8 @@ interface RowProps {
   onMenu: (anchor: HTMLElement | { x: number; y: number }) => void;
   onRemove: () => void;
   onHandleDown: (e: React.PointerEvent) => void;
+  /** Start a swipe-right reorder of this row; absent when the list can't be reordered. */
+  onReorderStart?: (row: HTMLElement, y: number) => Reorder | null;
   onDragStart: () => void;
   onDragOver: () => void;
   onDrop: () => void;
@@ -763,8 +810,20 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
   const setSettings = useSettings((s) => s.set);
   const v = p.view;
   const [swipe, setSwipe] = useState(0);
-  const touch = useRef<{ x: number; y: number; dx: number; locked?: 'h' | 'v'; timer?: ReturnType<typeof setTimeout>; long?: boolean } | null>(null);
+  const touch = useRef<{ x: number; y: number; dx: number; locked?: 'h' | 'v'; timer?: ReturnType<typeof setTimeout>; long?: boolean; reorder?: Reorder | null } | null>(null);
   const lastLongPress = useRef(0);
+  const swipeEl = useRef<HTMLDivElement>(null);
+  // React's touch listeners are passive, so a native one stops the list scrolling during a sideways swipe or a reorder.
+  useEffect(() => {
+    const el = swipeEl.current;
+    if (!el) return;
+    const block = (e: TouchEvent) => {
+      const s = touch.current;
+      if (s && (s.reorder || s.locked === 'h') && e.cancelable) e.preventDefault();
+    };
+    el.addEventListener('touchmove', block, { passive: false });
+    return () => el.removeEventListener('touchmove', block);
+  }, [p.page]);
   const flashKey = v.flash ? (q?.tickAt ?? 0) : 0;
   const flashCls = v.flash && q?.tickAt && Date.now() - q.tickAt < 1000 ? (q.dir === 1 ? 'flash-up' : q.dir === -1 ? 'flash-down' : '') : '';
   const priceCls = v.colorPrice ? changeClass(q?.change) : '';
@@ -793,7 +852,8 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
     },
   };
 
-  // Touch: swipe left to reveal "Remove", long-press for the context menu.
+  // Touch: swipe left to reveal "Remove", swipe right to pick the row up and drag it to a new place,
+  // long-press for the context menu.
   const onTouchStart = (e: React.TouchEvent) => {
     if (p.editing) return;
     const t = e.touches[0];
@@ -813,6 +873,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
     const s = touch.current;
     if (!s) return;
     const t = e.touches[0];
+    if (s.reorder) return s.reorder.move(t.clientY);
     const dx = t.clientX - s.x,
       dy = t.clientY - s.y;
     if (!s.locked && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
@@ -820,6 +881,14 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
       clearTimeout(s.timer);
     }
     if (s.locked === 'h') {
+      if (dx > 12 && swipe === 0 && p.onReorderStart) {
+        const row = e.currentTarget.closest<HTMLElement>('[data-wl-index]');
+        s.reorder = row && p.onReorderStart(row, t.clientY);
+        if (s.reorder) {
+          navigator.vibrate?.(10);
+          return;
+        }
+      }
       s.dx = Math.min(0, Math.max(-140, dx + (swipe < 0 ? -88 : 0)));
       setSwipe(s.dx);
     }
@@ -828,6 +897,11 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
     const s = touch.current;
     if (!s) return;
     clearTimeout(s.timer);
+    if (s.reorder) {
+      s.reorder.end(true);
+      touch.current = null;
+      return;
+    }
     if (s.long) {
       // The menu opened under the finger: stop the release from "tapping" whichever item is now there.
       e.preventDefault();
@@ -844,6 +918,15 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
         p.onRemove();
       } else setSwipe(s.dx < -44 ? -88 : 0);
     }
+    touch.current = null;
+  };
+  // The system took the touch (an incoming call, a home-screen gesture): put everything back.
+  const onTouchCancel = () => {
+    const s = touch.current;
+    if (!s) return;
+    clearTimeout(s.timer);
+    s.reorder?.end(false);
+    if (s.locked === 'h') setSwipe(0);
     touch.current = null;
   };
 
@@ -872,11 +955,13 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
           </button>
         )}
         <div
+          ref={swipeEl}
           className={`relative flex select-none items-center bg-panel px-3 active:bg-hover ${v.compact ? 'gap-2 py-1' : 'gap-2.5 py-2'} ${p.active ? 'bg-hover' : ''}`}
           style={{ transform: `translateX(${swipe}px)`, transition: touch.current ? 'none' : 'transform 0.15s' }}
           onTouchStart={onTouchStart}
           onTouchMove={onTouchMove}
           onTouchEnd={onTouchEnd}
+          onTouchCancel={onTouchCancel}
           onClick={() => {
             if (Date.now() - lastLongPress.current < 600) return;
             if (swipe) return setSwipe(0);
