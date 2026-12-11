@@ -1,9 +1,8 @@
 import { useState } from 'react';
-import { Cloud, Download, LogOut, Plus, RefreshCw, Upload, X } from 'lucide-react';
+import { Cloud, Download, LogOut, RefreshCw, Upload } from 'lucide-react';
 import { accountIdKind, minPasswordLength, useAuth } from '../store/sync';
 import {
   cleanMobileTabs,
-  DEFAULT_MARKET_STRIP,
   DEFAULT_MOBILE_TABS,
   MOBILE_TAB_IDS,
   useSettings,
@@ -18,7 +17,7 @@ import { PageHeader } from '../components/PageHeader';
 import { DataSources } from '../components/DataSources';
 import { WatchlistDisplayOptions, resetWatchlistDisplay } from '../components/watchlistDisplay';
 import { VolumeBarOptions } from '../components/chart/VolumeBarOptions';
-import { openSymbolSearch } from '../components/SymbolSearch';
+import { MarketStripEditor, useStripSymbols } from '../components/MarketStrip';
 
 const TAB_LABELS: Record<MobileTabId, string> = {
   '/': 'Watchlist',
@@ -192,7 +191,8 @@ export default function SettingsPage() {
       location.reload();
     });
   const mobileTabs = cleanMobileTabs(s.mobileTabs);
-  const stripSymbols = s.marketStripSymbols?.length ? s.marketStripSymbols : DEFAULT_MARKET_STRIP;
+  const stripSymbols = useStripSymbols();
+  const [stripEditor, setStripEditor] = useState(false);
   return (
     <div className="flex h-full flex-col">
       <PageHeader title="Settings" back />
@@ -334,42 +334,19 @@ export default function SettingsPage() {
           </div>
           <Toggle label="Show market index strip" checked={s.showMarketStrip} onChange={(v) => s.set({ showMarketStrip: v })} />
           {s.showMarketStrip && (
-            <div className="pb-1 pt-1">
-              <div className="mb-1.5 flex items-center justify-between text-xs text-muted">
-                <span>Market strip symbols</span>
-                <button className="text-accent" onClick={() => s.set({ marketStripSymbols: [...DEFAULT_MARKET_STRIP] })}>
-                  Reset
-                </button>
+            <div className="flex items-center justify-between gap-3 py-1.5">
+              <div className="min-w-0">
+                <div>Market strip symbols</div>
+                <div className="truncate text-xs text-muted">
+                  {stripSymbols.length ? stripSymbols.map(displaySymbol).join(', ') : 'None'}
+                </div>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {stripSymbols.map((sym) => (
-                  <span key={sym} className="chip h-7 gap-1 pr-1.5">
-                    {displaySymbol(sym)}
-                    <button
-                      aria-label={`Remove ${sym}`}
-                      className="text-muted hover:text-fg"
-                      onClick={() => s.set({ marketStripSymbols: stripSymbols.filter((x) => x !== sym) })}
-                    >
-                      <X size={12} />
-                    </button>
-                  </span>
-                ))}
-                <button
-                  className="chip h-7 text-accent"
-                  onClick={() =>
-                    openSymbolSearch({
-                      title: 'Add to market strip',
-                      onSelect: (sym) => {
-                        if (!stripSymbols.includes(sym)) s.set({ marketStripSymbols: [...stripSymbols, sym] });
-                      },
-                    })
-                  }
-                >
-                  <Plus size={12} /> Add
-                </button>
-              </div>
+              <button className="btn-outline shrink-0" onClick={() => setStripEditor(true)}>
+                Customize…
+              </button>
             </div>
           )}
+          <MarketStripEditor open={stripEditor} onClose={() => setStripEditor(false)} />
         </Card>
         <section className="mb-3 overflow-hidden rounded-lg border border-line md:mb-4">
           <div className="flex items-center justify-between px-3 pt-3 md:px-4 md:pt-4">
