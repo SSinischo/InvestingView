@@ -12,7 +12,7 @@ import { useQuote } from '../../lib/stream';
 import { useAlerts } from '../../store/alerts';
 import { contractMultiplier, usePaper } from '../../store/paper';
 import { INDICATOR_MAP, defaultInputs } from '../../indicators/registry';
-import { changeClass, displaySymbol, fmtCompact, fmtPct, fmtPrice, isNum } from '../../lib/format';
+import { changeClass, displaySymbol, fmtCompact, fmtNum, fmtPct, fmtPrice, isNum } from '../../lib/format';
 import { providerLimitNote, RANGE_PRESETS } from '../../lib/intervals';
 import { SymbolLogo } from '../SymbolLogo';
 import { Menu, useMenu, toast } from '../ui';
@@ -224,7 +224,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
         id: 'pos',
         price: position.avgPrice,
         color: pnl >= 0 ? settings.upColor : settings.downColor,
-        title: `${position.qty > 0 ? 'Long' : 'Short'} ${Math.abs(position.qty)}  ${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}`,
+        title: `${position.qty > 0 ? 'Long' : 'Short'} ${fmtNum(Math.abs(position.qty), position.qty % 1 ? 4 : 0)}  ${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}`,
         style: 0,
         width: 1,
       });

@@ -232,7 +232,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
   useEffect(() => {
     if (page) return;
     const fn = (e: KeyboardEvent) => {
-      if (!selected || (e.target as HTMLElement).closest('input,textarea')) return;
+      if (!selected || (e.target as HTMLElement | null)?.closest?.('input,textarea')) return;
       const idx = rows.findIndex((r) => r.item === selected);
       if (e.key === 'Delete' || e.key === 'Backspace') {
         wl.removeSymbol(selected);

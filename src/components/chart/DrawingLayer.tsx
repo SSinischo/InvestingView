@@ -273,7 +273,7 @@ export const DrawingLayer = memo(function DrawingLayer({ engine, symbol, tool, s
       if (!el.closest?.('[data-drawing],[data-drawing-toolbar]')) setSelected(null);
     };
     const key = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest('input,textarea,select')) return;
+      if ((e.target as HTMLElement | null)?.closest?.('input,textarea,select')) return;
       if (e.key === 'Escape') {
         if (draft) setDraft(null);
         else if (tool) setTool(null);

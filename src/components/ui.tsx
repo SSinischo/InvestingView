@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, X } from 'lucide-react';
-import { useIsMobile } from '../hooks/common';
+import { useIsMobile, useKeyboardInset } from '../hooks/common';
 import { uid } from '../lib/format';
 
 // ------------------------------------------------------------------ Modal / bottom sheet
@@ -26,6 +26,7 @@ export function Modal({
   full?: boolean;
 }) {
   const mobile = useIsMobile();
+  const kb = useKeyboardInset(open && mobile && sheet);
   useEffect(() => {
     if (!open) return;
     const fn = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -37,6 +38,7 @@ export function Modal({
   return createPortal(
     <div
       className={`fixed inset-0 z-50 flex bg-black/50 ${asSheet ? 'items-end' : 'items-center justify-center p-4'}`}
+      style={asSheet && kb.inset ? { paddingBottom: kb.inset } : undefined}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
@@ -45,7 +47,8 @@ export function Modal({
             ? `animate-slide-up w-full rounded-t-2xl pb-safe ${full ? 'h-[92dvh]' : 'max-h-[88dvh]'}`
             : `max-h-[85vh] w-full rounded-lg border border-line ${full ? 'h-[85vh]' : ''}`
         }`}
-        style={asSheet ? undefined : { maxWidth: width }}
+        // With the keyboard up, the sheet sits on top of it and fits in the space that's left.
+        style={asSheet ? (kb.inset ? { maxHeight: kb.height - 12, ...(full ? { height: kb.height - 12 } : {}), paddingBottom: 0 } : undefined) : { maxWidth: width }}
       >
         {asSheet && <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-line" />}
         {title !== undefined && (
@@ -105,6 +108,7 @@ export function Popover({
 }) {
   const mobile = useIsMobile();
   const asSheet = mobile && sheet;
+  const kb = useKeyboardInset(open && asSheet);
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   useLayoutEffect(() => {
@@ -143,8 +147,8 @@ export function Popover({
   if (!open) return null;
   if (asSheet)
     return createPortal(
-      <div className="fixed inset-0 z-[60] flex items-end bg-black/50" onClick={(e) => e.target === e.currentTarget && onClose()}>
-        <div ref={ref} className={`animate-slide-up pb-safe max-h-[82dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl bg-panel text-[15px] text-fg shadow-2xl [&>*]:!w-full ${className}`}>
+      <div className="fixed inset-0 z-[60] flex items-end bg-black/50" style={kb.inset ? { paddingBottom: kb.inset } : undefined} onClick={(e) => e.target === e.currentTarget && onClose()}>
+        <div ref={ref} style={kb.inset ? { maxHeight: kb.height - 12, paddingBottom: 0 } : undefined} className={`animate-slide-up pb-safe max-h-[82dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl bg-panel text-[15px] text-fg shadow-2xl [&>*]:!w-full ${className}`}>
           <div className="sticky top-0 z-[1] bg-panel pb-1 pt-2">
             <div className="mx-auto h-1 w-10 rounded-full bg-line" />
             {title && <div className="truncate px-4 pt-2 text-[15px] font-semibold">{title}</div>}

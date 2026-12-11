@@ -121,7 +121,7 @@ function OrderTicket({ opts, onClose }: { opts: TicketOpts; onClose: () => void 
             <div className="flex justify-between">
               <span className="text-muted">Current position</span>
               <span className="tabular">
-                {pos.qty} @ {fmtPrice(pos.avgPrice)}
+                {fmtNum(pos.qty, pos.qty % 1 ? 4 : 0)} @ {fmtPrice(pos.avgPrice)}
               </span>
             </div>
           )}

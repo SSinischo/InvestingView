@@ -228,6 +228,8 @@ export const usePaper = create<PaperState>()(
           if (newQty !== 0 && Math.sign(newQty) !== Math.sign(qty)) avgPrice = price;
           qty = newQty;
         }
+        // Fractional fills add up with float noise (0.7071999999999998): keep 8 decimals.
+        qty = Math.round(qty * 1e8) / 1e8;
         if (Math.abs(qty) < 1e-9) delete positions[o.symbol];
         else positions[o.symbol] = { ...pos, qty, avgPrice, realized: pos.realized + realized };
         let orders = s.orders.map((x) => (x.id === o.id ? { ...x, status: 'filled' as const, filledAt: Date.now(), fillPrice: price } : x));
@@ -258,7 +260,7 @@ export const usePaper = create<PaperState>()(
         // A basket reports its fills in one summary instead.
         if (!o.basket)
           useToasts.getState().push(
-          { title: `Paper order filled`, body: `${o.side.toUpperCase()} ${o.qty} ${o.symbol} @ ${price.toFixed(price < 1 ? 4 : 2)}`, kind: 'success' },
+          { title: `Paper order filled`, body: `${o.side.toUpperCase()} ${+o.qty.toFixed(4)} ${o.symbol} @ ${price.toFixed(price < 1 ? 4 : 2)}`, kind: 'success' },
           4000,
         );
         get().snapshot();

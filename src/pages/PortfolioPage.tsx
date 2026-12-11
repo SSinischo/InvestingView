@@ -126,10 +126,11 @@ export default function PortfolioPage() {
           value={tab}
           onChange={setTab}
           tabs={[
-            { id: 'positions', label: `Positions (${positions.length})` },
-            { id: 'baskets', label: `Baskets${paper.baskets.length ? ` (${paper.baskets.length})` : ''}` },
-            { id: 'working', label: `${mobile ? 'Orders' : 'Working orders'} (${working.length})` },
-            { id: 'history', label: `History (${history.length})` },
+            // Phones drop the counts so all four tabs fit; working orders keep theirs since they need attention.
+            { id: 'positions', label: mobile ? 'Positions' : `Positions (${positions.length})` },
+            { id: 'baskets', label: mobile || !paper.baskets.length ? 'Baskets' : `Baskets (${paper.baskets.length})` },
+            { id: 'working', label: mobile ? `Orders${working.length ? ` (${working.length})` : ''}` : `Working orders (${working.length})` },
+            { id: 'history', label: mobile ? 'History' : `History (${history.length})` },
           ]}
         />
         {tab === 'positions' &&

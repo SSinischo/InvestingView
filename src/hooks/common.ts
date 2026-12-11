@@ -63,3 +63,30 @@ export function useLocalState<T>(key: string, initial: T) {
   }, [key, v]);
   return [v, setV] as const;
 }
+
+/**
+ * How much of the layout viewport the on-screen keyboard covers, and the height left above it (px).
+ * iOS Safari and recent Android Chrome shrink only the visual viewport when the keyboard opens, so a bottom
+ * sheet pinned to the layout viewport would otherwise sit behind the keyboard.
+ */
+export function useKeyboardInset(active = true): { inset: number; height: number } {
+  const [state, setState] = useState({ inset: 0, height: 0 });
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!active || !vv) return;
+    const update = () => {
+      const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      // Ignore small differences (browser toolbars collapsing); only a keyboard covers this much.
+      const next = inset > 80 ? { inset, height: Math.round(vv.height) } : { inset: 0, height: 0 };
+      setState((s) => (s.inset === next.inset && s.height === next.height ? s : next));
+    };
+    update();
+    vv.addEventListener('resize', update);
+    vv.addEventListener('scroll', update);
+    return () => {
+      vv.removeEventListener('resize', update);
+      vv.removeEventListener('scroll', update);
+    };
+  }, [active]);
+  return state;
+}
