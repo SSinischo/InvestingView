@@ -1,11 +1,11 @@
 import { memo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, LineChart, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, EyeOff, LineChart, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { useQuote } from '../lib/stream';
 import { changeClass, displaySymbol, fmtPct, fmtPrice } from '../lib/format';
 import { symbolName } from '../lib/symbols';
 import { Sparkline } from './Sparkline';
-import { Menu, Modal, useMenu } from './ui';
+import { Menu, Modal, useMenu, useToasts } from './ui';
 import { openSymbolSearch } from './SymbolSearch';
 import { DEFAULT_MARKET_STRIP, useSettings } from '../store/settings';
 
@@ -50,6 +50,14 @@ const moveInStrip = (sym: string, by: number) => {
   if (i < 0 || j < 0 || j >= list.length) return;
   [list[i], list[j]] = [list[j], list[i]];
   setStrip(list);
+};
+/** Hide the whole strip (Watchlist and Markets); the toast's tap and Settings bring it back. */
+export const hideStrip = () => {
+  useSettings.getState().set({ showMarketStrip: false });
+  useToasts.getState().push(
+    { title: 'Market strip hidden', body: 'Tap to undo, or turn it back on in Settings › Mobile & layout.', onClick: () => useSettings.getState().set({ showMarketStrip: true }) },
+    7000,
+  );
 };
 const searchAndAdd = () =>
   openSymbolSearch({
@@ -108,6 +116,7 @@ export function MarketStrip({ symbols, compact = false }: { symbols?: string[]; 
                   { label: 'Customize strip…', icon: <Pencil size={15} />, onClick: () => setEditing(true) },
                   { divider: true },
                   { label: 'Remove from strip', icon: <Trash2 size={15} />, danger: true, onClick: () => removeFromStrip(m.symbol) },
+                  { label: 'Hide market strip', icon: <EyeOff size={15} />, onClick: hideStrip },
                 ]
               : []
           }
@@ -215,9 +224,21 @@ export function MarketStripEditor({ open, onClose }: { open: boolean; onClose: (
       width={460}
       footer={
         <>
-          <button className="btn-ghost mr-auto gap-1.5" onClick={() => setStrip([...DEFAULT_MARKET_STRIP])}>
+          <button className="btn-ghost gap-1.5" onClick={() => setStrip([...DEFAULT_MARKET_STRIP])}>
             <RotateCcw size={14} /> Reset
           </button>
+          {show && (
+            <button
+              className="btn-ghost gap-1.5"
+              onClick={() => {
+                onClose();
+                hideStrip();
+              }}
+            >
+              <EyeOff size={14} /> Hide strip
+            </button>
+          )}
+          <span className="flex-1" />
           <button className="btn-primary" onClick={onClose}>
             Done
           </button>
