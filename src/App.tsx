@@ -30,6 +30,7 @@ import { PaperEngine } from './store/paper';
 import { IndicatorDialogsHost } from './components/chart/IndicatorDialogs';
 import { OrderTicketHost } from './components/OrderTicket';
 import { DynamicListDialogHost } from './components/DynamicListDialog';
+import { setForcedLandscape } from './lib/forceLandscape';
 
 const WatchlistPage = lazy(() => import('./pages/WatchlistPage'));
 const MarketsPage = lazy(() => import('./pages/MarketsPage'));
@@ -272,6 +273,9 @@ function Shell() {
   const startTab = useSettings((s) => s.mobileStartTab);
   const onChart = loc.pathname === '/chart' || loc.pathname.startsWith('/chart/') || (loc.pathname === '/' && startTab === '/chart');
   const hideTabs = mobile && (loc.pathname.startsWith('/symbol/') || (hideTabsOnChart && onChart));
+  const chartLandscape = useSettings((s) => s.chartLandscape);
+  const landscape = mobile && onChart && chartLandscape !== 'off' ? chartLandscape : null;
+  useEffect(() => setForcedLandscape(landscape), [landscape]);
   return (
     <div className="flex h-full flex-col overflow-hidden bg-panel">
       {!mobile && <DesktopHeader />}

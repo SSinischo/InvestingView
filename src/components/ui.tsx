@@ -98,8 +98,8 @@ export function Modal({
       <div
         className={`flex flex-col overflow-hidden bg-panel text-fg shadow-2xl ${
           asSheet
-            ? `animate-slide-up w-full rounded-t-2xl pb-safe ${full ? 'h-[92dvh]' : 'max-h-[88dvh]'}`
-            : `max-h-[85vh] w-full rounded-lg border border-line ${full ? 'h-[85vh]' : ''}`
+            ? `animate-slide-up w-full rounded-t-2xl pb-safe ${full ? 'h-[calc(var(--dvh)*92)]' : 'max-h-[calc(var(--dvh)*88)]'}`
+            : `max-h-[calc(var(--vh)*85)] w-full rounded-lg border border-line ${full ? 'h-[calc(var(--vh)*85)]' : ''}`
         }`}
         // With the keyboard up, the sheet sits on top of it and fits in the space that's left.
         style={
@@ -216,7 +216,7 @@ export function Popover({
             ...(kb.inset ? { maxHeight: kb.height - 12, paddingBottom: 0 } : {}),
             ...(drag.dy ? { transform: `translateY(${drag.dy}px)`, transition: 'none' } : {}),
           }}
-          className={`animate-slide-up pb-safe max-h-[82dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl bg-panel text-[15px] text-fg shadow-2xl [&>*]:!w-full ${className}`}
+          className={`animate-slide-up pb-safe max-h-[calc(var(--dvh)*82)] w-full overflow-y-auto overscroll-contain rounded-t-2xl bg-panel text-[15px] text-fg shadow-2xl [&>*]:!w-full ${className}`}
         >
           <div className="sticky top-0 z-[1] bg-panel pb-1 pt-2 touch-none" {...drag.handleProps}>
             <div className="mx-auto h-1 w-10 rounded-full bg-line" />
@@ -230,7 +230,7 @@ export function Popover({
   return createPortal(
     <div
       ref={ref}
-      className={`fixed z-[60] max-h-[70vh] overflow-auto rounded-md border border-line bg-panel py-1 text-sm shadow-xl ${className}`}
+      className={`fixed z-[60] max-h-[calc(var(--vh)*70)] overflow-auto rounded-md border border-line bg-panel py-1 text-sm shadow-xl ${className}`}
       style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
     >
       {children}

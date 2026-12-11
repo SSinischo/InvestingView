@@ -31,6 +31,9 @@
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
+  /* Viewport-height units that follow forced landscape (where the page's height is the screen's width). */
+  --vh: 1vh;
+  --dvh: 1dvh;
   --sv-font-size: 14px;
   color-scheme: light;
 }
@@ -103,6 +106,49 @@ html.standalone-ios body {
 }
 html.standalone-ios body {
   bottom: auto;
+}
+
+/*
+ * Forced landscape on mobile Supercharts (src/lib/forceLandscape.ts): with the phone upright, turn the whole body
+ * a quarter turn. --fl-w / --fl-h are the rotated body's width and height (the upright screen's height and width).
+ * Safe-area insets turn with it: 'cw' puts the page's left edge along the screen's top, 'ccw' along its bottom.
+ */
+html.force-landscape body,
+html.standalone-ios.force-landscape body {
+  inset: auto;
+  top: 0;
+  left: 0;
+  width: var(--fl-w);
+  height: var(--fl-h);
+  transform-origin: 0 0;
+}
+html.force-landscape-cw body {
+  transform: translateX(var(--fl-h)) rotate(90deg);
+}
+html.force-landscape-ccw body {
+  transform: translateY(var(--fl-w)) rotate(-90deg);
+}
+html.force-landscape {
+  --vh: calc(var(--fl-h) / 100);
+  --dvh: calc(var(--fl-h) / 100);
+}
+html.force-landscape-cw {
+  --safe-top: env(safe-area-inset-right, 0px);
+  --safe-right: env(safe-area-inset-bottom, 0px);
+  --safe-bottom: env(safe-area-inset-left, 0px);
+  --safe-left: env(safe-area-inset-top, 0px);
+}
+html.force-landscape-ccw {
+  --safe-top: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-right, 0px);
+  --safe-left: env(safe-area-inset-bottom, 0px);
+}
+html.standalone-ios.force-landscape-cw {
+  --safe-left: calc(env(safe-area-inset-top, 0px) + var(--standalone-top-gap));
+}
+html.standalone-ios.force-landscape-ccw {
+  --safe-right: calc(env(safe-area-inset-top, 0px) + var(--standalone-top-gap));
 }
 
 * {

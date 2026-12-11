@@ -310,6 +310,17 @@ export default function SettingsPage() {
             </select>
           </label>
           <Toggle label="Hide bottom tabs on Supercharts (full-screen chart)" checked={s.hideTabsOnChart} onChange={(v) => s.set({ hideTabsOnChart: v })} />
+          <label className="flex items-center justify-between gap-3 py-1.5">
+            <div>
+              <div>Open Supercharts in landscape</div>
+              <div className="text-xs text-muted">Ignores device rotation; upright again while typing</div>
+            </div>
+            <select className="input" value={s.chartLandscape} onChange={(e) => s.set({ chartLandscape: e.target.value as 'off' | 'cw' | 'ccw' })}>
+              <option value="off">Off</option>
+              <option value="cw">Phone turned left</option>
+              <option value="ccw">Phone turned right</option>
+            </select>
+          </label>
           <div className="flex items-center justify-between gap-3 py-1.5">
             <div>
               <div>Home-screen top clearance (iOS)</div>

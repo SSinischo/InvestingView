@@ -104,6 +104,11 @@ export interface SettingsState {
   mobileStartTab: MobileTabId;
   /** Hide the mobile bottom tab bar on /chart for maximum vertical chart space (off by default). */
   hideTabsOnChart: boolean;
+  /**
+   * Show Supercharts in landscape on phones whatever way the device is held ('off' by default). 'cw' turns the
+   * page so it reads with the phone turned left, 'ccw' with it turned right.
+   */
+  chartLandscape: 'off' | 'cw' | 'ccw';
   /** Optional override (px) for the iOS standalone top status-bar clearance; null = auto (14px). */
   standaloneTopGap: number | null;
   /** Show the horizontally scrolling market strip on Watchlist & Markets. */
@@ -212,6 +217,7 @@ export const useSettings = create<SettingsState>()(
       mobileTabs: [...DEFAULT_MOBILE_TABS],
       mobileStartTab: '/',
       hideTabsOnChart: false,
+      chartLandscape: 'off',
       standaloneTopGap: null,
       showMarketStrip: true,
       marketStripSymbols: [...DEFAULT_MARKET_STRIP],

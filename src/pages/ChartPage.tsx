@@ -346,7 +346,7 @@ export default function ChartPage() {
       </Popover>
 
       <Modal open={wlSheet} onClose={() => setWlSheet(false)} full>
-        <div className="h-[80dvh]">
+        <div className="h-[calc(var(--dvh)*80)]">
           <Watchlist
             variant="page"
             activeSymbol={active.symbol}

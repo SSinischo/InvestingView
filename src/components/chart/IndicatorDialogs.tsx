@@ -843,7 +843,7 @@ function IndicatorSettings({ opts, onClose }: { opts: SettingsOpts; onClose: () 
             </div>
             {fxOpen && <SnippetDrawer onInsert={(snip) => editorRef.current?.insert(snip)} onClose={() => setFxOpen(false)} />}
             <CodeEditor
-              className="h-[min(48dvh,380px)]"
+              className="h-[min(calc(var(--dvh)*48),380px)]"
               minHeight={160}
               editorRef={editorRef}
               value={code}
