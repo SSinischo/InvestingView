@@ -103,6 +103,7 @@ export function getState(userId: number) {
 
 export function putState(userId: number, key: string, value: unknown) {
   if (!/^[a-z0-9_-]{1,64}$/i.test(key)) throw new AuthError('Invalid key');
+  if (value === undefined) throw new AuthError('Missing state value', 400);
   const json = JSON.stringify(value);
   if (json.length > 20_000_000) throw new AuthError('State too large', 413);
   const updated = Date.now();

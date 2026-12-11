@@ -280,21 +280,13 @@ class CoinbaseStreamProvider implements StreamProvider {
         if (m.type !== 'ticker' || !m.product_id) return;
         const p = Number(m.price);
         if (!Number.isFinite(p) || p <= 0) return;
-        const open24 = Number(m.open_24h);
         const tick: Tick = {
           s: m.product_id,
           p,
           t: m.time ? Date.parse(m.time) || Date.now() : Date.now(),
           mh: 1,
         };
-        if (Number.isFinite(open24) && open24 > 0) {
-          tick.o = open24;
-          tick.c = p - open24;
-          tick.cp = ((p - open24) / open24) * 100;
-        }
-        const hi = Number(m.high_24h), lo = Number(m.low_24h);
-        if (Number.isFinite(hi) && hi > 0) tick.h = hi;
-        if (Number.isFinite(lo) && lo > 0) tick.l = lo;
+        // Omit Coinbase's rolling 24h open/change/high/low so they don't oscillate against Yahoo's UTC-day reference.
         const bid = Number(m.best_bid), ask = Number(m.best_ask);
         if (Number.isFinite(bid) && bid > 0) tick.b = bid;
         if (Number.isFinite(ask) && ask > 0) tick.a = ask;
@@ -347,6 +339,7 @@ export class StreamHub {
   private pollMs = Number(process.env.QUOTE_POLL_MS ?? 10_000);
   private pollTimer: NodeJS.Timeout | null = null;
   private flushTimer: NodeJS.Timeout | null = null;
+  private polling = false;
 
   constructor() {
     // Providers are tried in order; each symbol is claimed by the first provider that accepts it.
@@ -380,14 +373,23 @@ export class StreamHub {
       this.clients.set(ws, state);
       let alive = true;
       ws.on('pong', () => (alive = true));
+      ws.on('error', () => ws.terminate());
       const ping = setInterval(() => {
         if (!alive) return ws.terminate();
         alive = false;
-        ws.ping();
+        try {
+          ws.ping();
+        } catch {
+          ws.terminate();
+        }
       }, 30_000);
       ws.on('message', (raw) => {
         try {
           const msg = JSON.parse(raw.toString());
+          if (msg.op === 'ping') {
+            this.send(ws, { type: 'pong', t: Date.now() });
+            return;
+          }
           const syms: string[] = Array.isArray(msg.symbols)
             ? msg.symbols.map((s: unknown) => String(s).toUpperCase()).slice(0, 2000)
             : [];
@@ -408,7 +410,14 @@ export class StreamHub {
   private subscribe(ws: WebSocket, state: ClientState, symbols: string[]) {
     // Bound the total per connection so one client can't inflate upstream subscriptions indefinitely.
     const room = Math.max(0, MAX_SYMBOLS_PER_CLIENT - state.symbols.size);
-    const fresh = symbols.filter((s) => !state.symbols.has(s) && /^[A-Z0-9^=.\-]{1,24}$/.test(s)).slice(0, room);
+    const seen = new Set<string>();
+    const fresh: string[] = [];
+    for (const s of symbols) {
+      if (fresh.length >= room) break;
+      if (seen.has(s) || state.symbols.has(s) || !/^[A-Z0-9^=.\-]{1,24}$/.test(s)) continue;
+      seen.add(s);
+      fresh.push(s);
+    }
     for (const s of fresh) {
       state.symbols.add(s);
       this.refs.set(s, (this.refs.get(s) ?? 0) + 1);
@@ -454,22 +463,23 @@ export class StreamHub {
   private mergePolledQuote(q: Quote): Quote {
     const prev = this.quotes.get(q.symbol);
     let out = q;
-    // Preserve fresher streamed regular & extended-hours prices when the REST snapshot lags behind WS ticks.
-    if (prev?.time && q.time && prev.time > q.time) {
+    // Preserve fresher streamed prices when the REST snapshot lags behind WS ticks,
+    // without blocking newer REST extended-hours quotes or carrying stale prices across sessions.
+    const prevRecent = prev?.time && q.time && prev.time > q.time && prev.time - q.time < 4 * 3600_000;
+    if (prevRecent) {
+      const sameReg = prev.marketState === 'REGULAR' || q.marketState === 'REGULAR';
       out = {
         ...q,
-        price: prev.price,
-        change: prev.change,
-        changePercent: prev.changePercent,
+        ...(sameReg ? { price: prev.price, change: prev.change, changePercent: prev.changePercent } : {}),
         time: prev.time,
         bid: prev.bid ?? q.bid,
         ask: prev.ask ?? q.ask,
-        preMarketPrice: prev.preMarketPrice ?? q.preMarketPrice,
-        preMarketChange: prev.preMarketChange ?? q.preMarketChange,
-        preMarketChangePercent: prev.preMarketChangePercent ?? q.preMarketChangePercent,
-        postMarketPrice: prev.postMarketPrice ?? q.postMarketPrice,
-        postMarketChange: prev.postMarketChange ?? q.postMarketChange,
-        postMarketChangePercent: prev.postMarketChangePercent ?? q.postMarketChangePercent,
+        preMarketPrice: q.preMarketPrice ?? prev.preMarketPrice,
+        preMarketChange: q.preMarketChange ?? prev.preMarketChange,
+        preMarketChangePercent: q.preMarketChangePercent ?? prev.preMarketChangePercent,
+        postMarketPrice: q.postMarketPrice ?? prev.postMarketPrice,
+        postMarketChange: q.postMarketChange ?? prev.postMarketChange,
+        postMarketChangePercent: q.postMarketChangePercent ?? prev.postMarketChangePercent,
       };
     }
     this.quotes.set(q.symbol, out);
@@ -531,8 +541,20 @@ export class StreamHub {
   }
 
   private async poll() {
+    if (this.polling) return;
+    // Periodically prune cached quotes for unsubscribed symbols so memory stays bounded.
+    if (this.quotes.size > Math.max(500, this.refs.size * 2)) {
+      const cutoff = Date.now() - 10 * 60_000;
+      for (const [s, at] of this.quoteAt) {
+        if (!this.refs.has(s) && at < cutoff) {
+          this.quotes.delete(s);
+          this.quoteAt.delete(s);
+        }
+      }
+    }
     const symbols = [...this.refs.keys()];
     if (!symbols.length) return;
+    this.polling = true;
     try {
       const qs = await getQuotes(symbols, 5000);
       const merged = qs.map((q) => this.mergePolledQuote(q));
@@ -542,11 +564,13 @@ export class StreamHub {
       }
     } catch {
       /* transient upstream failures are fine */
+    } finally {
+      this.polling = false;
     }
   }
 
   private send(ws: WebSocket, msg: unknown) {
-    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg), () => {});
   }
 
   stop() {

@@ -163,7 +163,7 @@ export const useWatchlists = create<WatchlistState>()(
         renameList: (id, name) => set((s) => ({ lists: s.lists.map((l) => (l.id === id ? { ...l, name } : l)), ...touch() })),
         duplicateList: (id) => {
           const l = get().lists.find((x) => x.id === id);
-          if (l?.dynamic) get().createDynamic(`${l.name} (copy)`, { ...l.dynamic });
+          if (l?.dynamic) get().createDynamic(`${l.name} (copy)`, JSON.parse(JSON.stringify(l.dynamic)));
           else if (l) get().createList(`${l.name} (copy)`, [...l.items]);
         },
         deleteList: (id) =>
@@ -183,12 +183,20 @@ export const useWatchlists = create<WatchlistState>()(
           }),
         addSymbols: (symbols, listId) =>
           dyn(listId)
-            ? symbols.forEach((sym) => get().pin(sym, true, listId))
+            ? patchList(listId, (l) => {
+                const d = l.dynamic;
+                if (!d) return l;
+                const addSet = new Set(symbols);
+                const pinned = [...d.pinned, ...symbols.filter((sym, i) => !d.pinned.includes(sym) && symbols.indexOf(sym) === i)];
+                const hidden = d.hidden.filter((h) => !addSet.has(h));
+                return withDynamic(l, { ...d, pinned, hidden });
+              })
             : update(listId, (items) => [...items, ...symbols.filter((s, i) => !items.includes(s) && symbols.indexOf(s) === i)]),
         removeItem: (index, listId) => update(listId, (items) => items.filter((_, i) => i !== index)),
         removeSymbol: (symbol, listId) => update(listId, (items) => items.filter((s) => s !== symbol)),
         moveItem: (from, to, listId) =>
           update(listId, (items) => {
+            if (from < 0 || from >= items.length) return items;
             const [it] = items.splice(from, 1);
             items.splice(Math.max(0, Math.min(to, items.length)), 0, it);
             return items;
@@ -231,11 +239,15 @@ export const useWatchlists = create<WatchlistState>()(
             return { flags, ...touch() };
           }),
         importText: (name, text) => {
-          const items = text
-            .split(/[\s,;]+/)
+          // Split by commas/semicolons/newlines first so multi-word section headers (###BIG TECH) stay intact.
+          const rawTokens = text
+            .split(/[\r\n,;]+/)
             .map((t) => t.trim())
             .filter(Boolean)
-            .map((t) => (isSection(t) ? t : (fromTradingViewOption(t) ?? (t.includes(':') ? t.split(':')[1] : t))).toUpperCase().replace(/^###/, '###'));
+            .flatMap((t) => (isSection(t) ? [t] : t.split(/\s+/).filter(Boolean)));
+          const items = rawTokens.map((t) =>
+            (isSection(t) ? t : (fromTradingViewOption(t) ?? (t.includes(':') ? t.split(':')[1] : t))).toUpperCase().replace(/^###/, '###'),
+          );
           return get().createList(name, [...new Set(items)]);
         },
         createDynamic: (name, spec) => {

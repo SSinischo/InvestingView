@@ -25,8 +25,8 @@ async function tryFetch(url: string): Promise<{ data: Buffer; type: string } | n
   try {
     const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(6000) });
     if (!r.ok) return null;
-    const type = r.headers.get('content-type') ?? '';
-    if (!type.startsWith('image/')) return null;
+    const type = (r.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+    if (!type.startsWith('image/') || type === 'image/svg+xml') return null;
     const data = Buffer.from(await r.arrayBuffer());
     if (data.length < 120) return null; // blank/placeholder images
     return { data, type };
@@ -64,9 +64,13 @@ const safe = (s: string) => s.replace(/[^A-Za-z0-9._=^-]/g, '_');
 
 export async function getLogo(symbol: string): Promise<{ data: Buffer; type: string } | null> {
   const s = symbol.toUpperCase();
+  const baseName = safe(s);
+  if (!baseName || baseName === '.' || baseName === '..' || baseName.includes('..')) return null;
   return cached(`logo:${s}`, 24 * 3600_000, async () => {
     await mkdir(DIR, { recursive: true });
-    const file = path.join(DIR, safe(s));
+    const dirResolved = path.resolve(DIR);
+    const file = path.resolve(dirResolved, baseName);
+    if (!file.startsWith(dirResolved + path.sep)) return null;
     try {
       const data = await readFile(file);
       if (data.equals(MISS)) {

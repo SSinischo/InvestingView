@@ -258,7 +258,9 @@ export async function getHistory(opts: {
           t = localDateUtc(t, meta.exchangeTimezoneName, gmt);
         } else if (out.t.length) {
           const prev = out.t[out.t.length - 1];
-          if (t > prev && (t - prev) % step !== 0) t = prev + Math.floor((t - prev) / step) * step;
+          // Only fold a live mid-bar quote tick into the current bar; preserve :00/:30 session transitions on 60m charts
+          // (e.g. 9:00 pre-market -> 9:30 regular open -> 10:30, 15:30 -> 16:00 post-market).
+          if (t > prev && t - prev < step && (step < 3600 || t % 1800 !== 0)) t = prev;
         }
         const n = out.t.length;
         const prevT = out.t[n - 1];
@@ -663,8 +665,9 @@ export async function getRecommendations(symbol: string): Promise<string[]> {
 }
 
 export async function getTrending(region = 'US'): Promise<string[]> {
-  return cached(`trending:${region}`, 300_000, async () => {
-    const j = await yahoo.request(`/v1/finance/trending/${region}`, { params: { count: 25 } });
+  const r = /^[A-Z]{2}$/i.test(region) ? region.toUpperCase() : 'US';
+  return cached(`trending:${r}`, 300_000, async () => {
+    const j = await yahoo.request(`/v1/finance/trending/${encodeURIComponent(r)}`, { params: { count: 25 } });
     return (j?.finance?.result?.[0]?.quotes ?? []).map((x: any) => x.symbol);
   }, 1_800_000);
 }

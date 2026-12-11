@@ -15,6 +15,8 @@ export const DYNAMIC_SORTS: { field: string; label: string; assets: DynamicSpec[
   { field: 'fiftytwowkpercentchange', label: '52-week change', assets: ['EQUITY'] },
   { field: 'forward_dividend_yield', label: 'Dividend yield', assets: ['EQUITY'] },
   { field: 'peratio.lasttwelvemonths', label: 'P/E', assets: ['EQUITY'] },
+  { field: 'forward_pe', label: 'Forward P/E', assets: ['EQUITY'] },
+  { field: 'pricebookratio.quarterly', label: 'Price / Book', assets: ['EQUITY'] },
 ];
 
 export const REFRESH_CHOICES = [1, 5, 15, 60];
@@ -65,7 +67,18 @@ export const DYNAMIC_PRESETS: DynamicPreset[] = [
 /** A dynamic spec from a screen saved in the screener. */
 export function specFromScreen(s: SavedScreen): DynamicSpec {
   const asset = s.asset === 'ETF' ? 'ETF' : 'EQUITY';
-  const sortField = { mcap: asset === 'ETF' ? 'fundnetassets' : 'intradaymarketcap', chg: 'percentchange', vol: 'dayvolume', avgvol: 'avgdailyvol3m', price: 'intradayprice', w52: 'fiftytwowkpercentchange', dy: 'forward_dividend_yield', pe: 'peratio.lasttwelvemonths' }[s.sort?.col ?? 'mcap'];
+  const sortField = {
+    mcap: asset === 'ETF' ? 'fundnetassets' : 'intradaymarketcap',
+    chg: 'percentchange',
+    vol: 'dayvolume',
+    avgvol: 'avgdailyvol3m',
+    price: 'intradayprice',
+    w52: 'fiftytwowkpercentchange',
+    dy: 'forward_dividend_yield',
+    pe: 'peratio.lasttwelvemonths',
+    fpe: 'forward_pe',
+    pb: 'pricebookratio.quarterly',
+  }[s.sort?.col ?? 'mcap'];
   return blankSpec({
     asset,
     region: s.region,
@@ -77,7 +90,11 @@ export function specFromScreen(s: SavedScreen): DynamicSpec {
 
 /** The query part of a spec: when it changes, the matches are fetched again. */
 export const queryKey = (d: DynamicSpec) =>
-  JSON.stringify(d.source === 'predefined' ? [d.predefined, d.limit, d.hidden.length] : [d.asset, d.region, d.filters, d.logic, d.sort, d.limit, d.hidden.length]);
+  JSON.stringify(
+    d.source === 'predefined'
+      ? [d.predefined, d.limit, d.hidden.length, d.pinned.length]
+      : [d.asset, d.region, d.filters, d.logic, d.sort, d.limit, d.hidden.length, d.pinned.length],
+  );
 
 /** Fetch a spec's matches, enough of them to fill `limit` after hidden symbols drop out. */
 export async function runDynamic(d: DynamicSpec): Promise<{ symbols: string[]; total: number }> {
@@ -111,6 +128,7 @@ export function useDynamicRefresh(list: Watchlist): DynamicStatus {
   const [error, setError] = useState<string>();
   const [total, setTotal] = useState<number>();
   const [tick, setTick] = useState(0);
+  const lastTick = useRef(0);
   const req = useRef(0);
   const key = d ? queryKey(d) : '';
   const lastKey = useRef('');
@@ -139,22 +157,28 @@ export function useDynamicRefresh(list: Watchlist): DynamicStatus {
     const sig = `${list.id}|${key}`;
     // A changed query on the same list; switching lists alone isn't a change.
     const changed = lastKey.current.startsWith(`${list.id}|`) && lastKey.current !== sig;
+    const forced = tick !== lastTick.current;
+    lastTick.current = tick;
     const due = d.refresh * 60_000;
     let timer: ReturnType<typeof setTimeout>;
     const schedule = (ms: number) => {
+      clearTimeout(timer);
       timer = setTimeout(() => {
         if (document.visibilityState === 'visible') run();
         schedule(due);
       }, ms);
     };
-    if (tick || age >= due || changed || !d.refreshed) {
+    if (forced || age >= due || changed || !d.refreshed) {
       run();
       schedule(due);
     } else schedule(due - age);
     lastKey.current = sig;
     const onVisible = () => {
       const spec = useWatchlists.getState().lists.find((l) => l.id === list.id)?.dynamic;
-      if (document.visibilityState === 'visible' && spec && Date.now() - (spec.refreshed ?? 0) >= due) run();
+      if (document.visibilityState === 'visible' && spec && Date.now() - (spec.refreshed ?? 0) >= due) {
+        run();
+        schedule(due);
+      }
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {

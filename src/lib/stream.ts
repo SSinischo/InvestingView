@@ -25,21 +25,21 @@ export const useQuoteStore = create<QuoteState>((set) => ({
       const next = { ...s.quotes };
       for (const q of qs) {
         const prev = next[q.symbol];
-        // Keep the streamed (fresher) price & extended-hours fields if the REST snapshot is older.
-        if (prev?.time && q.time && prev.time > q.time && prev.tickAt) {
+        // Keep the streamed (fresher) price if the REST snapshot is older, without blocking newer REST extended-hours updates.
+        const prevRecent = prev?.time && q.time && prev.time > q.time && prev.tickAt && prev.time - q.time < 4 * 3600_000;
+        if (prevRecent) {
+          const sameReg = prev.marketState === 'REGULAR' || q.marketState === 'REGULAR';
           next[q.symbol] = {
             ...q,
-            price: prev.price,
-            change: prev.change,
-            changePercent: prev.changePercent,
+            ...(sameReg ? { price: prev.price, change: prev.change, changePercent: prev.changePercent } : {}),
             bid: prev.bid ?? q.bid,
             ask: prev.ask ?? q.ask,
-            preMarketPrice: prev.preMarketPrice ?? q.preMarketPrice,
-            preMarketChange: prev.preMarketChange ?? q.preMarketChange,
-            preMarketChangePercent: prev.preMarketChangePercent ?? q.preMarketChangePercent,
-            postMarketPrice: prev.postMarketPrice ?? q.postMarketPrice,
-            postMarketChange: prev.postMarketChange ?? q.postMarketChange,
-            postMarketChangePercent: prev.postMarketChangePercent ?? q.postMarketChangePercent,
+            preMarketPrice: q.preMarketPrice ?? prev.preMarketPrice,
+            preMarketChange: q.preMarketChange ?? prev.preMarketChange,
+            preMarketChangePercent: q.preMarketChangePercent ?? prev.preMarketChangePercent,
+            postMarketPrice: q.postMarketPrice ?? prev.postMarketPrice,
+            postMarketChange: q.postMarketChange ?? prev.postMarketChange,
+            postMarketChangePercent: q.postMarketChangePercent ?? prev.postMarketChangePercent,
             time: prev.time,
             dir: prev.dir,
             tickAt: prev.tickAt,
@@ -121,6 +121,8 @@ class StreamClient {
   private polling = false;
   private lastPoll = 0;
   private retryTimer: number | null = null;
+  private pongTimer: number | null = null;
+  private hiddenAt = 0;
   private feeds = new BrowserFeeds((ticks) => this.deliver(ticks));
 
   constructor() {
@@ -134,12 +136,29 @@ class StreamClient {
       }
       this.updateFeeds();
     });
-    document.addEventListener('visibilitychange', () => {
+    const onResume = (wasOffline = false) => {
       if (document.visibilityState !== 'visible') return;
-      // Reconnect right away after a background drop, but keep the slow retry on hosts where /ws never opens.
-      if ((!this.ws || this.ws.readyState > 1) && (this.everOpened || this.retryTimer === null)) this.connect();
-      this.feeds.wake();
-      this.poll(true);
+      const sleptMs = this.hiddenAt ? Date.now() - this.hiddenAt : 0;
+      this.hiddenAt = 0;
+      if (wasOffline) this.backoff = 1000;
+      // On mobile PWAs, sockets frequently survive as zombies (readyState === OPEN) after sleep.
+      // Probe an open WS with an app-level ping and force-reconnect if it doesn't answer promptly.
+      if (this.ws?.readyState === WebSocket.OPEN) {
+        if (wasOffline || sleptMs > 5_000) this.probeWs();
+      } else if ((!this.ws || this.ws.readyState > 1) && (this.everOpened || wasOffline || this.retryTimer === null)) {
+        this.connect();
+      }
+      this.feeds.wake(wasOffline || sleptMs > 15_000);
+      // Always pull a fresh REST snapshot immediately on wake/reconnect so prices catch up even before WS resumes.
+      if (wasOffline || sleptMs > 5_000 || !this.streaming) this.poll(true, true);
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') this.hiddenAt = Date.now();
+      else onResume(false);
+    });
+    window.addEventListener('online', () => onResume(true));
+    window.addEventListener('pageshow', (e) => {
+      if (e.persisted) onResume(true);
     });
     window.setInterval(() => this.poll(), 1_000);
     // Pick the route at startup (server stream or browser feeds), so it's settled before the first subscription.
@@ -147,6 +166,43 @@ class StreamClient {
       if (!this.ws) this.connect();
       this.updateFeeds();
     }, 0);
+  }
+
+  /** Verify an apparently-open WebSocket is alive; force-close & reconnect if silent for 3s. */
+  private probeWs() {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    this.clearPongTimer();
+    try {
+      ws.send(JSON.stringify({ op: 'ping' }));
+    } catch {
+      ws.close();
+      return;
+    }
+    this.pongTimer = window.setTimeout(() => {
+      this.pongTimer = null;
+      if (this.ws === ws) {
+        this.backoff = 1000;
+        this.closeWs();
+        this.connect();
+      }
+    }, 3_000);
+  }
+
+  private clearPongTimer() {
+    if (this.pongTimer !== null) {
+      clearTimeout(this.pongTimer);
+      this.pongTimer = null;
+    }
+  }
+
+  /** Force a fresh connection and quote refresh (e.g. after sign-in or manual reconnect). */
+  reconnect() {
+    this.backoff = 1000;
+    this.closeWs();
+    if (this.mode !== 'browser') this.connect();
+    this.feeds.wake(true);
+    this.poll(true, true);
   }
 
   private get mode() {
@@ -182,8 +238,9 @@ class StreamClient {
   }
 
   /** REST refresh of every subscribed symbol: the only source while nothing streams, a slower top-up beside feeds. */
-  private poll(force = false) {
-    if (this.polling || this.streaming || document.visibilityState !== 'visible') return;
+  private poll(force = false, allowWhileStreaming = false) {
+    if (this.polling || document.visibilityState !== 'visible') return;
+    if (!allowWhileStreaming && this.streaming) return;
     const feedsLive = this.feeds.active && this.feeds.live;
     if (!force && Date.now() - this.lastPoll < (feedsLive ? POLL_WITH_FEEDS_MS : POLL_MS) - 250) return;
     const symbols = [...this.refs.keys()];
@@ -198,7 +255,7 @@ class StreamClient {
             const before = useQuoteStore.getState().quotes;
             // Without a feed, regular-session price changes also go to tick listeners so open charts keep moving.
             const ticks: Tick[] = [];
-            if (!feedsLive)
+            if (!feedsLive && !this.streaming)
               for (const q of qs) {
                 const prev = before[q.symbol];
                 if (prev && q.price && q.time && q.price !== prev.price && q.time > (prev.time ?? 0))
@@ -210,19 +267,23 @@ class StreamClient {
           })
           .catch(() => false),
       );
-    Promise.all(batches).then((ok) => {
-      this.polling = false;
-      if (this.streaming) return;
-      if (this.feeds.active && this.feeds.live) {
-        useQuoteStore.setState({ connected: true, transport: 'browser' });
-        return;
-      }
-      const live = ok.some(Boolean);
-      useQuoteStore.setState({ connected: live, transport: live ? 'poll' : null });
-    });
+    Promise.all(batches)
+      .then((ok) => {
+        if (this.streaming) return;
+        if (this.feeds.active && this.feeds.live) {
+          useQuoteStore.setState({ connected: true, transport: 'browser' });
+          return;
+        }
+        const live = ok.some(Boolean);
+        useQuoteStore.setState({ connected: live, transport: live ? 'poll' : null });
+      })
+      .finally(() => {
+        this.polling = false;
+      });
   }
 
   private closeWs() {
+    this.clearPongTimer();
     if (this.retryTimer !== null) clearTimeout(this.retryTimer);
     this.retryTimer = null;
     const ws = this.ws;
@@ -255,8 +316,10 @@ class StreamClient {
       this.pendingUnsub.clear();
     };
     ws.onmessage = (e) => {
+      this.clearPongTimer();
       try {
         const msg = JSON.parse(e.data);
+        if (msg.type === 'pong') return;
         if (msg.type === 'quotes') useQuoteStore.getState().applyQuotes(msg.d);
         else if (msg.type === 'ticks') {
           useQuoteStore.getState().applyTicks(msg.d);
@@ -268,6 +331,7 @@ class StreamClient {
     };
     ws.onclose = () => {
       if (this.ws !== ws) return;
+      this.clearPongTimer();
       this.ws = null;
       if (!this.everOpened) this.wsFailed = true;
       if (useQuoteStore.getState().transport === 'ws') useQuoteStore.setState({ connected: false, transport: null });
@@ -314,8 +378,13 @@ class StreamClient {
         else this.pendingSub.add(s);
       }
     }
-    // Load snapshots for anything not yet in the store.
-    const missing = fresh.filter((s) => !useQuoteStore.getState().quotes[s]);
+    // Load snapshots for anything missing or stale (e.g. re-visiting a symbol after a while).
+    const now = Date.now();
+    const quotes = useQuoteStore.getState().quotes;
+    const missing = fresh.filter((s) => {
+      const q = quotes[s];
+      return !q || (!this.streaming && q.tickAt !== undefined && now - q.tickAt > 60_000);
+    });
     if (missing.length) {
       for (let i = 0; i < missing.length; i += 100)
         fetchQuotes(missing.slice(i, i + 100))

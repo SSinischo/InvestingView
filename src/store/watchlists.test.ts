@@ -71,10 +71,20 @@ describe('dynamic watchlists', () => {
     expect(list()).toEqual({ id, name: 'Gainers', items: ['TSLA', 'AAA', 'BBB', 'CCC'] });
   });
 
-  it('a copy of a dynamic list stays dynamic', () => {
+  it('a copy of a dynamic list stays dynamic and deep-clones its spec', () => {
     const id = make();
     st().duplicateList(id);
-    expect(list().dynamic?.results).toEqual(['AAA', 'BBB', 'CCC', 'DDD']);
-    expect(list().id).not.toBe(id);
+    const copy = list();
+    expect(copy.dynamic?.results).toEqual(['AAA', 'BBB', 'CCC', 'DDD']);
+    expect(copy.id).not.toBe(id);
+    st().pin('NVDA', true, copy.id);
+    expect(st().lists.find((l) => l.id === id)!.dynamic!.pinned).toEqual([]);
+  });
+
+  it('importText preserves multi-word section headers and moveItem guards bounds', () => {
+    st().importText('Imported', '###BIG TECH,AAPL,MSFT,###SEMIS,NVDA');
+    expect(list().items).toEqual(['###BIG TECH', 'AAPL', 'MSFT', '###SEMIS', 'NVDA']);
+    st().moveItem(99, 0);
+    expect(list().items).toEqual(['###BIG TECH', 'AAPL', 'MSFT', '###SEMIS', 'NVDA']);
   });
 });

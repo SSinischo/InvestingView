@@ -18,7 +18,9 @@ export const openAlertDialog = (opts: DialogOpts) => useAlertDialog.setState({ o
 
 export function AlertDialogHost() {
   const opts = useAlertDialog((s) => s.opts);
-  return opts ? <AlertDialog opts={opts} onClose={() => useAlertDialog.setState({ opts: null })} /> : null;
+  return opts ? (
+    <AlertDialog key={opts.editId ?? `${opts.symbol}:${opts.price ?? ''}`} opts={opts} onClose={() => useAlertDialog.setState({ opts: null })} />
+  ) : null;
 }
 
 function AlertDialog({ opts, onClose }: { opts: DialogOpts; onClose: () => void }) {
@@ -38,19 +40,30 @@ function AlertDialog({ opts, onClose }: { opts: DialogOpts; onClose: () => void 
   });
   const add = useAlerts((s) => s.add);
   const update = useAlerts((s) => s.update);
+  const valueTouched = useRef(existing !== undefined || opts.price !== undefined);
 
   useEffect(() => {
-    if (!value && q?.price) setValue(q.price.toFixed(q.price < 1 ? 4 : 2));
+    if (!valueTouched.current && !value && q?.price) {
+      valueTouched.current = true;
+      setValue(q.price.toFixed(q.price < 1 ? 4 : 2));
+    }
   }, [q?.price, value]);
 
   const save = () => {
-    const v = Number(value);
-    if (!Number.isFinite(v)) return toast('Enter a valid value', undefined, 'error');
+    const trimmed = value.trim();
+    const v = Number(trimmed);
+    if (!trimmed || !Number.isFinite(v)) return toast('Enter a valid value', undefined, 'error');
+    let v2: number | undefined;
+    if (condition.includes('channel')) {
+      const trimmed2 = value2.trim();
+      v2 = Number(trimmed2);
+      if (!trimmed2 || !Number.isFinite(v2)) return toast('Enter a valid upper bound', undefined, 'error');
+    }
     const data = {
       symbol,
       condition,
       value: v,
-      value2: condition.includes('channel') ? Number(value2) : undefined,
+      value2: v2,
       trigger,
       message: message || undefined,
       expiresAt: expiry ? new Date(expiry).getTime() : undefined,
@@ -58,7 +71,7 @@ function AlertDialog({ opts, onClose }: { opts: DialogOpts; onClose: () => void 
     if (existing) update(existing.id, { ...data, active: true });
     else add(data);
     if (useSettings.getState().notifications && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
-    toast(existing ? 'Alert updated' : 'Alert created', `${displaySymbol(symbol)} ${CONDITION_LABELS[condition]} ${value}`, 'success');
+    toast(existing ? 'Alert updated' : 'Alert created', `${displaySymbol(symbol)} ${CONDITION_LABELS[condition]} ${trimmed}`, 'success');
     onClose();
   };
 
@@ -81,7 +94,18 @@ function AlertDialog({ opts, onClose }: { opts: DialogOpts; onClose: () => void 
     >
       <div className="space-y-4 p-4">
         <Field label="Symbol">
-          <button className="input flex h-10 w-full items-center gap-2 text-left" onClick={() => openSymbolSearch({ onSelect: setSymbol })}>
+          <button
+            className="input flex h-10 w-full items-center gap-2 text-left"
+            onClick={() =>
+              openSymbolSearch({
+                onSelect: (s) => {
+                  setSymbol(s);
+                  valueTouched.current = false;
+                  setValue('');
+                },
+              })
+            }
+          >
             <SymbolLogo symbol={symbol} size={20} />
             <span className="font-semibold">{displaySymbol(symbol)}</span>
             <span className="ml-auto text-muted">{fmtPrice(q?.price, q?.priceHint)}</span>
@@ -91,14 +115,22 @@ function AlertDialog({ opts, onClose }: { opts: DialogOpts; onClose: () => void 
           <select className="input h-10 w-full" value={condition} onChange={(e) => setCondition(e.target.value as AlertCondition)}>
             {Object.entries(CONDITION_LABELS).map(([k, l]) => (
               <option key={k} value={k}>
-                Price {l}
+                {k.startsWith('pct') || k === 'volume_above' ? l : `Price ${l}`}
               </option>
             ))}
           </select>
         </Field>
         <div className="flex gap-3">
           <Field label={condition.includes('channel') ? 'Lower bound' : condition.startsWith('pct') ? 'Percent' : condition === 'volume_above' ? 'Volume' : 'Value'}>
-            <input className="input h-10 w-full" inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} />
+            <input
+              className="input h-10 w-full"
+              inputMode="decimal"
+              value={value}
+              onChange={(e) => {
+                valueTouched.current = true;
+                setValue(e.target.value);
+              }}
+            />
           </Field>
           {condition.includes('channel') && (
             <Field label="Upper bound">
@@ -139,17 +171,33 @@ let audioCtx: AudioContext | null = null;
 export function beep() {
   try {
     audioCtx ??= new AudioContext();
-    const o = audioCtx.createOscillator();
-    const g = audioCtx.createGain();
-    o.connect(g);
-    g.connect(audioCtx.destination);
-    o.frequency.value = 880;
-    g.gain.setValueAtTime(0.15, audioCtx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.6);
-    o.start();
-    o.stop(audioCtx.currentTime + 0.6);
+    const play = () => {
+      if (!audioCtx) return;
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.connect(g);
+      g.connect(audioCtx.destination);
+      o.frequency.value = 880;
+      g.gain.setValueAtTime(0.15, audioCtx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.6);
+      o.start();
+      o.stop(audioCtx.currentTime + 0.6);
+    };
+    if (audioCtx.state === 'suspended') audioCtx.resume().then(play).catch(() => {});
+    else play();
   } catch {
     /* audio unavailable */
+  }
+}
+
+const LAST_KEY = 'sv-alert-last';
+type LastRec = { sym: string; price: number };
+function loadLast(): Map<string, LastRec> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LAST_KEY) || '{}') as Record<string, LastRec>;
+    return new Map(Object.entries(raw));
+  } catch {
+    return new Map();
   }
 }
 
@@ -158,28 +206,73 @@ export function AlertEngine() {
   const alerts = useAlerts((s) => s.alerts);
   const active = alerts.filter((a) => a.active);
   useSubscribe([...new Set(active.map((a) => a.symbol))]);
-  const last = useRef(new Map<string, number>());
+  const last = useRef<Map<string, LastRec>>(loadLast());
 
   useEffect(() => {
-    return useQuoteStore.subscribe((state) => {
-      const { alerts, record, update } = useAlerts.getState();
-      for (const a of alerts) {
+    // Expire overdue alerts periodically even if no ticks arrive for their symbol.
+    const expireTimer = setInterval(() => {
+      const { alerts: list, update } = useAlerts.getState();
+      const now = Date.now();
+      for (const a of list) {
+        if (a.active && a.expiresAt && now > a.expiresAt) update(a.id, { active: false });
+      }
+    }, 60_000);
+    let saveTimer: ReturnType<typeof setTimeout> | null = null;
+    const persistLast = () => {
+      if (saveTimer) return;
+      saveTimer = setTimeout(() => {
+        saveTimer = null;
+        try {
+          localStorage.setItem(LAST_KEY, JSON.stringify(Object.fromEntries(last.current)));
+        } catch {
+          /* storage full */
+        }
+      }, 2000);
+    };
+    const unsub = useQuoteStore.subscribe((state) => {
+      const { alerts: list, record, update } = useAlerts.getState();
+      const ext = useSettings.getState().extendedHours;
+      const now = Date.now();
+      const activeIds = new Set<string>();
+      for (const a of list) {
         if (!a.active) continue;
-        if (a.expiresAt && Date.now() > a.expiresAt) {
+        activeIds.add(a.id);
+        if (a.expiresAt && now > a.expiresAt) {
           update(a.id, { active: false });
           continue;
         }
         const q = state.quotes[a.symbol];
         if (!q?.price) continue;
-        const prev = last.current.get(a.id);
+        const px =
+          ext && q.marketState === 'PRE' && q.preMarketPrice
+            ? q.preMarketPrice
+            : ext && (q.marketState === 'POST' || q.marketState === 'POSTPOST') && q.postMarketPrice
+              ? q.postMarketPrice
+              : q.price;
+        const rec = last.current.get(a.id);
+        // Reset baseline if the alert's symbol was edited.
+        const prev = rec && rec.sym === a.symbol ? rec.price : undefined;
         const level = ['pct_up', 'pct_down', 'volume_above', 'greater', 'less'].includes(a.condition);
-        if (prev === q.price && !level) continue;
-        // Level-type alerts that repeat are rate-limited to once a minute.
-        if (level && a.triggeredAt && Date.now() - a.triggeredAt < 60_000) continue;
-        last.current.set(a.id, q.price);
-        if (evaluateAlert(a, prev, q.price, q.changePercent, q.volume)) fire(a, q.price, record);
+        if (prev === px && !level) continue;
+        last.current.set(a.id, { sym: a.symbol, price: px });
+        persistLast();
+        // Rate-limit repeating alerts (60s for level conditions, 30s for crossings to prevent bid/ask bounce storms).
+        if (a.triggeredAt && now - a.triggeredAt < (level ? 60_000 : 30_000)) continue;
+        if (evaluateAlert(a, prev, px, q.changePercent, q.volume)) fire(a, px, record);
+      }
+      // Prune deleted/inactive alert baselines so re-activating later doesn't falsely cross stale prices.
+      for (const id of [...last.current.keys()]) {
+        if (!activeIds.has(id)) {
+          last.current.delete(id);
+          persistLast();
+        }
       }
     });
+    return () => {
+      clearInterval(expireTimer);
+      if (saveTimer) clearTimeout(saveTimer);
+      unsub();
+    };
   }, []);
   return null;
 }
@@ -195,7 +288,9 @@ function fire(a: PriceAlert, price: number, record: (a: PriceAlert, p: number, m
       new Notification(`StonksView alert: ${displaySymbol(a.symbol)}`, { body: `${msg}\nPrice: ${fmtPrice(price)}`, tag: a.id });
     } catch {
       /* some mobile browsers require a service worker for notifications */
-      navigator.serviceWorker?.ready.then((r) => r.showNotification(`StonksView alert: ${displaySymbol(a.symbol)}`, { body: msg, tag: a.id }));
+      navigator.serviceWorker?.ready
+        .then((r) => r.showNotification(`StonksView alert: ${displaySymbol(a.symbol)}`, { body: msg, tag: a.id }))
+        .catch(() => {});
     }
   }
 }

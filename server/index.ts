@@ -87,7 +87,11 @@ const h =
   };
 
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
-const int = (v: unknown) => (v === undefined || v === '' ? undefined : Number(v));
+const int = (v: unknown) => {
+  if (v === undefined || v === '') return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : undefined;
+};
 const list = (v: unknown) =>
   (str(v) ?? '')
     .split(',')
@@ -178,6 +182,8 @@ api.get(
 api.get('/logo/:symbol', async (req, res) => {
   const logo = await getLogo(String(req.params.symbol)).catch(() => null);
   res.setHeader('Cache-Control', 'public, max-age=604800');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
   if (!logo) return res.status(404).end();
   res.type(logo.type).send(logo.data);
 });

@@ -76,8 +76,13 @@ abstract class Feed {
   }
 
   /** Reconnect now, e.g. when the page comes back to the foreground (phones drop sockets in the background). */
-  wake() {
-    if (this.ws || (!this.want.size && this.status.state !== 'error')) return;
+  wake(cycleZombie = false) {
+    if (!this.want.size && this.status.state !== 'error') return;
+    if (this.ws) {
+      const stale = cycleZombie && (!this.status.lastTick || Date.now() - this.status.lastTick > 20_000);
+      if (this.ws.readyState > 1 || stale) this.close();
+      else return;
+    }
     if (this.retry !== null) clearTimeout(this.retry);
     this.retry = null;
     this.backoff = 1000;
@@ -115,7 +120,7 @@ abstract class Feed {
     this.changed(reassign);
   }
 
-  private close() {
+  protected close() {
     if (this.retry !== null) clearTimeout(this.retry);
     this.retry = null;
     const ws = this.ws;
@@ -141,7 +146,8 @@ abstract class Feed {
       return;
     }
     this.ws = ws;
-    if (this.status.state !== 'live') this.setStatus({ state: 'connecting' }, false);
+    // Keep failed feeds in 'error' until onopen succeeds so reassign() doesn't steal symbols prematurely.
+    if (this.status.state !== 'live' && this.status.state !== 'error') this.setStatus({ state: 'connecting' }, false);
     let opened = false;
     ws.onopen = () => {
       opened = true;
@@ -218,6 +224,13 @@ class YahooFeed extends Feed {
         this.heartbeat = null;
       } else if (this.want.size) this.raw({ subscribe: [...this.want] });
     }, 60_000);
+  }
+  protected close() {
+    if (this.heartbeat) {
+      clearInterval(this.heartbeat);
+      this.heartbeat = null;
+    }
+    super.close();
   }
   protected send(add: string[], remove: string[]) {
     if (add.length) this.raw({ subscribe: add });
@@ -394,8 +407,8 @@ export class BrowserFeeds {
     if (this.active) this.reassign();
   }
 
-  wake() {
-    if (this.active) for (const f of this.feeds.values()) f.wake();
+  wake(cycleZombie = false) {
+    if (this.active) for (const f of this.feeds.values()) f.wake(cycleZombie);
   }
 
   private create(id: FeedId, key: string): Feed {

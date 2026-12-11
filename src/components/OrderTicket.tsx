@@ -20,7 +20,9 @@ export const openOrderTicket = (opts: TicketOpts) => useTicket.setState({ opts }
 
 export function OrderTicketHost() {
   const opts = useTicket((s) => s.opts);
-  return opts ? <OrderTicket key={opts.symbol + opts.side} opts={opts} onClose={() => useTicket.setState({ opts: null })} /> : null;
+  return opts ? (
+    <OrderTicket key={`${opts.symbol}:${opts.side ?? ''}:${opts.type ?? ''}:${opts.price ?? ''}:${opts.qty ?? ''}`} opts={opts} onClose={() => useTicket.setState({ opts: null })} />
+  ) : null;
 }
 
 function OrderTicket({ opts, onClose }: { opts: TicketOpts; onClose: () => void }) {
@@ -39,18 +41,33 @@ function OrderTicket({ opts, onClose }: { opts: TicketOpts; onClose: () => void 
   const cost = Number(qty) * price * contractMultiplier(symbol);
 
   const submit = () => {
+    const qNum = Number(qty.trim());
+    if (!qty.trim() || !Number.isFinite(qNum) || qNum <= 0) return toast('Enter a valid quantity', undefined, 'error');
+    const limNum = type === 'limit' || type === 'stop_limit' ? Number(limit.trim()) : undefined;
+    if ((type === 'limit' || type === 'stop_limit') && (!limit.trim() || !Number.isFinite(limNum) || (limNum ?? 0) <= 0))
+      return toast('Enter a valid limit price', undefined, 'error');
+    const stpNum = type === 'stop' || type === 'stop_limit' ? Number(stop.trim()) : undefined;
+    if ((type === 'stop' || type === 'stop_limit') && (!stop.trim() || !Number.isFinite(stpNum) || (stpNum ?? 0) <= 0))
+      return toast('Enter a valid stop price', undefined, 'error');
+    const tpNum = tp.trim() ? Number(tp.trim()) : undefined;
+    if (tp.trim() && (!Number.isFinite(tpNum) || (tpNum ?? 0) <= 0)) return toast('Enter a valid take-profit price', undefined, 'error');
+    const slNum = sl.trim() ? Number(sl.trim()) : undefined;
+    if (sl.trim() && (!Number.isFinite(slNum) || (slNum ?? 0) <= 0)) return toast('Enter a valid stop-loss price', undefined, 'error');
     const o = paper.placeOrder({
       symbol,
       side,
       type,
-      qty: Number(qty),
-      limitPrice: type === 'limit' || type === 'stop_limit' ? Number(limit) : undefined,
-      stopPrice: type === 'stop' || type === 'stop_limit' ? Number(stop) : undefined,
-      takeProfit: tp ? Number(tp) : undefined,
-      stopLoss: sl ? Number(sl) : undefined,
+      qty: qNum,
+      limitPrice: limNum,
+      stopPrice: stpNum,
+      takeProfit: tpNum,
+      stopLoss: slNum,
     });
-    if (o.status === 'rejected') toast('Order rejected', o.reason, 'error');
-    else if (o.status === 'open') toast('Order placed', `${side.toUpperCase()} ${qty} ${displaySymbol(symbol)} ${type}`, 'success');
+    if (o.status === 'rejected') {
+      toast('Order rejected', o.reason, 'error');
+      return;
+    }
+    if (o.status === 'open') toast('Order placed', `${side.toUpperCase()} ${qty} ${displaySymbol(symbol)} ${type}`, 'success');
     onClose();
   };
 
@@ -58,7 +75,21 @@ function OrderTicket({ opts, onClose }: { opts: TicketOpts; onClose: () => void 
   return (
     <Modal open onClose={onClose} title="Paper trading order" width={400}>
       <div className="space-y-3 p-4">
-        <button className="input flex h-10 w-full items-center gap-2" onClick={() => openSymbolSearch({ onSelect: setSymbol })}>
+        <button
+          className="input flex h-10 w-full items-center gap-2"
+          onClick={() =>
+            openSymbolSearch({
+              onSelect: (next) => {
+                setSymbol(next);
+                setLimit('');
+                setStop('');
+                setTp('');
+                setSl('');
+                setQty(String(isOptionSymbol(next) ? 1 : 10));
+              },
+            })
+          }
+        >
           <SymbolLogo symbol={symbol} size={20} />
           <span className="font-semibold">{displaySymbol(symbol)}</span>
           <span className="ml-auto text-sm text-muted">

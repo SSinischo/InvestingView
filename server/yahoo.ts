@@ -9,7 +9,7 @@ class Semaphore {
   private active = 0;
   constructor(private max: number) {}
   async run<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.active >= this.max) await new Promise<void>((r) => this.queue.push(r));
+    while (this.active >= this.max) await new Promise<void>((r) => this.queue.push(r));
     this.active++;
     try {
       return await fn();
@@ -37,7 +37,11 @@ class YahooClient {
   private async refreshSession() {
     let cookie = '';
     try {
-      const r = await fetch('https://fc.yahoo.com', { headers: { 'User-Agent': UA }, redirect: 'manual' });
+      const r = await fetch('https://fc.yahoo.com', {
+        headers: { 'User-Agent': UA },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(10_000),
+      });
       cookie = r.headers
         .getSetCookie()
         .map((c) => c.split(';')[0])
@@ -46,23 +50,40 @@ class YahooClient {
       /* fc.yahoo.com sometimes fails DNS; fall back to the consent-free finance page */
     }
     if (!cookie) {
-      const r = await fetch('https://finance.yahoo.com/', { headers: { 'User-Agent': UA } });
+      const r = await fetch('https://finance.yahoo.com/', {
+        headers: { 'User-Agent': UA },
+        signal: AbortSignal.timeout(10_000),
+      });
       cookie = r.headers
         .getSetCookie()
         .map((c) => c.split(';')[0])
         .join('; ');
     }
-    const r = await fetch(`${HOSTS[0]}/v1/test/getcrumb`, { headers: { 'User-Agent': UA, cookie } });
-    const crumb = (await r.text()).trim();
-    if (!r.ok || !crumb || crumb.includes('<') || crumb.includes(' ')) {
-      throw new YahooError(`Unable to obtain Yahoo crumb (status ${r.status})`);
+    let lastStatus = 502;
+    for (const host of HOSTS) {
+      try {
+        const r = await fetch(`${host}/v1/test/getcrumb`, {
+          headers: { 'User-Agent': UA, cookie },
+          signal: AbortSignal.timeout(10_000),
+        });
+        lastStatus = r.status;
+        const crumb = (await r.text()).trim();
+        if (r.ok && crumb && !crumb.includes('<') && !crumb.includes(' ')) {
+          this.cookie = cookie;
+          this.crumb = crumb;
+          this.sessionTime = Date.now();
+          return;
+        }
+      } catch {
+        /* try next host */
+      }
     }
-    this.cookie = cookie;
-    this.crumb = crumb;
-    this.sessionTime = Date.now();
+    throw new YahooError(`Unable to obtain Yahoo crumb (status ${lastStatus})`);
   }
 
-  private async ensureSession(force = false) {
+  private async ensureSession(force = false, failedCrumb?: string) {
+    // If another concurrent request already refreshed the crumb since our failed attempt, reuse it.
+    if (force && failedCrumb && this.crumb && this.crumb !== failedCrumb) return;
     if (!force && this.crumb && Date.now() - this.sessionTime < 6 * 3600_000) return;
     if (!this.sessionPromise) {
       this.sessionPromise = this.refreshSession().finally(() => {
@@ -85,9 +106,11 @@ class YahooClient {
     const useCrumb = opts.crumb !== false;
     return this.sem.run(async () => {
       let lastErr: unknown;
+      let usedCrumb = '';
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          if (useCrumb) await this.ensureSession(attempt > 0 && lastErr instanceof YahooError && lastErr.status === 401);
+          if (useCrumb) await this.ensureSession(attempt > 0 && lastErr instanceof YahooError && lastErr.status === 401, usedCrumb);
+          usedCrumb = this.crumb;
           const host = HOSTS[this.hostIdx++ % HOSTS.length];
           const url = new URL(host + path);
           for (const [k, v] of Object.entries(opts.params ?? {})) {

@@ -19,15 +19,22 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
+export async function api<T>(path: string, init: RequestInit & { json?: unknown; timeoutMs?: number } = {}): Promise<T> {
   const token = localStorage.getItem(TOKEN_KEY);
   const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
   if (token) headers.Authorization = `Bearer ${token}`;
-  if (init.json !== undefined) {
+  const { json, timeoutMs = 15_000, ...rest } = init;
+  if (json !== undefined) {
     headers['content-type'] = 'application/json';
-    init.body = JSON.stringify(init.json);
+    rest.body = JSON.stringify(json);
   }
-  const res = await fetch(`/api${path}`, { ...init, headers });
+  // Prevent hung mobile network requests from stalling polling/sync indefinitely.
+  const timeoutSignal = timeoutMs > 0 && typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(timeoutMs) : undefined;
+  const signal =
+    rest.signal && timeoutSignal && 'any' in AbortSignal
+      ? AbortSignal.any([rest.signal, timeoutSignal])
+      : rest.signal ?? timeoutSignal;
+  const res = await fetch(`/api${path}`, { ...rest, headers, signal });
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
     try {

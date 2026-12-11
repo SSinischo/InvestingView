@@ -422,11 +422,23 @@ function BasketTrade({ id, initialMode, onClose }: { id: string; initialMode: Tr
 
   const submit = async () => {
     setBusy(true);
-    // Fill at the freshest prices available.
-    await fetchQuotes(plan.legs.map((l) => l.symbol))
+    // Fetch fresh prices, then recompute leg quantities against them before executing.
+    await fetchQuotes(symbols)
       .then((qs) => useQuoteStore.getState().applyQuotes(qs))
       .catch(() => {});
-    const r = usePaper.getState().tradeBasket(id, plan.legs);
+    const freshQuotes = useQuoteStore.getState().quotes;
+    const freshPrices: Record<string, number | undefined> = { ...prices };
+    for (const s of symbols) if (freshQuotes[s]?.price) freshPrices[s] = freshQuotes[s].price;
+    const curPaper = usePaper.getState();
+    const freshPos: Record<string, number> = {};
+    for (const [s, p] of Object.entries(curPaper.positions)) freshPos[s] = p.qty;
+    const freshLegs =
+      mode === 'buy'
+        ? planBuy(b, amount, freshPrices, fractional).legs
+        : mode === 'sell'
+          ? planSell(b, fraction, freshPrices, freshPos, fractional)
+          : planRebalance(b, freshPrices, freshPos, fractional);
+    const r = curPaper.tradeBasket(id, freshLegs);
     setBusy(false);
     const verb = mode === 'buy' ? 'bought' : mode === 'sell' ? 'sold' : 'rebalanced';
     if (!r.rejected.length) toast(`${b.name} ${verb}`, `${r.filled} order${r.filled === 1 ? '' : 's'} filled${r.spent ? ` · spent ${money(r.spent)}` : ''}${r.received ? ` · received ${money(r.received)}` : ''}`, 'success', 6000);

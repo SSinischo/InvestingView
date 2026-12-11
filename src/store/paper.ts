@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 import { useEffect } from 'react';
 import { uid } from '../lib/format';
 import { useQuoteStore, useSubscribe } from '../lib/stream';
+import { fetchQuotes } from '../lib/api';
 import { useToasts } from '../components/ui';
 import { CONTRACT_SIZE, expiryTime, intrinsic, isOptionSymbol, parseOcc } from '../../shared/options';
 import { applyFill, type Basket, type BasketItem, type Leg } from '../lib/baskets';
@@ -81,9 +82,14 @@ const livePrice = (symbol: string, side?: Side) => {
   if (!q) return undefined;
   // Option spreads are wide, so their bid/ask is used unless it is far from the last trade.
   const tol = isOptionSymbol(symbol) ? 0.5 : 0.02;
-  if (side === 'buy' && q.ask && q.ask > 0 && Math.abs(q.ask - q.price) / q.price < tol) return q.ask;
-  if (side === 'sell' && q.bid && q.bid > 0 && Math.abs(q.bid - q.price) / q.price < tol) return q.bid;
-  return q.price;
+  if (q.price > 0) {
+    if (side === 'buy' && q.ask && q.ask > 0 && Math.abs(q.ask - q.price) / q.price < tol) return q.ask;
+    if (side === 'sell' && q.bid && q.bid > 0 && Math.abs(q.bid - q.price) / q.price < tol) return q.bid;
+    return q.price;
+  }
+  if (side === 'buy' && q.ask && q.ask > 0) return q.ask;
+  if (side === 'sell' && q.bid && q.bid > 0) return q.bid;
+  return q.bid && q.ask ? (q.bid + q.ask) / 2 : q.ask || q.bid || undefined;
 };
 
 export function equityOf(s: Pick<PaperState, 'cash' | 'positions'>) {
@@ -122,21 +128,31 @@ export const usePaper = create<PaperState>()(
         const order: Order = { ...o, id: uid(), status: 'open', createdAt: Date.now() };
         const s = get();
         const ref = o.limitPrice ?? o.stopPrice ?? livePrice(o.symbol, o.side) ?? 0;
-        // Buying power check for exposure-increasing orders.
-        const pos = s.positions[o.symbol];
-        const signed = o.side === 'buy' ? o.qty : -o.qty;
-        const increasing = !pos || Math.sign(pos.qty) === Math.sign(signed) || Math.abs(signed) > Math.abs(pos.qty);
-        if (increasing) {
-          const gross = Object.values(s.positions).reduce((a, p) => a + Math.abs(p.qty) * contractMultiplier(p.symbol) * (livePrice(p.symbol) ?? p.avgPrice), 0);
-          const bp = equityOf(s) * s.leverage - gross;
-          if (o.qty * contractMultiplier(o.symbol) * ref > bp + 1e-6) {
-            order.status = 'rejected';
-            order.reason = 'Insufficient buying power';
-          }
-        }
-        if (!(o.qty > 0)) {
+        // Validate quantities and trigger prices before checking buying power.
+        if (!Number.isFinite(o.qty) || o.qty <= 0) {
           order.status = 'rejected';
           order.reason = 'Invalid quantity';
+        } else if ((o.type === 'limit' || o.type === 'stop_limit') && (!Number.isFinite(o.limitPrice) || (o.limitPrice ?? 0) <= 0)) {
+          order.status = 'rejected';
+          order.reason = 'Invalid limit price';
+        } else if ((o.type === 'stop' || o.type === 'stop_limit') && (!Number.isFinite(o.stopPrice) || (o.stopPrice ?? 0) <= 0)) {
+          order.status = 'rejected';
+          order.reason = 'Invalid stop price';
+        } else {
+          // Buying power check for net exposure-increasing orders (handles long<->short flips accurately).
+          const pos = s.positions[o.symbol];
+          const signed = o.side === 'buy' ? o.qty : -o.qty;
+          const prevAbs = Math.abs(pos?.qty ?? 0);
+          const nextAbs = Math.abs((pos?.qty ?? 0) + signed);
+          const addedQty = Math.max(0, nextAbs - prevAbs);
+          if (addedQty > 0) {
+            const gross = Object.values(s.positions).reduce((a, p) => a + Math.abs(p.qty) * contractMultiplier(p.symbol) * (livePrice(p.symbol) ?? p.avgPrice), 0);
+            const bp = equityOf(s) * s.leverage - gross;
+            if (addedQty * contractMultiplier(o.symbol) * ref > bp + 1e-6) {
+              order.status = 'rejected';
+              order.reason = 'Insufficient buying power';
+            }
+          }
         }
         set((st) => ({ orders: [order, ...st.orders].slice(0, 5000), updatedAt: Date.now() }));
         if (order.status === 'open' && o.type === 'market') {
@@ -152,7 +168,12 @@ export const usePaper = create<PaperState>()(
       cancelOrder: (id) =>
         set((s) => ({ orders: s.orders.map((o) => (o.id === id && o.status === 'open' ? { ...o, status: 'cancelled' } : o)), updatedAt: Date.now() })),
       modifyOrder: (id, patch) =>
-        set((s) => ({ orders: s.orders.map((o) => (o.id === id && o.status === 'open' ? { ...o, ...patch } : o)), updatedAt: Date.now() })),
+        set((s) => {
+          if (patch.qty !== undefined && (!Number.isFinite(patch.qty) || patch.qty <= 0)) return s;
+          if (patch.limitPrice !== undefined && (!Number.isFinite(patch.limitPrice) || patch.limitPrice <= 0)) return s;
+          if (patch.stopPrice !== undefined && (!Number.isFinite(patch.stopPrice) || patch.stopPrice <= 0)) return s;
+          return { orders: s.orders.map((o) => (o.id === id && o.status === 'open' ? { ...o, ...patch } : o)), updatedAt: Date.now() };
+        }),
       closePosition: (symbol) => {
         const p = get().positions[symbol];
         if (!p) return;
@@ -242,17 +263,20 @@ export const usePaper = create<PaperState>()(
           if (!reduces) return { ...x, status: 'cancelled' as const, reason: 'Position closed' };
           return x.qty > Math.abs(posAfter) ? { ...x, qty: Math.abs(posAfter) } : x;
         });
-        // Bracket: create OCO take-profit / stop-loss exits.
+        // Bracket: create OCO take-profit / stop-loss exits sized to the resulting position (never naked).
         const exits: Order[] = [];
         const group = uid();
-        const exitSide: Side = o.side === 'buy' ? 'sell' : 'buy';
-        if (o.takeProfit)
-          exits.push({ id: uid(), symbol: o.symbol, side: exitSide, type: 'limit', qty: o.qty, limitPrice: o.takeProfit, oco: group, status: 'open', createdAt: Date.now() });
-        if (o.stopLoss)
-          exits.push({ id: uid(), symbol: o.symbol, side: exitSide, type: 'stop', qty: o.qty, stopPrice: o.stopLoss, oco: group, status: 'open', createdAt: Date.now() });
+        const exitQty = Math.min(o.qty, Math.abs(posAfter));
+        const exitSide: Side = posAfter > 0 ? 'sell' : 'buy';
+        if (exitQty > 1e-9) {
+          if (o.takeProfit && o.takeProfit > 0)
+            exits.push({ id: uid(), symbol: o.symbol, side: exitSide, type: 'limit', qty: exitQty, limitPrice: o.takeProfit, oco: group, status: 'open', createdAt: Date.now() });
+          if (o.stopLoss && o.stopLoss > 0)
+            exits.push({ id: uid(), symbol: o.symbol, side: exitSide, type: 'stop', qty: exitQty, stopPrice: o.stopLoss, oco: group, status: 'open', createdAt: Date.now() });
+        }
         set({
           positions,
-          orders: [...exits, ...orders],
+          orders: [...exits, ...orders].slice(0, 5000),
           cash: s.cash - signed * price * contractMultiplier(o.symbol) - s.commission,
           realized: s.realized + realized - s.commission,
           updatedAt: Date.now(),
@@ -272,7 +296,16 @@ export const usePaper = create<PaperState>()(
 
 /** Fills working orders against live prices. Mounted once at the app root. */
 export function PaperEngine() {
-  const symbols = usePaper((s) => [...new Set([...s.orders.filter((o) => o.status === 'open').map((o) => o.symbol), ...Object.keys(s.positions)])].join(','));
+  const symbols = usePaper((s) => {
+    const syms = new Set<string>();
+    for (const o of s.orders) if (o.status === 'open') syms.add(o.symbol);
+    for (const sym of Object.keys(s.positions)) {
+      syms.add(sym);
+      const occ = parseOcc(sym);
+      if (occ) syms.add(occ.underlying);
+    }
+    return [...syms].join(',');
+  });
   useSubscribe(symbols ? symbols.split(',') : []);
   useEffect(() => {
     // Record account equity periodically while positions are open.
@@ -283,18 +316,52 @@ export function PaperEngine() {
     return () => clearInterval(id);
   }, []);
   useEffect(() => {
-    // Settle expired option positions at intrinsic value (the underlying's last price; else the option's own).
+    // Settle expired option positions at intrinsic value once the underlying (or contract) quote has loaded.
+    let fetching = false;
     const settle = () => {
       const s = usePaper.getState();
       const quotes = useQuoteStore.getState().quotes;
+      const nowSec = Date.now() / 1000;
+      // Auto-cancel open working orders on expired option contracts.
+      const expiredOrders = s.orders.filter((o) => {
+        if (o.status !== 'open') return false;
+        const occ = parseOcc(o.symbol);
+        return !!occ && expiryTime(occ.expiry) <= nowSec;
+      });
+      if (expiredOrders.length) {
+        const expIds = new Set(expiredOrders.map((o) => o.id));
+        usePaper.setState((st) => ({
+          orders: st.orders.map((o) => (expIds.has(o.id) ? { ...o, status: 'cancelled' as const, reason: 'Contract expired' } : o)),
+          updatedAt: Date.now(),
+        }));
+      }
+      const needQuotes: string[] = [];
       for (const p of Object.values(s.positions)) {
         const o = parseOcc(p.symbol);
-        if (!o || expiryTime(o.expiry) > Date.now() / 1000) continue;
-        const spot = quotes[o.underlying]?.price;
-        const px = spot ? intrinsic(o.type, spot, o.strike) : (quotes[p.symbol]?.price ?? 0);
+        if (!o || expiryTime(o.expiry) > nowSec) continue;
+        const uq = quotes[o.underlying];
+        const cq = quotes[p.symbol];
+        if (!uq && !cq) {
+          // Wait until quotes load instead of settling ITM options at $0 on startup.
+          needQuotes.push(o.underlying, p.symbol);
+          continue;
+        }
+        const spot = uq?.price;
+        const px = spot ? intrinsic(o.type, spot, o.strike) : (cq?.price ?? 0);
         const order: Order = { id: uid(), symbol: p.symbol, side: p.qty > 0 ? 'sell' : 'buy', type: 'market', qty: Math.abs(p.qty), status: 'open', createdAt: Date.now(), reason: 'Expired' };
-        usePaper.setState((st) => ({ orders: [order, ...st.orders] }));
+        usePaper.setState((st) => ({ orders: [order, ...st.orders].slice(0, 5000) }));
         usePaper.getState()._fill(order.id, px);
+      }
+      if (needQuotes.length && !fetching) {
+        fetching = true;
+        fetchQuotes([...new Set(needQuotes)])
+          .then((qs) => {
+            if (qs.length) useQuoteStore.getState().applyQuotes(qs);
+          })
+          .catch(() => {})
+          .finally(() => {
+            fetching = false;
+          });
       }
     };
     settle();
@@ -314,10 +381,17 @@ export function PaperEngine() {
         } else if (o.type === 'stop') {
           if ((o.side === 'buy' && p >= o.stopPrice!) || (o.side === 'sell' && p <= o.stopPrice!)) paper._fill(o.id, p);
         } else if (o.type === 'stop_limit') {
-          if (!o.stopTriggered) {
-            if ((o.side === 'buy' && p >= o.stopPrice!) || (o.side === 'sell' && p <= o.stopPrice!))
-              usePaper.setState((s) => ({ orders: s.orders.map((x) => (x.id === o.id ? { ...x, stopTriggered: true } : x)) }));
-          } else if ((o.side === 'buy' && p <= o.limitPrice!) || (o.side === 'sell' && p >= o.limitPrice!)) paper._fill(o.id, o.limitPrice!);
+          let triggered = !!o.stopTriggered;
+          if (!triggered && ((o.side === 'buy' && p >= o.stopPrice!) || (o.side === 'sell' && p <= o.stopPrice!))) {
+            triggered = true;
+            usePaper.setState((s) => ({
+              orders: s.orders.map((x) => (x.id === o.id ? { ...x, stopTriggered: true } : x)),
+              updatedAt: Date.now(),
+            }));
+          }
+          if (triggered && ((o.side === 'buy' && p <= o.limitPrice!) || (o.side === 'sell' && p >= o.limitPrice!))) {
+            paper._fill(o.id, o.side === 'buy' ? Math.min(p, o.limitPrice!) : Math.max(p, o.limitPrice!));
+          }
         }
       }
     });
