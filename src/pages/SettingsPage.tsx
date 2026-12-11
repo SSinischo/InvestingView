@@ -6,6 +6,7 @@ import { Toggle, toast, confirmDialog } from '../components/ui';
 import { downloadFile, timeAgo } from '../lib/format';
 import { PageHeader } from '../components/PageHeader';
 import { DataSources } from '../components/DataSources';
+import { WatchlistDisplayOptions, resetWatchlistDisplay } from '../components/watchlistDisplay';
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -155,41 +156,15 @@ export default function SettingsPage() {
           </div>
           <Toggle label="Show company logos" checked={s.logoIcons} onChange={(v) => s.set({ logoIcons: v })} />
         </Card>
-        <Card title="Watchlist">
-          <Toggle label="Chart preview next to each symbol" checked={s.showSparklines} onChange={(v) => s.set({ showSparklines: v })} />
-          {s.showSparklines ? (
-            <>
-              <label className="flex items-center justify-between py-1.5">
-                <span>Preview range</span>
-                <select className="input" value={s.sparkRange} onChange={(e) => s.set({ sparkRange: e.target.value as '1d' })}>
-                  <option value="1d">1 day</option>
-                  <option value="5d">5 days</option>
-                  <option value="1mo">1 month</option>
-                </select>
-              </label>
-              <label className="flex items-center justify-between py-1.5">
-                <span>Preview height</span>
-                <select className="input" value={s.sparkHeight} onChange={(e) => s.set({ sparkHeight: e.target.value as 'md' })}>
-                  <option value="sm">Small</option>
-                  <option value="md">Medium</option>
-                  <option value="lg">Large</option>
-                  <option value="xl">Extra large</option>
-                </select>
-              </label>
-            </>
-          ) : (
-            <Toggle label="Compact rows" checked={s.compactRows} onChange={(v) => s.set({ compactRows: v })} />
-          )}
-          <Toggle label="Show pre/post-market prices" checked={s.watchlistColumns.extended} onChange={(v) => s.set({ watchlistColumns: { ...s.watchlistColumns, extended: v } })} />
-          <label className="flex items-center justify-between py-1.5">
-            <span>Mobile change badge shows</span>
-            <select className="input" value={s.watchlistDisplay} onChange={(e) => s.set({ watchlistDisplay: e.target.value as 'percent' })}>
-              <option value="percent">% change</option>
-              <option value="change">Price change</option>
-              <option value="marketCap">Market cap</option>
-            </select>
-          </label>
-        </Card>
+        <section className="mb-3 overflow-hidden rounded-lg border border-line md:mb-4">
+          <div className="flex items-center justify-between px-3 pt-3 md:px-4 md:pt-4">
+            <h2 className="font-semibold">Watchlist display</h2>
+            <button className="text-xs text-accent" onClick={resetWatchlistDisplay}>
+              Reset
+            </button>
+          </div>
+          <WatchlistDisplayOptions scope="all" />
+        </section>
         <Card title="Charts">
           <Toggle label="Extended hours (pre/post-market bars)" checked={s.extendedHours} onChange={(v) => s.set({ extendedHours: v })} />
           <Toggle label="Volume" checked={s.showVolume} onChange={(v) => s.set({ showVolume: v })} />

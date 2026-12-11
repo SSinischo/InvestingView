@@ -17,37 +17,86 @@ import {
   LineChart,
   ListPlus,
   MinusCircle,
+  Moon,
   MoreHorizontal,
   Pencil,
   Plus,
   Rows3,
   Search,
+  SlidersHorizontal,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { useQuoteStore, useSubscribe, type LiveQuote } from '../lib/stream';
-import { changeClass, displaySymbol, downloadFile, fmtCompact, fmtPct, fmtPrice, fmtChange, isNum } from '../lib/format';
+import { changeClass, displaySymbol, downloadFile, fmtCompact, fmtPct, fmtPrice, fmtChange } from '../lib/format';
 import { FLAG_COLORS, isSection, sectionName, useActiveList, useWatchlists, exportListText } from '../store/watchlists';
-import { useSettings, type SparkHeight } from '../store/settings';
+import { useSettings, type ExtFormat, type ExtLabel, type ExtMode, type NameDisplay, type WlColumnId } from '../store/settings';
 import { SymbolLogo } from './SymbolLogo';
 import { Sparkline } from './Sparkline';
-import { Menu, confirmDialog, promptText, useMenu, toast, type MenuItem } from './ui';
+import { Menu, Modal, confirmDialog, promptText, useMenu, toast, type MenuItem } from './ui';
+import {
+  COLUMNS,
+  EXT_COLUMN,
+  ExtValue,
+  PAGE_FIXED,
+  WatchlistDisplayOptions,
+  cleanColumns,
+  extInfo,
+  resetWatchlistDisplay,
+  sparkSize,
+  symbolLines,
+} from './watchlistDisplay';
 import { openSymbolSearch } from './SymbolSearch';
 import { useIsMobile } from '../hooks/common';
 import { openAlertDialog } from './AlertDialog';
 import { openOrderTicket } from './OrderTicket';
 import { symbolName } from '../lib/symbols';
 
-type SortKey = 'symbol' | 'price' | 'change' | 'changePct' | 'volume' | 'marketCap';
+type SortKey = 'symbol' | 'ext' | WlColumnId;
+/** A desktop grid column: a data column or the pre/post-market column. */
+type GridCol = WlColumnId | 'ext';
 
-/** Chart-preview heights in px for the phone/page rows and the denser desktop sidebar rows. */
-const SPARK_HEIGHTS: Record<SparkHeight, { page: number; sidebar: number; label: string }> = {
-  sm: { page: 20, sidebar: 16, label: 'S' },
-  md: { page: 30, sidebar: 22, label: 'M' },
-  lg: { page: 42, sidebar: 32, label: 'L' },
-  xl: { page: 56, sidebar: 44, label: 'XL' },
-};
+/** Everything a row needs to know about how to draw itself (one stable object, so rows stay memoized). */
+interface RowView {
+  /** Data columns: the grid on desktop; on list rows, the extra stats beside price and change. */
+  cols: GridCol[];
+  ext: { mode: ExtMode; format: ExtFormat; label: ExtLabel; afterClose: boolean };
+  names: NameDisplay;
+  logos: boolean;
+  flash: boolean;
+  colorPrice: boolean;
+  badgeStyle: 'badge' | 'text';
+  badge: 'change' | 'percent' | 'marketCap';
+  spark: { range: string; width: number; height: number; fill: boolean; baseline: boolean } | null;
+  compact: boolean;
+  grid?: CSSProperties;
+}
+
+/** Sort value for a symbol under a sort key. */
+function sortValue(key: SortKey, s: string, q: LiveQuote | undefined, ext: RowView['ext']): number | string {
+  if (key === 'symbol') return s;
+  if (!q) return -Infinity;
+  if (key === 'ext') return extInfo(q, ext.mode === 'off' ? 'column' : ext.mode, ext.afterClose)?.pct ?? -Infinity;
+  return COLUMNS[key]?.value(q) ?? -Infinity;
+}
+
+/** Desktop grid tracks: symbol, preview, then each column; with the minimum width before it scrolls sideways. */
+function gridLayout(cols: GridCol[], spark: number | null, wideName: boolean): { style: CSSProperties; minWidth: number } {
+  const sym = wideName ? [88, 1.8] : [64, 1.4];
+  const parts = [`minmax(${sym[0]}px,${sym[1]}fr)`];
+  let min = sym[0];
+  if (spark) {
+    parts.push(`${spark}px`);
+    min += spark;
+  }
+  for (const c of cols) {
+    const d = c === 'ext' ? EXT_COLUMN : COLUMNS[c];
+    parts.push(`minmax(${d.min}px,${d.fr}fr)`);
+    min += d.min;
+  }
+  return { style: { gridTemplateColumns: parts.join(' ') }, minWidth: min + 8 * (parts.length - 1) + 24 };
+}
 
 export interface WatchlistProps {
   variant?: 'sidebar' | 'page';
@@ -77,12 +126,66 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
   const sectionMenu = useMenu<{ index: number }>();
   const fileRef = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState<{ from: number; over: number } | null>(null);
+  const [displayOpen, setDisplayOpen] = useState(false);
 
   const symbols = useMemo(() => list.items.filter((i) => !isSection(i)), [list.items]);
   useSubscribe(symbols);
   const quotes = useQuoteStore((s) => (sort || filterText ? s.quotes : null));
   const page = variant === 'page' || mobile;
   const activeFlags = useMemo(() => FLAG_COLORS.filter((c) => symbols.some((s) => wl.flags[s] === c)), [symbols, wl.flags]);
+
+  // How rows are drawn, from the display settings.
+  const allCols = cleanColumns(settings.wlColumns);
+  const colsKey = allCols.join(',');
+  const extCfg = useMemo(
+    () => ({ mode: settings.extMode, format: settings.extFormat, label: settings.extLabel, afterClose: settings.extAfterClose }),
+    [settings.extMode, settings.extFormat, settings.extLabel, settings.extAfterClose],
+  );
+  const names = page ? settings.nameDisplay : settings.sidebarNameDisplay;
+  // Compact rows only apply with the previews hidden: a preview needs the row height.
+  const compactRows = settings.compactRows && !settings.showSparklines;
+  const spark = sparkSize(settings, page);
+  const { view, gridMinWidth } = useMemo(() => {
+    const base = colsKey ? (colsKey.split(',') as WlColumnId[]) : [];
+    const cols: GridCol[] = page ? base.filter((c) => !PAGE_FIXED.includes(c)) : [...base];
+    // The pre/post-market column sits after the change columns, or at the end.
+    if (extCfg.mode === 'column') {
+      const after = Math.max(cols.indexOf('changePct'), cols.indexOf('change'), cols.indexOf('last'));
+      cols.splice(after >= 0 ? after + 1 : page ? 0 : cols.length, 0, 'ext');
+    }
+    const grid = page ? null : gridLayout(cols, settings.showSparklines ? spark.width : null, names !== 'ticker');
+    const v: RowView = {
+      cols,
+      ext: extCfg,
+      names,
+      logos: settings.wlLogos,
+      flash: settings.wlFlash,
+      colorPrice: settings.wlColorPrice,
+      badgeStyle: settings.wlBadgeStyle,
+      badge: settings.watchlistDisplay,
+      spark: settings.showSparklines ? { range: settings.sparkRange, width: spark.width, height: spark.height, fill: settings.sparkStyle !== 'line', baseline: settings.sparkBaseline } : null,
+      compact: compactRows,
+      grid: grid?.style,
+    };
+    return { view: v, gridMinWidth: grid?.minWidth ?? 0 };
+  }, [
+    colsKey,
+    page,
+    extCfg,
+    names,
+    compactRows,
+    spark.width,
+    spark.height,
+    settings.showSparklines,
+    settings.sparkRange,
+    settings.sparkStyle,
+    settings.sparkBaseline,
+    settings.wlLogos,
+    settings.wlFlash,
+    settings.wlColorPrice,
+    settings.wlBadgeStyle,
+    settings.watchlistDisplay,
+  ]);
 
   // Build displayed rows with sections, collapsing, filtering and (view-only) sorting.
   const rows = useMemo(() => {
@@ -96,25 +199,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
       const q = quotes?.[sym];
       return sym.toLowerCase().includes(qText) || (q?.name?.toLowerCase().includes(qText) ?? false) || (q?.shortName?.toLowerCase().includes(qText) ?? false);
     };
-    const val = (s: string): number | string => {
-      const q = quotes?.[s];
-      switch (sort?.key) {
-        case 'symbol':
-          return s;
-        case 'price':
-          return q?.price ?? -Infinity;
-        case 'change':
-          return q?.change ?? -Infinity;
-        case 'changePct':
-          return q?.changePercent ?? -Infinity;
-        case 'volume':
-          return q?.volume ?? -Infinity;
-        case 'marketCap':
-          return q?.marketCap ?? -Infinity;
-        default:
-          return 0;
-      }
-    };
+    const val = (s: string) => (sort ? sortValue(sort.key, s, quotes?.[s], extCfg) : 0);
     const flush = () => {
       if (qText || flagFilter) chunk = chunk.filter((x) => matches(x.item));
       if (sort) chunk.sort((a, b) => (val(a.item) > val(b.item) ? 1 : val(a.item) < val(b.item) ? -1 : 0) * sort.dir);
@@ -130,7 +215,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
     });
     flush();
     return out;
-  }, [list.items, sort, quotes, collapsed, filterText, flagFilter, wl.flags]);
+  }, [list.items, sort, quotes, collapsed, filterText, flagFilter, wl.flags, extCfg]);
 
   // Keyboard: delete removes selected, arrows move selection (desktop).
   useEffect(() => {
@@ -163,8 +248,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
   const applySortPermanently = () => {
     if (!sort) return;
     const qs = useQuoteStore.getState().quotes;
-    const v = (s: string) =>
-      sort.key === 'symbol' ? s : ({ price: qs[s]?.price, change: qs[s]?.change, changePct: qs[s]?.changePercent, volume: qs[s]?.volume, marketCap: qs[s]?.marketCap } as Record<string, number | undefined>)[sort.key] ?? -Infinity;
+    const v = (s: string) => sortValue(sort.key, s, qs[s], extCfg);
     wl.sortList((a, b) => (v(a) > v(b) ? 1 : v(a) < v(b) ? -1 : 0) * sort.dir);
     setSort(null);
   };
@@ -172,28 +256,6 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
   const addSymbols = () => openSymbolSearch({ title: `Add to ${list.name}`, addMode: true });
 
   const compactHeader = mobile && page;
-  // Compact rows only apply with the previews hidden: a preview needs the row height.
-  const compactRows = settings.compactRows && !settings.showSparklines;
-  const sparkHeight = SPARK_HEIGHTS[settings.sparkHeight]?.[page ? 'page' : 'sidebar'] ?? SPARK_HEIGHTS.md[page ? 'page' : 'sidebar'];
-  const chipRow = <T extends string>(label: string, options: [T, string][], value: T, onPick: (v: T) => void): MenuItem => ({
-    render: (close) => (
-      <div className={`flex items-center gap-1.5 ${mobile ? 'px-4 py-1.5' : 'px-3 py-1'}`}>
-        <span className="flex-1 whitespace-nowrap text-xs text-muted">{label}</span>
-        {options.map(([v, text]) => (
-          <button
-            key={v}
-            className={`chip ${value === v ? 'active' : ''}`}
-            onClick={() => {
-              onPick(v);
-              close();
-            }}
-          >
-            {text}
-          </button>
-        ))}
-      </div>
-    ),
-  });
   const listItems: MenuItem[] = [
     ...(compactHeader ? [{ label: editing ? 'Done editing' : 'Edit list (reorder, remove)', icon: <Edit3 size={16} />, onClick: () => setEditing((v) => !v) }, { divider: true }] : []),
     { header: true, label: 'Watchlists' },
@@ -209,21 +271,14 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
     { label: 'Make a copy', icon: <Copy size={16} />, onClick: () => wl.duplicateList(list.id) },
     { label: 'Add section', icon: <Rows3 size={16} />, onClick: async () => { const n = await promptText('Section name'); if (n) wl.addSection(n); } },
     { divider: true },
+    { label: 'Display options…', icon: <SlidersHorizontal size={16} />, onClick: () => setDisplayOpen(true) },
     { label: 'Show chart preview', checked: settings.showSparklines, icon: <LineChart size={16} />, onClick: () => settings.set({ showSparklines: !settings.showSparklines }) },
-    ...(settings.showSparklines
-      ? [
-          chipRow('Preview range', (['1d', '5d', '1mo'] as const).map((r) => [r, r === '1d' ? '1D' : r === '5d' ? '5D' : '1M']), settings.sparkRange, (r) => settings.set({ sparkRange: r })),
-          chipRow('Preview height', (Object.keys(SPARK_HEIGHTS) as SparkHeight[]).map((h) => [h, SPARK_HEIGHTS[h].label]), settings.sparkHeight, (h) => settings.set({ sparkHeight: h })),
-        ]
-      : [{ label: 'Compact rows', checked: settings.compactRows, onClick: () => settings.set({ compactRows: !settings.compactRows }) }]),
-    { label: 'Show extended hours', checked: settings.watchlistColumns.extended, onClick: () => settings.set({ watchlistColumns: { ...settings.watchlistColumns, extended: !settings.watchlistColumns.extended } }) },
-    ...(!page
-      ? [
-          { label: 'Column: Volume', checked: settings.watchlistColumns.volume, onClick: () => settings.set({ watchlistColumns: { ...settings.watchlistColumns, volume: !settings.watchlistColumns.volume } }) },
-          { label: 'Column: Change', checked: settings.watchlistColumns.change, onClick: () => settings.set({ watchlistColumns: { ...settings.watchlistColumns, change: !settings.watchlistColumns.change } }) },
-          { label: 'Column: Market cap', checked: settings.watchlistColumns.marketCap, onClick: () => settings.set({ watchlistColumns: { ...settings.watchlistColumns, marketCap: !settings.watchlistColumns.marketCap } }) },
-        ]
-      : []),
+    {
+      label: 'Pre/post-market',
+      icon: <Moon size={16} />,
+      right: { off: 'Off', inline: 'With price', column: 'Column' }[settings.extMode],
+      onClick: () => settings.set({ extMode: settings.extMode === 'off' ? 'inline' : settings.extMode === 'inline' ? 'column' : 'off' }),
+    },
     { divider: true },
     ...(sort ? [{ label: 'Apply current sort to list', icon: <ArrowDownUp size={16} />, onClick: applySortPermanently }] : []),
     { label: 'Sort A→Z', icon: <ArrowDownUp size={16} />, onClick: () => wl.sortList((a, b) => a.localeCompare(b)) },
@@ -329,7 +384,6 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
     target.addEventListener('pointercancel', up);
   };
 
-  const cols = settings.watchlistColumns;
   const SortHead = ({ k, children, className = '' }: { k: SortKey; children: React.ReactNode; className?: string }) => (
     <button className={`flex items-center justify-end gap-0.5 hover:text-fg ${sort?.key === k ? 'text-accent' : ''} ${className}`} onClick={() => toggleSort(k)}>
       {children}
@@ -402,6 +456,9 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
             {editing ? <span className="px-2 text-sm font-semibold">Done</span> : <Edit3 size={18} />}
           </button>
         )}
+        <button className={`icon-btn ${displayOpen ? 'active' : ''}`} onClick={() => setDisplayOpen(true)} title="Display options" aria-label="Display options">
+          <SlidersHorizontal size={17} />
+        </button>
         <button className="icon-btn" onClick={addSymbols} title="Add symbol">
           <Plus size={20} />
         </button>
@@ -442,18 +499,8 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
           )}
         </div>
       )}
-      {/* Column headers */}
-      {!page ? (
-        <div className="grid shrink-0 items-center gap-2 border-b border-line px-3 py-1 text-[11px] text-muted" style={gridStyle(cols, settings.showSparklines)}>
-          <SortHead k="symbol" className="!justify-start">Symbol</SortHead>
-          {settings.showSparklines && <span />}
-          <SortHead k="price">Last</SortHead>
-          {cols.change && <SortHead k="change">Chg</SortHead>}
-          <SortHead k="changePct">Chg%</SortHead>
-          {cols.volume && <SortHead k="volume">Vol</SortHead>}
-          {cols.marketCap && <SortHead k="marketCap">Mkt cap</SortHead>}
-        </div>
-      ) : (
+      {/* Sort and display chips (list rows have no column headers) */}
+      {page && (
         <div className={`no-scrollbar flex shrink-0 gap-1.5 overflow-x-auto border-b border-line text-xs ${compactHeader ? 'px-2 py-1.5' : 'px-3 py-2'}`}>
           {compactHeader && (
             <button
@@ -471,6 +518,11 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
               <Search size={13} />
             </button>
           )}
+          {compactHeader && (
+            <button className="chip shrink-0" title="Display options" onClick={() => setDisplayOpen(true)}>
+              <SlidersHorizontal size={13} /> Display
+            </button>
+          )}
           <button className={`chip ${settings.showSparklines ? 'active' : ''}`} onClick={() => settings.set({ showSparklines: !settings.showSparklines })}>
             <LineChart size={13} /> Day chart
           </button>
@@ -479,9 +531,9 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
               <Rows3 size={13} /> Compact
             </button>
           )}
-          {(['symbol', 'changePct', 'price', 'marketCap', 'volume'] as SortKey[]).map((k) => (
+          {[...new Set<SortKey>(['symbol', 'changePct', 'last', ...view.cols, 'marketCap', 'volume'])].map((k) => (
             <button key={k} className={`chip ${sort?.key === k ? 'active' : ''}`} onClick={() => toggleSort(k)}>
-              {{ symbol: 'A–Z', price: 'Price', change: 'Chg', changePct: '% Chg', volume: 'Volume', marketCap: 'Mkt cap' }[k]}
+              {k === 'symbol' ? 'A–Z' : k === 'ext' ? 'Pre/post %' : k === 'last' ? 'Price' : k === 'changePct' ? '% Chg' : COLUMNS[k].head}
               {sort?.key === k && (sort.dir === 1 ? ' ↑' : ' ↓')}
             </button>
           ))}
@@ -517,8 +569,23 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
         </div>
       )}
       {/* Rows */}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" onDragOver={(e) => drag && e.preventDefault()}>
+      <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain ${page ? 'overflow-x-hidden' : 'overflow-x-auto'}`} onDragOver={(e) => drag && e.preventDefault()}>
+        <div style={page ? undefined : { minWidth: gridMinWidth }}>
         {topSlot && <div className="border-b border-line">{topSlot}</div>}
+        {/* Column headers: sticky, and scroll sideways with the rows when the columns don't fit */}
+        {!page && (
+          <div className="sticky top-0 z-[2] grid items-center gap-2 border-b border-line bg-panel px-3 py-1 text-[11px] text-muted" style={view.grid}>
+            <SortHead k="symbol" className="!justify-start">
+              Symbol
+            </SortHead>
+            {view.spark && <span />}
+            {view.cols.map((c) => (
+              <SortHead key={c} k={c} className="truncate">
+                {c === 'ext' ? EXT_COLUMN.head : COLUMNS[c].head}
+              </SortHead>
+            ))}
+          </div>
+        )}
         {rows.map(({ item, index }) =>
           isSection(item) ? (
             <div
@@ -573,11 +640,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
               active={item === activeSymbol}
               selected={item === selected}
               flag={wl.flags[item]}
-              showSpark={settings.showSparklines}
-              sparkRange={settings.sparkRange}
-              sparkHeight={sparkHeight}
-              compact={compactRows}
-              cols={cols}
+              view={view}
               dropTarget={drag?.over === index}
               onClick={() => {
                 setSelected(item);
@@ -622,7 +685,26 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
             </button>
           </div>
         )}
+        </div>
       </div>
+      <Modal
+        open={displayOpen}
+        onClose={() => setDisplayOpen(false)}
+        title="Watchlist display"
+        width={560}
+        footer={
+          <>
+            <button className="btn mr-auto text-muted" onClick={resetWatchlistDisplay}>
+              Reset to defaults
+            </button>
+            <button className="btn-primary" onClick={() => setDisplayOpen(false)}>
+              Done
+            </button>
+          </>
+        }
+      >
+        <WatchlistDisplayOptions scope={page ? 'page' : 'sidebar'} />
+      </Modal>
       <Menu {...listMenu} items={listItems} minWidth={240} />
       <Menu
         {...rowMenu}
@@ -656,17 +738,6 @@ function RowMenuTitle({ symbol }: { symbol: string }) {
   );
 }
 
-function gridStyle(cols: { change: boolean; volume: boolean; marketCap: boolean }, spark: boolean): CSSProperties {
-  const parts = ['minmax(0,1.4fr)'];
-  if (spark) parts.push('56px');
-  parts.push('minmax(0,1fr)');
-  if (cols.change) parts.push('minmax(0,0.8fr)');
-  parts.push('minmax(0,0.8fr)');
-  if (cols.volume) parts.push('minmax(0,0.8fr)');
-  if (cols.marketCap) parts.push('minmax(0,0.9fr)');
-  return { gridTemplateColumns: parts.join(' ') };
-}
-
 interface RowProps {
   symbol: string;
   index: number;
@@ -675,11 +746,7 @@ interface RowProps {
   active: boolean;
   selected: boolean;
   flag?: string;
-  showSpark: boolean;
-  sparkRange: string;
-  sparkHeight: number;
-  compact: boolean;
-  cols: { change: boolean; volume: boolean; marketCap: boolean; extended: boolean };
+  view: RowView;
   dropTarget: boolean;
   onClick: () => void;
   onMenu: (anchor: HTMLElement | { x: number; y: number }) => void;
@@ -693,22 +760,18 @@ interface RowProps {
 
 const WatchRow = memo(function WatchRow(p: RowProps) {
   const q = useQuoteStore((s) => s.quotes[p.symbol]) as LiveQuote | undefined;
-  const display = useSettings((s) => s.watchlistDisplay);
   const setSettings = useSettings((s) => s.set);
+  const v = p.view;
   const [swipe, setSwipe] = useState(0);
   const touch = useRef<{ x: number; y: number; dx: number; locked?: 'h' | 'v'; timer?: ReturnType<typeof setTimeout>; long?: boolean } | null>(null);
   const lastLongPress = useRef(0);
-  const flashKey = q?.tickAt ?? 0;
-  const flashCls = q?.tickAt && Date.now() - q.tickAt < 1000 ? (q.dir === 1 ? 'flash-up' : q.dir === -1 ? 'flash-down' : '') : '';
+  const flashKey = v.flash ? (q?.tickAt ?? 0) : 0;
+  const flashCls = v.flash && q?.tickAt && Date.now() - q.tickAt < 1000 ? (q.dir === 1 ? 'flash-up' : q.dir === -1 ? 'flash-down' : '') : '';
+  const priceCls = v.colorPrice ? changeClass(q?.change) : '';
   const hint = q?.priceHint;
-  const ext =
-    p.cols.extended && q && q.type !== 'CRYPTOCURRENCY'
-      ? q.marketState?.startsWith('PRE') && isNum(q.preMarketPrice)
-        ? { label: 'Pre', price: q.preMarketPrice, pct: q.preMarketChangePercent }
-        : (q.marketState?.startsWith('POST') || q.marketState === 'CLOSED') && isNum(q.postMarketPrice)
-          ? { label: 'Post', price: q.postMarketPrice, pct: q.postMarketChangePercent }
-          : null
-      : null;
+  const ext = extInfo(q, v.ext.mode, v.ext.afterClose);
+  const extInline = v.ext.mode === 'inline' ? ext : null;
+  const label = symbolLines(v.names, displaySymbol(p.symbol), symbolName(p.symbol) ?? q?.shortName ?? q?.name);
 
   const common = {
     'data-wl-index': p.index,
@@ -784,10 +847,23 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
     touch.current = null;
   };
 
-  const changeText =
-    display === 'change' ? fmtChange(q?.change, hint) : display === 'marketCap' ? (q?.marketCap ? fmtCompact(q.marketCap) : fmtPct(q?.changePercent)) : fmtPct(q?.changePercent);
+  const sparkEl = v.spark && (
+    <Sparkline
+      symbol={p.symbol}
+      range={v.spark.range}
+      width={v.spark.width}
+      height={v.spark.height}
+      fill={v.spark.fill}
+      baseline={v.spark.baseline}
+      livePrice={v.spark.range === '1d' ? q?.price : undefined}
+      className="shrink-0"
+    />
+  );
 
   if (p.page) {
+    const changeText =
+      v.badge === 'change' ? fmtChange(q?.change, hint) : v.badge === 'marketCap' ? (q?.marketCap ? fmtCompact(q.marketCap) : fmtPct(q?.changePercent)) : fmtPct(q?.changePercent);
+    const badge = v.badgeStyle === 'badge';
     return (
       <div className={`relative overflow-hidden border-b border-line ${p.dropTarget ? 'border-t-2 border-t-accent' : ''}`} {...common}>
         {swipe < 0 && (
@@ -796,7 +872,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
           </button>
         )}
         <div
-          className={`relative flex select-none items-center bg-panel px-3 active:bg-hover ${p.compact ? 'gap-2 py-1' : 'gap-2.5 py-2'} ${p.active ? 'bg-hover' : ''}`}
+          className={`relative flex select-none items-center bg-panel px-3 active:bg-hover ${v.compact ? 'gap-2 py-1' : 'gap-2.5 py-2'} ${p.active ? 'bg-hover' : ''}`}
           style={{ transform: `translateX(${swipe}px)`, transition: touch.current ? 'none' : 'transform 0.15s' }}
           onTouchStart={onTouchStart}
           onTouchMove={onTouchMove}
@@ -813,36 +889,46 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
               <MinusCircle size={22} />
             </button>
           )}
-          <SymbolLogo symbol={p.symbol} size={p.compact ? 24 : 32} />
+          {v.logos && <SymbolLogo symbol={p.symbol} size={v.compact ? 24 : 32} />}
           <div className="min-w-0 flex-1">
-            <div className={`truncate font-semibold leading-tight ${p.compact ? 'text-[14px]' : 'text-[15px]'}`}>{displaySymbol(p.symbol)}</div>
-            <div className={`truncate text-muted ${p.compact ? 'text-[11px] leading-tight' : 'text-xs'}`}>{symbolName(p.symbol) ?? q?.shortName ?? q?.name ?? ''}</div>
+            <div className={`truncate font-semibold leading-tight ${v.compact ? 'text-[14px]' : 'text-[15px]'}`} title={label.secondary}>
+              {label.primary}
+            </div>
+            {label.secondary && <div className={`truncate text-muted ${v.compact ? 'text-[11px] leading-tight' : 'text-xs'}`}>{label.secondary}</div>}
           </div>
-          {p.showSpark && !p.editing && <Sparkline symbol={p.symbol} range={p.sparkRange} width={64} height={p.sparkHeight} livePrice={p.sparkRange === '1d' ? q?.price : undefined} />}
+          {!p.editing && sparkEl}
+          {!p.editing &&
+            v.cols.map((c) =>
+              c === 'ext' ? (
+                <div key={c} className="flex w-[64px] shrink-0 justify-end text-[11px]">
+                  {ext ? <ExtValue e={ext} format={v.ext.format} label={v.ext.label} hint={hint} layout="stack" /> : <span className="text-muted">—</span>}
+                </div>
+              ) : (
+                <StatCell key={c} col={c} q={q} hint={hint} compact={v.compact} />
+              ),
+            )}
           {!p.editing ? (
-            <div className={`flex shrink-0 flex-col items-end ${p.compact ? '' : 'w-[100px] gap-0.5'}`}>
+            <div className={`flex shrink-0 flex-col items-end ${v.compact ? '' : 'min-w-[90px] gap-0.5'}`}>
               {/* Compact rows put price and change side by side to save a line. */}
-              <div className={p.compact ? 'flex items-center gap-1.5' : 'contents'}>
-                <span key={flashKey} className={`tabular rounded px-1 font-semibold leading-tight ${p.compact ? 'text-[14px]' : 'text-[15px]'} ${flashCls}`}>
+              <div className={v.compact ? 'flex items-center gap-1.5' : 'contents'}>
+                <span key={flashKey} className={`tabular rounded px-1 font-semibold leading-tight ${v.compact ? 'text-[14px]' : 'text-[15px]'} ${priceCls} ${flashCls}`}>
                   {fmtPrice(q?.price, hint)}
                 </span>
                 <button
-                  className={`tabular rounded px-1.5 text-right font-semibold text-white ${p.compact ? 'min-w-[70px] py-px text-[12px]' : 'min-w-[78px] py-0.5 text-[13px]'} ${
-                    !q || !q.changePercent ? 'bg-muted/60' : q.changePercent > 0 ? 'bg-up' : 'bg-down'
+                  className={`tabular rounded px-1.5 text-right font-semibold ${v.compact ? 'min-w-[70px] py-px text-[12px]' : 'min-w-[78px] py-0.5 text-[13px]'} ${
+                    badge ? `text-white ${!q || !q.changePercent ? 'bg-muted/60' : q.changePercent > 0 ? 'bg-up' : 'bg-down'}` : v.badge === 'marketCap' ? 'text-muted' : changeClass(q?.changePercent)
                   }`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setSettings({ watchlistDisplay: display === 'percent' ? 'change' : display === 'change' ? 'marketCap' : 'percent' });
+                    setSettings({ watchlistDisplay: v.badge === 'percent' ? 'change' : v.badge === 'change' ? 'marketCap' : 'percent' });
                   }}
                   title="Tap to switch between % change, change and market cap"
                 >
                   {changeText}
                 </button>
               </div>
-              {ext && (
-                <span className={`tabular text-muted ${p.compact ? 'text-[10px] leading-tight' : 'text-[11px]'}`}>
-                  {ext.label} {fmtPrice(ext.price, hint)} <span className={changeClass(ext.pct)}>{fmtPct(ext.pct)}</span>
-                </span>
+              {extInline && (
+                <ExtValue e={extInline} format={v.ext.format} label={v.ext.label} hint={hint} layout="inline" className={`max-w-[160px] px-1 ${v.compact ? 'text-[10px] leading-tight' : 'text-[11px]'}`} />
               )}
             </div>
           ) : (
@@ -855,36 +941,63 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
     );
   }
 
+  // Desktop sidebar: a grid row matching the column headers.
+  const twoLine = !!label.secondary;
   return (
     <div
       {...common}
       onClick={p.onClick}
-      className={`group relative grid cursor-pointer select-none items-center gap-2 px-3 text-[13px] hover:bg-hover ${p.compact ? 'py-[3px]' : 'py-[7px]'} ${
+      className={`group relative grid cursor-pointer select-none items-center gap-2 px-3 text-[13px] hover:bg-hover ${v.compact ? 'py-[3px]' : 'py-[7px]'} ${
         p.active ? 'bg-accent/10' : p.selected ? 'bg-hover' : ''
       } ${p.dropTarget ? 'border-t-2 border-accent' : ''}`}
-      style={gridStyle(p.cols, p.showSpark)}
+      style={v.grid}
     >
       {p.flag && <span className="absolute inset-y-0 left-0 w-[3px]" style={{ background: p.flag }} />}
       <div className="flex min-w-0 items-center gap-2">
-        <SymbolLogo symbol={p.symbol} size={p.compact ? 16 : 20} />
-        {/* Compact rows keep the extended-hours change on the symbol's line. */}
-        <div className={p.compact ? 'flex min-w-0 items-baseline gap-1.5' : 'min-w-0'}>
-          <div className={`truncate font-medium ${p.compact ? 'shrink-0' : ''}`}>{displaySymbol(p.symbol)}</div>
-          {ext && (
-            <div className="tabular truncate text-[10px] text-muted">
-              {ext.label} <span className={changeClass(ext.pct)}>{fmtPct(ext.pct)}</span>
-            </div>
+        {v.logos && <SymbolLogo symbol={p.symbol} size={v.compact ? 16 : twoLine ? 22 : 20} />}
+        {/* Compact rows keep everything on one line; otherwise the name (and the pre/post move) go on the second. */}
+        <div className={v.compact ? 'flex min-w-0 items-baseline gap-1.5' : 'min-w-0 flex-1'}>
+          <div className={`truncate font-medium ${v.compact ? 'shrink-0 max-w-full' : ''}`} title={label.secondary}>
+            {label.primary}
+          </div>
+          {v.compact ? (
+            <>
+              {label.secondary && <span className="min-w-0 truncate text-[11px] text-muted">{label.secondary}</span>}
+              {extInline && <ExtValue e={extInline} format={v.ext.format} label={v.ext.label} hint={hint} layout="inline" className="text-[10px]" />}
+            </>
+          ) : (
+            (label.secondary || extInline) && (
+              <div className="flex min-w-0 items-baseline gap-1.5 text-[11px] leading-tight text-muted">
+                {label.secondary && <span className="min-w-0 truncate">{label.secondary}</span>}
+                {extInline && <ExtValue e={extInline} format={v.ext.format} label={v.ext.label} hint={hint} layout="inline" className={`text-[10px] ${label.secondary ? 'ml-auto shrink-0' : ''}`} />}
+              </div>
+            )
           )}
         </div>
       </div>
-      {p.showSpark && <Sparkline symbol={p.symbol} range={p.sparkRange} width={56} height={p.sparkHeight} livePrice={p.sparkRange === '1d' ? q?.price : undefined} />}
-      <span key={flashKey} className={`tabular truncate rounded text-right ${flashCls}`}>
-        {fmtPrice(q?.price, hint)}
-      </span>
-      {p.cols.change && <span className={`tabular truncate text-right ${changeClass(q?.change)}`}>{fmtChange(q?.change, hint)}</span>}
-      <span className={`tabular truncate text-right ${changeClass(q?.changePercent)}`}>{fmtPct(q?.changePercent)}</span>
-      {p.cols.volume && <span className="tabular truncate text-right text-muted">{fmtCompact(q?.volume)}</span>}
-      {p.cols.marketCap && <span className="tabular truncate text-right text-muted">{fmtCompact(q?.marketCap)}</span>}
+      {sparkEl}
+      {v.cols.map((c) => {
+        if (c === 'ext')
+          return (
+            <span key={c} className="flex min-w-0 justify-end text-[11px]">
+              {ext ? <ExtValue e={ext} format={v.ext.format} label={v.ext.label} hint={hint} layout="stack" /> : <span className="text-muted">—</span>}
+            </span>
+          );
+        if (c === 'last')
+          return (
+            <span key={c} className="flex min-w-0 justify-end">
+              <span key={flashKey} className={`tabular truncate rounded ${priceCls} ${flashCls}`}>
+                {fmtPrice(q?.price, hint)}
+              </span>
+            </span>
+          );
+        const r = q ? COLUMNS[c].render(q, hint) : { text: '—', cls: 'text-muted' };
+        return (
+          <span key={c} className={`tabular min-w-0 truncate text-right ${r.cls ?? ''}`} title={'title' in r ? r.title : undefined}>
+            {r.text}
+          </span>
+        );
+      })}
       <button
         className="absolute right-1 hidden h-6 w-6 items-center justify-center rounded bg-panel2 text-muted hover:text-down group-hover:flex"
         title="Remove"
@@ -898,3 +1011,15 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
     </div>
   );
 });
+
+/** An extra column on a list row: a small label over its value. */
+function StatCell({ col, q, hint, compact }: { col: WlColumnId; q: LiveQuote | undefined; hint?: number; compact: boolean }) {
+  const d = COLUMNS[col];
+  const r = q ? d.render(q, hint) : { text: '—', cls: 'text-muted' };
+  return (
+    <div className="flex w-[56px] shrink-0 flex-col items-end leading-tight" title={d.label}>
+      {!compact && <span className="max-w-full truncate text-[10px] text-muted">{d.head}</span>}
+      <span className={`tabular w-full truncate text-right ${compact ? 'text-[11px]' : 'text-[12px]'} ${r.cls ?? ''}`}>{r.text}</span>
+    </div>
+  );
+}

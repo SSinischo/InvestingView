@@ -72,6 +72,8 @@ export const Sparkline = memo(function Sparkline({
   height = 28,
   livePrice,
   className = '',
+  fill = true,
+  baseline = true,
 }: {
   symbol: string;
   range?: string;
@@ -79,6 +81,10 @@ export const Sparkline = memo(function Sparkline({
   height?: number;
   livePrice?: number;
   className?: string;
+  /** Shade the area under the line. */
+  fill?: boolean;
+  /** Dashed reference line at the previous close (1D) or the first price. */
+  baseline?: boolean;
 }) {
   const data = useSpark(symbol, range);
   const gid = useId();
@@ -111,8 +117,8 @@ export const Sparkline = memo(function Sparkline({
           <stop offset="100%" stopColor={color} stopOpacity="0" />
         </linearGradient>
       </defs>
-      <line x1="0" x2={width} y1={y(base)} y2={y(base)} stroke="var(--sv-muted)" strokeWidth="0.75" strokeDasharray="2 2" opacity="0.6" />
-      <polygon points={`${xs[0]},${height} ${pts} ${xs[xs.length - 1]},${height}`} fill={`url(#${gid})`} />
+      {baseline && <line x1="0" x2={width} y1={y(base)} y2={y(base)} stroke="var(--sv-muted)" strokeWidth="0.75" strokeDasharray="2 2" opacity="0.6" />}
+      {fill && <polygon points={`${xs[0]},${height} ${pts} ${xs[xs.length - 1]},${height}`} fill={`url(#${gid})`} />}
       <polyline points={pts} fill="none" stroke={color} strokeWidth="1.25" strokeLinejoin="round" />
     </svg>
   );

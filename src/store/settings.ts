@@ -3,16 +3,39 @@ import { persist } from 'zustand/middleware';
 
 export type Theme = 'dark' | 'light' | 'system';
 
-export interface WatchlistColumns {
-  last: boolean;
-  change: boolean;
-  changePct: boolean;
-  volume: boolean;
-  extended: boolean;
-  marketCap: boolean;
-}
+/** Data columns the watchlist can show, in the user's chosen order (desktop grid; extra stats on list rows). */
+export const WL_COLUMN_IDS = [
+  'last',
+  'change',
+  'changePct',
+  'volume',
+  'avgVolume',
+  'relVolume',
+  'marketCap',
+  'pe',
+  'forwardPe',
+  'dividendYield',
+  'open',
+  'high',
+  'low',
+  'prevClose',
+  'dayRange',
+  'fiftyTwoWeekHigh',
+  'fiftyTwoWeekLow',
+  'fiftyTwoWeekChangePercent',
+  'earnings',
+] as const;
+export type WlColumnId = (typeof WL_COLUMN_IDS)[number];
 
-export type SparkHeight = 'sm' | 'md' | 'lg' | 'xl';
+export type SparkSize = 'sm' | 'md' | 'lg' | 'xl';
+
+/** Where pre/post-market moves appear: hidden, under the price (or symbol), or in their own column. */
+export type ExtMode = 'off' | 'inline' | 'column';
+/** Which extended-hours values to show. */
+export type ExtFormat = 'pricePct' | 'pct' | 'changePct' | 'change' | 'price';
+export type ExtLabel = 'text' | 'icon' | 'none';
+/** How a symbol is labelled in a watchlist row. */
+export type NameDisplay = 'both' | 'ticker' | 'name' | 'nameFirst';
 
 export interface SettingsState {
   theme: Theme;
@@ -22,10 +45,31 @@ export interface SettingsState {
   extendedHours: boolean;
   showSparklines: boolean;
   sparkRange: '1d' | '5d' | '1mo';
-  sparkHeight: SparkHeight;
+  sparkHeight: SparkSize;
+  sparkWidth: SparkSize;
+  sparkStyle: 'area' | 'line';
+  /** Dashed previous-close (or range start) reference line in the preview. */
+  sparkBaseline: boolean;
   /** Denser watchlist rows; only takes effect while the chart previews are hidden. */
   compactRows: boolean;
-  watchlistColumns: WatchlistColumns;
+  /** Ordered data columns. */
+  wlColumns: WlColumnId[];
+  extMode: ExtMode;
+  extFormat: ExtFormat;
+  extLabel: ExtLabel;
+  /** Keep showing the post-market move once the market has closed (overnight, weekends). */
+  extAfterClose: boolean;
+  /** Symbol label on the full list (phones and the Watchlists page). */
+  nameDisplay: NameDisplay;
+  /** Symbol label in the narrower desktop sidebar. */
+  sidebarNameDisplay: NameDisplay;
+  wlLogos: boolean;
+  /** Briefly highlight the price when a new tick arrives. */
+  wlFlash: boolean;
+  /** Color the last price green/red by the day's direction. */
+  wlColorPrice: boolean;
+  /** List rows: change as a filled pill or as colored text. */
+  wlBadgeStyle: 'badge' | 'text';
   watchlistDisplay: 'change' | 'percent' | 'marketCap';
   magnet: 'off' | 'weak' | 'strong';
   showGrid: boolean;
@@ -45,6 +89,29 @@ export interface SettingsState {
   set: (patch: Partial<Omit<SettingsState, 'set'>>) => void;
 }
 
+/** Watchlist display defaults (also what "Reset" restores). */
+export const WATCHLIST_DISPLAY_DEFAULTS = {
+  showSparklines: true,
+  sparkRange: '1d',
+  sparkHeight: 'md',
+  sparkWidth: 'md',
+  sparkStyle: 'area',
+  sparkBaseline: true,
+  compactRows: false,
+  wlColumns: ['last', 'change', 'changePct'],
+  extMode: 'inline',
+  extFormat: 'pricePct',
+  extLabel: 'text',
+  extAfterClose: true,
+  nameDisplay: 'both',
+  sidebarNameDisplay: 'ticker',
+  wlLogos: true,
+  wlFlash: true,
+  wlColorPrice: false,
+  wlBadgeStyle: 'badge',
+  watchlistDisplay: 'percent',
+} satisfies Partial<SettingsState>;
+
 export const useSettings = create<SettingsState>()(
   persist(
     (set) => ({
@@ -53,12 +120,8 @@ export const useSettings = create<SettingsState>()(
       downColor: '#f23645',
       timezone: 'exchange',
       extendedHours: true,
-      showSparklines: true,
-      sparkRange: '1d',
-      sparkHeight: 'md',
-      compactRows: false,
-      watchlistColumns: { last: true, change: true, changePct: true, volume: false, extended: true, marketCap: false },
-      watchlistDisplay: 'percent',
+      ...WATCHLIST_DISPLAY_DEFAULTS,
+      wlColumns: [...WATCHLIST_DISPLAY_DEFAULTS.wlColumns],
       magnet: 'off',
       showGrid: true,
       showWatermark: true,
@@ -76,9 +139,21 @@ export const useSettings = create<SettingsState>()(
       updatedAt: 0,
       set: (patch) => set({ ...patch, updatedAt: Date.now() }),
     }),
-    { name: 'sv-settings', version: 1 },
+    { name: 'sv-settings', version: 2, migrate: (p, v) => migrateSettings(p as Record<string, unknown>, v) as unknown as SettingsState },
   ),
 );
+
+/** v1 kept watchlist columns as fixed on/off flags; v2 has an ordered list and a separate extended-hours mode. */
+export function migrateSettings(p: Record<string, unknown>, version: number) {
+  if (!p || version >= 2) return p;
+  const c = p.watchlistColumns as Partial<Record<'change' | 'volume' | 'marketCap' | 'extended', boolean>> | undefined;
+  if (c && !Array.isArray(p.wlColumns)) {
+    p.wlColumns = ['last', ...(c.change !== false ? ['change'] : []), 'changePct', ...(c.volume ? ['volume'] : []), ...(c.marketCap ? ['marketCap'] : [])];
+    p.extMode = c.extended === false ? 'off' : 'inline';
+  }
+  delete p.watchlistColumns;
+  return p;
+}
 
 export function resolvedDark(theme: Theme) {
   return theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
