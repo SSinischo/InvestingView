@@ -120,10 +120,11 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
       showPrevClose: settings.showPrevClose,
       showDividends: settings.showDividends,
       candleBorders: settings.candleBorders,
+      volumeBars: settings.volumeBars,
       watermark: settings.showWatermark && !compact ? `${displaySymbol(chart.symbol)}, ${chart.interval}` : undefined,
       shadeExtended: settings.extendedHours,
     }),
-    [chart.type, chart.scale, chart.invert, chart.symbol, chart.interval, settings.showVolume, settings.showGrid, tz, settings.showPrevClose, settings.showDividends, settings.candleBorders, settings.showWatermark, settings.extendedHours, compact],
+    [chart.type, chart.scale, chart.invert, chart.symbol, chart.interval, settings.showVolume, settings.showGrid, tz, settings.showPrevClose, settings.showDividends, settings.candleBorders, settings.volumeBars, settings.showWatermark, settings.extendedHours, compact],
   );
 
   // ---------------------------------------------------------------- engine lifecycle

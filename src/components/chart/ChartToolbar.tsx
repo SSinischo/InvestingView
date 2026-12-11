@@ -34,6 +34,7 @@ import { useDrawings } from '../../store/drawings';
 import { openOrderTicket } from '../OrderTicket';
 import { useQuote } from '../../lib/stream';
 import { useSettings } from '../../store/settings';
+import { VolumeBarOptions } from './VolumeBarOptions';
 
 const COMPARE_COLORS = ['#ff9800', '#9c27b0', '#00bcd4', '#e91e63', '#4caf50', '#795548', '#3f51b5'];
 
@@ -45,6 +46,15 @@ export function ChartTypeIcon({ type, size = 18 }: { type: ChartType; size?: num
       </svg>
     );
   if (type === 'columns') return <BarChart3 size={size} />;
+  if (type === 'volcandles' || type === 'equivolume')
+    return (
+      <svg width={size} height={size} viewBox="0 0 18 18" fill="currentColor" stroke="currentColor" strokeWidth="1">
+        {type === 'volcandles' && <path d="M3.5 3v12M9 2v14M14.5 5v9" fill="none" />}
+        <rect x="2.5" y="6" width="2" height="6" />
+        <rect x="6" y="4" width="6" height="9" />
+        <rect x="13" y="7" width="3" height="5" />
+      </svg>
+    );
   return <CandlestickChart size={size} />;
 }
 
@@ -319,6 +329,23 @@ export function ChartSettingsDialog({ open, onClose, chart, onChange }: { open: 
           <Toggle label="Previous close line" checked={s.showPrevClose} onChange={(v) => s.set({ showPrevClose: v })} />
           <Toggle label="Dividends & splits markers" checked={s.showDividends} onChange={(v) => s.set({ showDividends: v })} />
           <Toggle label="Countdown to bar close" checked={s.showBarCountdown} onChange={(v) => s.set({ showBarCountdown: v })} />
+        </section>
+        <section className="py-3">
+          <div className="mb-1 text-xs font-semibold uppercase text-muted">Volume-weighted bars</div>
+          {chart.type === 'volcandles' || chart.type === 'equivolume' ? (
+            <p className="mb-2 text-xs text-muted">Each bar's width shows how much traded on it.</p>
+          ) : (
+            <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+              <span className="mr-1">Bars whose width shows volume. Use on this chart:</span>
+              <button className="chip" onClick={() => onChange({ type: 'volcandles' })}>
+                Volume candles
+              </button>
+              <button className="chip" onClick={() => onChange({ type: 'equivolume' })}>
+                Equivolume
+              </button>
+            </div>
+          )}
+          <VolumeBarOptions mode={chart.type === 'equivolume' ? 'equivolume' : 'candles'} />
         </section>
         <section className="py-3">
           <div className="mb-1 text-xs font-semibold uppercase text-muted">Scales & canvas</div>

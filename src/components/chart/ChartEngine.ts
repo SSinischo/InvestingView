@@ -29,6 +29,7 @@ import type { ChartType, CompareItem, IndicatorInstance, ScaleMode } from '../..
 import { heikinAshi, tzOffset } from '../../lib/intervals';
 import { priceDecimals } from '../../lib/format';
 import { BandFill, BarShade, LevelFill, SessionShade } from './primitives';
+import { VOLUME_BAR_DEFAULTS, VolumeBarsView, type VolumeBarSettings } from './volumeBars';
 import { runScript } from '../../indicators/script';
 
 export interface EngineTheme {
@@ -52,6 +53,7 @@ export interface EngineDisplay {
   showPrevClose: boolean;
   showDividends: boolean;
   candleBorders: boolean;
+  volumeBars?: VolumeBarSettings;
   watermark?: string;
   shadeExtended: boolean;
 }
@@ -250,6 +252,17 @@ export class ChartEngine {
       case 'columns':
         this.main = this.chart.addSeries(HistogramSeries, { ...common, color: up });
         break;
+      case 'volcandles':
+      case 'equivolume':
+        this.main = this.chart.addCustomSeries(new VolumeBarsView(), {
+          ...common,
+          color: up,
+          upColor: up,
+          downColor: down,
+          mode: t === 'equivolume' ? 'equivolume' : 'candles',
+          vb: this.volumeBarSettings(),
+        }) as unknown as AnySeries;
+        break;
       default:
         this.main = this.chart.addSeries(CandlestickSeries, {
           ...common,
@@ -304,12 +317,20 @@ export class ChartEngine {
       this.render(true);
       this.setPriceLines(lines);
     } else {
+      if (prev.volumeBars !== display.volumeBars && (this.mainType === 'volcandles' || this.mainType === 'equivolume'))
+        this.main.applyOptions({ vb: this.volumeBarSettings() } as never);
       this.renderVolume();
       this.renderMarkers();
       this.renderPrevClose();
       this.renderShade();
     }
     this.updateWatermark();
+  }
+
+  /** Equivolume is classically colored against the previous close. */
+  private volumeBarSettings(): VolumeBarSettings {
+    const vb = { ...VOLUME_BAR_DEFAULTS, ...this.display.volumeBars };
+    return this.display.chartType === 'equivolume' ? { ...vb, colorBy: 'prevClose' } : vb;
   }
 
   private applyScale() {
@@ -378,6 +399,8 @@ export class ChartEngine {
     switch (this.mainType) {
       case 'columns':
       case 'bars':
+      case 'volcandles':
+      case 'equivolume':
         return { ...p, color: bc };
       case 'candles':
       case 'heikin':
@@ -414,6 +437,9 @@ export class ChartEngine {
         const col = b.c >= b.o ? up : down;
         return { time, open: b.l, high: b.h, low: b.l, close: b.h, color: col, borderColor: col, wickColor: col };
       }
+      case 'volcandles':
+      case 'equivolume':
+        return { time, open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v, prevClose: i > 0 ? bars[i - 1].c : undefined };
       default:
         return { time, open: b.o, high: b.h, low: b.l, close: b.c };
     }

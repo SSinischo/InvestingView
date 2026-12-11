@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { VOLUME_BAR_DEFAULTS, type VolumeBarSettings } from '../components/chart/volumeBars';
 
 export type Theme = 'dark' | 'light' | 'system';
 
@@ -109,6 +110,8 @@ export interface SettingsState {
   showPrevClose: boolean;
   showDividends: boolean;
   candleBorders: boolean;
+  /** How Volume candles and Equivolume charts size their bars. */
+  volumeBars: VolumeBarSettings;
   logoIcons: boolean;
   notifications: boolean;
   sound: boolean;
@@ -164,6 +167,7 @@ export const useSettings = create<SettingsState>()(
       showPrevClose: false,
       showDividends: true,
       candleBorders: true,
+      volumeBars: { ...VOLUME_BAR_DEFAULTS },
       logoIcons: true,
       notifications: true,
       sound: true,

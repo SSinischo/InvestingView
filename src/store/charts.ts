@@ -15,7 +15,9 @@ export type ChartType =
   | 'hlcarea'
   | 'baseline'
   | 'columns'
-  | 'hilo';
+  | 'hilo'
+  | 'volcandles'
+  | 'equivolume';
 
 export const CHART_TYPES: { id: ChartType; label: string }[] = [
   { id: 'bars', label: 'Bars' },
@@ -30,6 +32,8 @@ export const CHART_TYPES: { id: ChartType; label: string }[] = [
   { id: 'baseline', label: 'Baseline' },
   { id: 'columns', label: 'Columns' },
   { id: 'hilo', label: 'High-low' },
+  { id: 'volcandles', label: 'Volume candles' },
+  { id: 'equivolume', label: 'Equivolume' },
 ];
 
 export interface PlotStyle {

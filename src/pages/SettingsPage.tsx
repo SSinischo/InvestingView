@@ -7,6 +7,7 @@ import { downloadFile, timeAgo } from '../lib/format';
 import { PageHeader } from '../components/PageHeader';
 import { DataSources } from '../components/DataSources';
 import { WatchlistDisplayOptions, resetWatchlistDisplay } from '../components/watchlistDisplay';
+import { VolumeBarOptions } from '../components/chart/VolumeBarOptions';
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -174,6 +175,19 @@ export default function SettingsPage() {
           <Toggle label="Previous close line" checked={s.showPrevClose} onChange={(v) => s.set({ showPrevClose: v })} />
           <Toggle label="Dividend & split markers" checked={s.showDividends} onChange={(v) => s.set({ showDividends: v })} />
           <Toggle label="Candle borders" checked={s.candleBorders} onChange={(v) => s.set({ candleBorders: v })} />
+          <details className="group border-y border-line py-1.5">
+            <summary className="flex cursor-pointer list-none items-center justify-between py-1">
+              <span>
+                Volume-weighted bars
+                <span className="block text-xs text-muted">For the Volume candles and Equivolume chart types</span>
+              </span>
+              <span className="text-xs text-accent group-open:hidden">Edit</span>
+              <span className="hidden text-xs text-accent group-open:inline">Done</span>
+            </summary>
+            <div className="pt-2">
+              <VolumeBarOptions />
+            </div>
+          </details>
           <label className="flex items-center justify-between py-1.5">
             <span>Time zone</span>
             <select className="input" value={s.timezone} onChange={(e) => s.set({ timezone: e.target.value })}>
