@@ -86,7 +86,11 @@ export const Sparkline = memo(function Sparkline({
   fill?: boolean;
   /** Dashed reference line at the previous close (1D) or the first price. */
   baseline?: boolean;
-  /** Fixed scale of ±maxMove% around the baseline (0 = fit the data); moves beyond it pin to the edge with a marker. */
+  /**
+   * Fixed scale: the chart's full height spans maxMove% of the baseline price (0 = fit the data). The window slides to
+   * show as much of the move as fits, centred on it when it all fits, and always keeps the latest price in view; moves
+   * beyond it pin to the edge with a marker.
+   */
   maxMove?: number;
 }) {
   const data = useSpark(symbol, range);
@@ -94,11 +98,19 @@ export const Sparkline = memo(function Sparkline({
   if (!data || data.c.length < 2) return <div style={{ width, height }} className={className} />;
   const closes = livePrice !== undefined ? [...data.c, livePrice] : data.c;
   const base = range === '1d' ? (data.prevClose ?? closes[0]) : closes[0];
+  const last = closes[closes.length - 1];
   const limit = maxMove > 0 ? (Math.abs(base) * maxMove) / 100 : 0;
   const hi = Math.max(...closes, base);
   const lo = Math.min(...closes, base);
-  const min = limit ? base - limit : lo;
-  const max = limit ? base + limit : hi;
+  let min = lo;
+  let max = hi;
+  if (limit) {
+    min = (lo + hi - limit) / 2;
+    max = min + limit;
+    // When the move is larger than the window, slide it so the latest price stays on the chart.
+    if (last > max) [min, max] = [last - limit, last];
+    else if (last < min) [min, max] = [last, last + limit];
+  }
   const over = limit > 0 && hi > max;
   const under = limit > 0 && lo < min;
   const span = max - min || 1;
@@ -113,7 +125,6 @@ export const Sparkline = memo(function Sparkline({
     xs = closes.map((_, i) => ((Math.min(data.t[i] ?? data.t[data.t.length - 1], start + full) - start) / full) * width);
     if (livePrice !== undefined) xs[xs.length - 1] = xs[xs.length - 2];
   } else xs = closes.map((_, i) => (i / (closes.length - 1)) * width);
-  const last = closes[closes.length - 1];
   const up = last >= base;
   const color = up ? 'var(--sv-up)' : 'var(--sv-down)';
   const pts = closes.map((c, i) => `${xs[i].toFixed(1)},${y(c).toFixed(1)}`).join(' ');

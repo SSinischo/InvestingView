@@ -375,7 +375,7 @@ export function WatchlistDisplayOptions({ scope }: { scope: 'page' | 'sidebar' |
           </Row>
           <Row
             label="Scale"
-            hint={s.sparkMaxMove > 0 ? `Every chart shows ±${s.sparkMaxMove}% from the ${s.sparkRange === '1d' ? 'previous close' : 'start'}; bigger moves pin to the edge with a marker` : 'Each chart fits its own movement'}
+            hint={s.sparkMaxMove > 0 ? `Every chart is ${s.sparkMaxMove}% tall and slides to fit the move; bigger moves pin to the edge with a marker` : 'Each chart fits its own movement'}
           >
             <span className="flex flex-wrap items-center justify-end gap-1">
               <Seg

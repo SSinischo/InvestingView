@@ -124,7 +124,7 @@ export interface SettingsState {
   sparkStyle: 'area' | 'line';
   /** Dashed previous-close (or range start) reference line in the preview. */
   sparkBaseline: boolean;
-  /** Fixed preview scale: the largest move (%) from the baseline shown before the line pins to the edge; 0 = fit each chart. */
+  /** Fixed preview scale: the full height of every preview in % of the baseline price (the window slides to fit the move); 0 = fit each chart. */
   sparkMaxMove: number;
   /** Denser watchlist rows; only takes effect while the chart previews are hidden. */
   compactRows: boolean;
