@@ -254,6 +254,7 @@ These names are always available. Each one is the value **for the bar being calc
 | `is_first`, `is_last` | `True` on the oldest / newest bar. Use `is_last` to print a final value once. |
 | `is_new_day`, `is_new_week`, `is_new_month` | `True` on the first bar of a new day / week / month. Great for resetting running totals. |
 | `bar_count` | How many bars the chart has loaded. |
+| `symbol` | The active chart's ticker symbol (e.g. `"AAPL"`). |
 | `interval_seconds` | Bar size in seconds (60 for 1-minute bars, 86400 for daily). |
 | `is_intraday` | `True` on minute and hour charts. |
 | `na` | The "no value" value. |
@@ -340,6 +341,9 @@ upper_line = plot(upper, "Upper")
 lower_line = plot(lower, "Lower")
 fill(upper_line, lower_line, color=fade(blue, 0.1))
 
+# Two-color cloud: green when fast >= slow, red when fast < slow
+fill(fast_line, slow_line, color=fade(green, 0.15), color_down=fade(red, 0.15))
+
 top = hline(70)
 bottom = hline(30)
 fill(top, bottom, color=fade(purple, 0.08))
@@ -401,6 +405,8 @@ Every function also works with Pine's `ta.` prefix (`ta.sma`) and math functions
 | `rma(source, length)` | Wilder's smoothing (used inside RSI and ATR). Also `smma`. |
 | `wma(source, length)` | Weighted moving average (recent bars count more). |
 | `hma(source, length)` | Hull moving average (fast and smooth). |
+| `alma(source, length=9, offset=0.85, sigma=6)` | Arnaud Legoux moving average (Gaussian-weighted). |
+| `kama(source, length=10, fast=2, slow=30)` | Kaufman adaptive moving average. |
 | `dema(source, length)`, `tema(source, length)` | Double and triple EMAs (less lag). |
 | `vwma(source, length)` | Volume-weighted moving average. |
 | `vwap(source=hlc3, anchor="day")` | Volume-weighted average price, restarting each `"day"`, `"week"`, `"month"`, `"quarter"` or `"year"`. |
@@ -414,6 +420,9 @@ Every function also works with Pine's `ta.` prefix (`ta.sma`) and math functions
 | `stoch(length=14, smooth_k=1, smooth_d=3)` | Two values: %K and %D (0–100). |
 | `cci(source=hlc3, length=20)` | Commodity Channel Index. |
 | `mfi(length=14, source=hlc3)` | Money Flow Index, 0–100. |
+| `wpr(length=14)` | Williams %R, −100 to 0. |
+| `acc_dist()` | Accumulation / Distribution line. |
+| `percentrank(source, length=14)` | Percent rank of `source` over the last `length` bars (0–100). |
 | `roc(source, length)` | Rate of change, in percent. |
 | `change(source, length=1)` / `mom(source, length)` | Difference from `length` bars ago. |
 | `linreg(source, length, offset=0)` | Linear-regression line value. |
@@ -430,6 +439,9 @@ Every function also works with Pine's `ta.` prefix (`ta.sma`) and math functions
 | `keltner(source=close, length=20, mult=2, atr_length=10)` | Three values: middle, upper, lower. |
 | `donchian(length=20)` | Three values: upper, lower, middle. |
 | `supertrend(factor=3, length=10)` | Two values: the line, and the direction (**1 = uptrend, −1 = downtrend**). |
+| `dmi(di_length=14, adx_length=14)` | Three values: `+DI`, `−DI`, and `ADX`. |
+| `adx(length=14)` | Average Directional Index (trend strength). |
+| `psar(start=0.02, inc=0.02, max=0.2)` | Parabolic SAR stop-and-reverse level. |
 
 ### Highs, lows and pivots
 

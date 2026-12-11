@@ -35,11 +35,14 @@ export const DrawingLayer = memo(function DrawingLayer({ engine, symbol, tool, s
   const [selected, setSelected] = useState<string | null>(null);
   const [, setTick] = useState(0);
   const dragRef = useRef<{ mode: 'move' | 'point'; id: string; index: number; start: DPoint; startPx: Px; orig: DPoint[]; moved: boolean } | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const downRef = useRef<{ x: number; y: number; pressed: boolean } | null>(null);
+  const lastTapRef = useRef<{ t: number; x: number; y: number } | null>(null);
 
-  // Track pane size and re-render whenever the view (scroll/zoom/price scale) changes.
+  const needsOverlay = drawings.length > 0 || !!tool || !!draft;
+  // Track pane size and re-render whenever the view changes; stay completely idle (0 RAF) when there are no drawings or active tool.
   useEffect(() => {
-    if (!engine) return;
+    if (!engine || !needsOverlay) return;
     let raf = 0;
     let sig = '';
     const loop = () => {
@@ -58,7 +61,9 @@ export const DrawingLayer = memo(function DrawingLayer({ engine, symbol, tool, s
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [engine, version]);
+  }, [engine, version, needsOverlay]);
+
+  useEffect(() => () => dragCleanupRef.current?.(), []);
 
   useEffect(() => {
     setSelected(null);
@@ -164,8 +169,15 @@ export const DrawingLayer = memo(function DrawingLayer({ engine, symbol, tool, s
     const pts = [...draft.points];
     pts[pts.length - 1] = pt;
     if (def.points === -1) {
-      if (e.detail >= 2 && pts.length > 2) commit(tool, pts.slice(0, -1), draft.style);
-      else setDraft({ ...draft, points: [...pts, pt] });
+      // PointerEvent.detail is 0 on pointerdown, so detect double-tap/double-click via timing and distance.
+      const now = Date.now();
+      const prevTap = lastTapRef.current;
+      const isDouble = !!prevTap && now - prevTap.t < 380 && Math.hypot(x - prevTap.x, y - prevTap.y) < 20;
+      lastTapRef.current = { t: now, x, y };
+      if (isDouble && pts.length > 2) {
+        lastTapRef.current = null;
+        commit(tool, pts.slice(0, -1), draft.style);
+      } else setDraft({ ...draft, points: [...pts, pt] });
       return;
     }
     if (pts.length >= def.points) commit(tool, pts, draft.style);
@@ -220,9 +232,12 @@ export const DrawingLayer = memo(function DrawingLayer({ engine, symbol, tool, s
     const start = toPoint(x, y, false);
     if (!start) return;
     useDrawings.getState().checkpoint(symbol);
+    dragCleanupRef.current?.();
+    const pointerId = e.pointerId;
     dragRef.current = { mode, id: d.id, index, start, startPx: { x, y }, orig: d.points.map((p) => ({ ...p })), moved: false };
     engine.setInteractive(false);
     const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       const dr = dragRef.current;
       if (!dr) return;
       const p = local(ev);
@@ -254,13 +269,16 @@ export const DrawingLayer = memo(function DrawingLayer({ engine, symbol, tool, s
         );
       }
     };
-    const up = () => {
+    const up = (ev?: PointerEvent) => {
+      if (ev && ev.pointerId !== pointerId) return;
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
       engine.setInteractive(true);
       dragRef.current = null;
+      dragCleanupRef.current = null;
     };
+    dragCleanupRef.current = () => up();
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up);
@@ -354,6 +372,19 @@ export const DrawingLayer = memo(function DrawingLayer({ engine, symbol, tool, s
         {!hidden && drawings.filter((d) => !d.hidden).map((d) => renderOne(d, false))}
         {draft && renderOne(draft, true)}
       </svg>
+      {draft && TOOL_MAP[draft.type].points === -1 && draft.points.length > 2 && (
+        <div className="absolute bottom-10 left-1/2 z-[5] flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-panel px-3 py-1.5 text-xs shadow-lg">
+          <button
+            className="font-semibold text-accent"
+            onClick={() => commit(draft.type, draft.points.slice(0, -1), draft.style)}
+          >
+            Finish path ({draft.points.length - 1} pts)
+          </button>
+          <button className="text-muted hover:text-fg" onClick={() => setDraft(null)}>
+            Cancel
+          </button>
+        </div>
+      )}
       {sel && !tool && <DrawingToolbar drawing={sel} symbol={symbol} onClose={() => setSelected(null)} />}
     </>
   );

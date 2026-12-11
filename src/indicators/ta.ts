@@ -56,8 +56,14 @@ function expSmooth(src: Arr, len: number, alpha: number): Arr {
   return out;
 }
 
-export const ema = (src: Arr, len: number) => expSmooth(src, Math.max(1, Math.round(len)), 2 / (Math.round(len) + 1));
-export const rma = (src: Arr, len: number) => expSmooth(src, Math.max(1, Math.round(len)), 1 / Math.round(len));
+export const ema = (src: Arr, len: number) => {
+  const n = Math.max(1, Math.round(len));
+  return expSmooth(src, n, 2 / (n + 1));
+};
+export const rma = (src: Arr, len: number) => {
+  const n = Math.max(1, Math.round(len));
+  return expSmooth(src, n, 1 / n);
+};
 
 export function wma(src: Arr, len: number): Arr {
   len = Math.max(1, Math.round(len));
@@ -128,6 +134,7 @@ export function alma(src: Arr, len: number, offset = 0.85, sigma = 6): Arr {
 }
 
 export function kama(src: Arr, len: number, fast = 2, slow = 30): Arr {
+  len = Math.max(1, Math.round(len));
   const out = nan(src.length);
   const fastA = 2 / (fast + 1),
     slowA = 2 / (slow + 1);
@@ -227,7 +234,12 @@ export function rsi(src: Arr, len: number): Arr {
     ch.map((v) => (isFiniteNum(v) ? Math.max(-v, 0) : NaN)),
     len,
   );
-  return up.map((u, i) => (down[i] === 0 ? 100 : u === 0 ? 0 : 100 - 100 / (1 + u / down[i])));
+  return up.map((u, i) => {
+    const d = down[i];
+    if (!isFiniteNum(u) || !isFiniteNum(d)) return NaN;
+    if (u === 0 && d === 0) return 50;
+    return d === 0 ? 100 : u === 0 ? 0 : 100 - 100 / (1 + u / d);
+  });
 }
 
 export function stoch(src: Arr, h: Arr, l: Arr, len: number): Arr {
@@ -237,9 +249,11 @@ export function stoch(src: Arr, h: Arr, l: Arr, len: number): Arr {
 }
 
 export function cci(src: Arr, len: number): Arr {
+  len = Math.max(1, Math.round(len));
   const m = sma(src, len);
   const out = nan(src.length);
   for (let i = len - 1; i < src.length; i++) {
+    if (!isFiniteNum(m[i])) continue;
     let dev = 0;
     for (let j = 0; j < len; j++) dev += Math.abs(src[i - j] - m[i]);
     dev /= len;
@@ -254,11 +268,13 @@ export function dmi(h: Arr, l: Arr, c: Arr, diLen: number, adxLen: number) {
   const plusDM = up.map((u, i) => (isFiniteNum(u) && u > down[i] && u > 0 ? u : 0));
   const minusDM = down.map((d, i) => (isFiniteNum(d) && d > up[i] && d > 0 ? d : 0));
   const tr = rma(trueRange(h, l, c), diLen);
-  const plus = rma(plusDM, diLen).map((v, i) => (100 * v) / tr[i]);
-  const minus = rma(minusDM, diLen).map((v, i) => (100 * v) / tr[i]);
+  const plus = rma(plusDM, diLen).map((v, i) => (isFiniteNum(tr[i]) && tr[i] !== 0 ? (100 * v) / tr[i] : NaN));
+  const minus = rma(minusDM, diLen).map((v, i) => (isFiniteNum(tr[i]) && tr[i] !== 0 ? (100 * v) / tr[i] : NaN));
   const dx = plus.map((p, i) => {
-    const s = p + minus[i];
-    return s ? (100 * Math.abs(p - minus[i])) / s : 0;
+    const m = minus[i];
+    if (!isFiniteNum(p) || !isFiniteNum(m)) return NaN;
+    const s = p + m;
+    return s ? (100 * Math.abs(p - m)) / s : 0;
   });
   return { plus, minus, adx: rma(dx, adxLen) };
 }
@@ -315,7 +331,12 @@ export function mfi(src: Arr, v: Arr, len: number): Arr {
     src.map((x, i) => (ch[i] < 0 ? x * v[i] : 0)),
     len,
   );
-  return pos.map((p, i) => (neg[i] === 0 ? 100 : 100 - 100 / (1 + p / neg[i])));
+  return pos.map((p, i) => {
+    const n = neg[i];
+    if (!isFiniteNum(p) || !isFiniteNum(n)) return NaN;
+    if (p === 0 && n === 0) return 50;
+    return n === 0 ? 100 : 100 - 100 / (1 + p / n);
+  });
 }
 
 export function wpr(h: Arr, l: Arr, c: Arr, len: number): Arr {

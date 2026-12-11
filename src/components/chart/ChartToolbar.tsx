@@ -104,7 +104,8 @@ export function ChartToolbar({ chart, onChange, getChart, compact, right, fullsc
   const replay = () => setReplay(chart.id, { active: true, selecting: true, playing: false });
 
   return (
-    <div className="no-scrollbar flex h-[42px] shrink-0 items-center gap-0.5 overflow-x-auto border-b border-line bg-panel px-1.5">
+    <div className="flex h-[42px] shrink-0 items-center border-b border-line bg-panel px-1.5">
+      <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
       <button
         className="flex h-8 shrink-0 items-center gap-1.5 rounded px-2 font-semibold hover:bg-hover"
         onClick={() => openSymbolSearch({ initial: '', onSelect: (s) => onChange({ symbol: s }) })}
@@ -204,10 +205,6 @@ export function ChartToolbar({ chart, onChange, getChart, compact, right, fullsc
       )}
       {compact ? (
         <>
-          <div className="min-w-1 flex-1" />
-          <button className="icon-btn shrink-0" title="More" onClick={(e) => moreMenu.show(e.currentTarget)}>
-            <MoreHorizontal size={18} />
-          </button>
           <Menu
             {...moreMenu}
             align="right"
@@ -269,8 +266,14 @@ export function ChartToolbar({ chart, onChange, getChart, compact, right, fullsc
           />
         </>
       )}
+      </div>
+      {compact && (
+        <button className="icon-btn shrink-0" title="More" onClick={(e) => moreMenu.show(e.currentTarget)}>
+          <MoreHorizontal size={18} />
+        </button>
+      )}
       {fullscreen && (
-        <button className="icon-btn shrink-0" title="Fullscreen" onClick={fullscreen.toggle}>
+        <button className="icon-btn shrink-0" title={fullscreen.on ? 'Exit fullscreen' : 'Fullscreen'} onClick={fullscreen.toggle}>
           {fullscreen.on ? <Minimize size={18} /> : <Maximize size={18} />}
         </button>
       )}
@@ -292,7 +295,9 @@ function GoToDateDialog({ open, onClose, chartId }: { open: boolean; onClose: ()
         <button
           className="btn-primary"
           onClick={() => {
-            controllers.get(chartId)?.goToDate(new Date(v).getTime() / 1000);
+            const t = v ? new Date(v).getTime() / 1000 : NaN;
+            if (!Number.isFinite(t)) return toast('Select a valid date', undefined, 'error');
+            controllers.get(chartId)?.goToDate(t);
             onClose();
           }}
         >
@@ -355,6 +360,10 @@ export function ChartSettingsDialog({ open, onClose, chart, onChange }: { open: 
           <Toggle label="Invert scale" checked={!!chart.invert} onChange={(v) => onChange({ invert: v })} />
           <Toggle label="Grid lines" checked={s.showGrid} onChange={(v) => s.set({ showGrid: v })} />
           <Toggle label="Symbol watermark" checked={s.showWatermark} onChange={(v) => s.set({ showWatermark: v })} />
+          <Toggle label="OHLC values in legend" checked={s.chartLegendOhlc} onChange={(v) => s.set({ chartLegendOhlc: v })} />
+          <Toggle label="Indicator values in legend" checked={s.chartLegendIndValues} onChange={(v) => s.set({ chartLegendIndValues: v })} />
+          <Toggle label="Indicator price-axis labels" checked={s.chartIndPriceLabels} onChange={(v) => s.set({ chartIndPriceLabels: v })} />
+          <Toggle label="Collapse indicators by default on mobile" checked={s.chartMobileCollapseInds} onChange={(v) => s.set({ chartMobileCollapseInds: v })} />
           <label className="flex items-center justify-between py-1.5">
             <span>Time zone</span>
             <select className="input w-48" value={s.timezone} onChange={(e) => s.set({ timezone: e.target.value })}>

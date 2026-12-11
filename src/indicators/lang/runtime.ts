@@ -66,8 +66,8 @@ export interface LangMeta {
   precision?: number;
   minMax?: [number, number];
   plots: LangPlot[];
-  levels: { value: number; color?: string; style?: 0 | 1 | 2 | 3; title?: string }[];
-  fills: { from: string; to: string; color: string }[];
+  levels: { value: number; color?: string; style?: 0 | 1 | 2 | 3; title?: string; width?: number }[];
+  fills: { from: string; to: string; color: string; colorDown?: string }[];
   levelFill?: { from: number; to: number; color: string };
   inputs: InputMeta[];
   logs: string[];
@@ -145,10 +145,10 @@ function equal(a: Val, b: Val): boolean {
 
 function formatSpec(v: Val, fmt?: string): string {
   if (!fmt) return str(v);
-  const m = /^(,)?(?:\.(\d+))?([f%d])?$/.exec(fmt);
+  const m = /^(\+)?(,)?(?:\.(\d+))?([f%d])?$/.exec(fmt);
   const x = num(v);
   if (!m || !fin(x)) return str(v);
-  const [, comma, digits, kind] = m;
+  const [, plus, comma, digits, kind] = m;
   let n = x;
   let suffix = '';
   if (kind === '%') {
@@ -156,12 +156,13 @@ function formatSpec(v: Val, fmt?: string): string {
     suffix = '%';
   }
   const d = kind === 'd' ? 0 : digits !== undefined ? Number(digits) : kind ? 6 : undefined;
+  const sign = plus && n > 0 ? '+' : '';
   const s = comma
     ? n.toLocaleString('en-US', d === undefined ? undefined : { minimumFractionDigits: d, maximumFractionDigits: d })
     : d === undefined
       ? fmtNum(n)
       : n.toFixed(d);
-  return s + suffix;
+  return sign + s + suffix;
 }
 
 function levenshtein(a: string, b: string) {
@@ -278,6 +279,7 @@ const SERIES: Record<string, (rt: Runtime, b: number) => Val> = {
 const CONSTANTS: Record<string, (rt: Runtime) => Val> = {
   na: () => NaN,
   bar_count: (rt) => rt.n,
+  symbol: (rt) => rt.ctx.symbol ?? '',
   interval_seconds: (rt) => rt.ctx.intervalSec,
   is_intraday: (rt) => rt.ctx.intraday,
   pi: () => Math.PI,
@@ -407,6 +409,8 @@ function buildBuiltins(): Record<string, Val> {
       const v = rt.ctx.v[bar];
       const pos = S.sum(S.sub(st, 'p'), bar, ch > 0 ? src * v : 0, N(n));
       const neg = S.sum(S.sub(st, 'n'), bar, ch < 0 ? src * v : 0, N(n));
+      if (!fin(pos) || !fin(neg)) return NaN;
+      if (pos === 0 && neg === 0) return 50;
       return neg === 0 ? 100 : 100 - 100 / (1 + pos / neg);
     }),
     obv: sfn('obv', '', (st, bar, _a, rt) => {
@@ -414,6 +418,48 @@ function buildBuiltins(): Record<string, Val> {
       const v = rt.ctx.v[bar];
       return S.cum(st, bar, bar === 0 ? 0 : c[bar] > c[bar - 1] ? v : c[bar] < c[bar - 1] ? -v : 0);
     }),
+    acc_dist: sfn('acc_dist', '', (st, bar, _a, rt) => {
+      const { h, l, c, v } = rt.ctx;
+      const r = h[bar] - l[bar];
+      const mf = r ? ((c[bar] - l[bar] - (h[bar] - c[bar])) / r) * v[bar] : 0;
+      return S.cum(st, bar, mf);
+    }, 'Accumulation/Distribution line'),
+    wpr: sfn('wpr', 'length=14', (st, bar, [n], rt) => {
+      const hh = S.highest(S.sub(st, 'h'), bar, rt.ctx.h[bar], N(n));
+      const ll = S.lowest(S.sub(st, 'l'), bar, rt.ctx.l[bar], N(n));
+      return hh - ll ? (-100 * (hh - rt.ctx.c[bar])) / (hh - ll) : NaN;
+    }, 'Williams %R (-100 to 0)'),
+    alma: sfn('alma', 'source, length=9, offset=0.85, sigma=6', (st, bar, [x, n, off, sig]) => S.alma(st, bar, N(x), N(n), N(off), N(sig)), 'Arnaud Legoux moving average'),
+    kama: sfn('kama', 'source, length=10, fast=2, slow=30', (st, bar, [x, n, f, s]) => S.kama(st, bar, N(x), N(n), N(f), N(s)), 'Kaufman adaptive moving average'),
+    percentrank: sfn('percentrank', 'source, length=14', (st, bar, [x, n]) => S.percentrank(st, bar, N(x), N(n)), 'Percent rank over lookback window (0-100)'),
+    psar: sfn('psar', 'start=0.02, inc=0.02, max=0.2', (st, bar, [s0, inc, mx], rt) => S.psar(st, bar, rt.ctx.h[bar], rt.ctx.l[bar], rt.ctx.c[bar], N(s0), N(inc), N(mx)), 'Parabolic SAR'),
+    dmi: sfn('dmi', 'di_length=14, adx_length=14', (st, bar, [diLen, adxLen], rt) => {
+      const up = S.change(S.sub(st, 'up'), bar, rt.ctx.h[bar], 1);
+      const dn = -S.change(S.sub(st, 'dn'), bar, rt.ctx.l[bar], 1);
+      const pDM = fin(up) && up > dn && up > 0 ? up : 0;
+      const mDM = fin(dn) && dn > up && dn > 0 ? dn : 0;
+      const tr = S.rma(S.sub(st, 'tr'), bar, rt.tr(bar), N(diLen));
+      const pR = S.rma(S.sub(st, 'p'), bar, pDM, N(diLen));
+      const mR = S.rma(S.sub(st, 'm'), bar, mDM, N(diLen));
+      const plus = fin(tr) && tr !== 0 ? (100 * pR) / tr : NaN;
+      const minus = fin(tr) && tr !== 0 ? (100 * mR) / tr : NaN;
+      const dx = fin(plus) && fin(minus) ? (plus + minus ? (100 * Math.abs(plus - minus)) / (plus + minus) : 0) : NaN;
+      const adx = S.rma(S.sub(st, 'adx'), bar, dx, N(adxLen));
+      return [plus, minus, adx];
+    }, 'Directional Movement Index: returns (+DI, -DI, ADX)'),
+    adx: sfn('adx', 'length=14', (st, bar, [n], rt) => {
+      const up = S.change(S.sub(st, 'up'), bar, rt.ctx.h[bar], 1);
+      const dn = -S.change(S.sub(st, 'dn'), bar, rt.ctx.l[bar], 1);
+      const pDM = fin(up) && up > dn && up > 0 ? up : 0;
+      const mDM = fin(dn) && dn > up && dn > 0 ? dn : 0;
+      const tr = S.rma(S.sub(st, 'tr'), bar, rt.tr(bar), N(n));
+      const pR = S.rma(S.sub(st, 'p'), bar, pDM, N(n));
+      const mR = S.rma(S.sub(st, 'm'), bar, mDM, N(n));
+      const plus = fin(tr) && tr !== 0 ? (100 * pR) / tr : NaN;
+      const minus = fin(tr) && tr !== 0 ? (100 * mR) / tr : NaN;
+      const dx = fin(plus) && fin(minus) ? (plus + minus ? (100 * Math.abs(plus - minus)) / (plus + minus) : 0) : NaN;
+      return S.rma(S.sub(st, 'adx'), bar, dx, N(n));
+    }, 'Average Directional Index'),
     vwap: sfn('vwap', "source=hlc3, anchor='day'", (st, bar, [x, anchor], rt) => {
       const p = ({ day: 'D', week: 'W', month: 'M', quarter: 'Q', year: 'Y' } as const)[str(anchor) as 'day'];
       if (!p) throw new ScriptError("vwap() anchor must be 'day', 'week', 'month', 'quarter' or 'year'");
@@ -439,12 +485,16 @@ function buildBuiltins(): Record<string, Val> {
     linreg: sfn('linreg', 'source, length, offset=0', (st, bar, [x, n, o]) => S.linreg(st, bar, N(x), N(n), N(o))),
     correlation: sfn('correlation', 'a, b, length', (st, bar, [a, b, n]) => S.correlation(st, bar, N(a), N(b), N(n))),
     pivot_high: sfn('pivot_high', 'source=high, left=5, right=5', (st, bar, a, rt, node) => {
-      // pivot_high(5, 5) is the short form with the source left out.
-      const short = node.args.length === 2 && !node.kw.length;
+      // pivot_high(5, 5) omits source; pivot_high(close, 5) uses source with right=left.
+      const arg0IsSeries = node.args.length === 2 && !node.kw.length && ((node.args[0].k === 'name' && node.args[0].id in SERIES) || node.args[0].k === 'call');
+      const short = node.args.length === 2 && !node.kw.length && !arg0IsSeries;
+      if (arg0IsSeries) return S.pivot(st, bar, N(a[0]), N(a[1]), N(a[1]), true);
       return short ? S.pivot(st, bar, rt.ctx.h[bar], N(a[0]), N(a[1]), true) : S.pivot(st, bar, N(a[0]), N(a[1]), N(a[2]), true);
     }),
     pivot_low: sfn('pivot_low', 'source=low, left=5, right=5', (st, bar, a, rt, node) => {
-      const short = node.args.length === 2 && !node.kw.length;
+      const arg0IsSeries = node.args.length === 2 && !node.kw.length && ((node.args[0].k === 'name' && node.args[0].id in SERIES) || node.args[0].k === 'call');
+      const short = node.args.length === 2 && !node.kw.length && !arg0IsSeries;
+      if (arg0IsSeries) return S.pivot(st, bar, N(a[0]), N(a[1]), N(a[1]), false);
       return short ? S.pivot(st, bar, rt.ctx.l[bar], N(a[0]), N(a[1]), false) : S.pivot(st, bar, N(a[0]), N(a[1]), N(a[2]), false);
     }),
     macd: sfn('macd', 'source=close, fast=12, slow=26, signal=9', (st, bar, [x, f, s, g]) => {
@@ -595,7 +645,9 @@ function buildBuiltins(): Record<string, Val> {
     }),
     plot: fn('plot', "value, title=None, color=None, width=1, style='line', offset=0", (rt, a, node) => rt.plot(node, a)),
     hline: fn('hline', "price, title=None, color='#787b86', style='dashed', width=1", (rt, a, node) => rt.hline(node, a)),
-    fill: fn('fill', 'a, b, color=None', (rt, [a, b, c]) => rt.fill(a, b, c === undefined ? undefined : str(c))),
+    fill: fn('fill', 'a, b, color=None, color_down=None', (rt, [a, b, c, cd]) =>
+      rt.fill(a, b, c === undefined ? undefined : str(c), cd === undefined ? undefined : str(cd)),
+    ),
     mark: fn('mark', "text='', position='above', color=None, shape='arrow'", (rt, a, node) => rt.mark(node, str(a[0]), str(a[1]), a[2] === undefined ? undefined : str(a[2]), str(a[3]))),
     buy: fn('buy', "text='Buy', color='#089981'", (rt, [t, c], node) => rt.mark(node, str(t), 'below', str(c), 'arrow')),
     sell: fn('sell', "text='Sell', color='#f23645'", (rt, [t, c], node) => rt.mark(node, str(t), 'above', str(c), 'arrow')),
@@ -790,6 +842,7 @@ export class Runtime {
   private overlaySet?: boolean;
   private plotData: Record<string, number[]> = {};
   private plotColors: Record<string, (string | undefined)[]> = {};
+  private plotBaseColor: Record<string, string | undefined> = {};
   private plotVaries = new Set<string>();
   private plotOffset: Record<string, number> = {};
   private plotSeen = new Set<string>();
@@ -887,6 +940,7 @@ export class Runtime {
       });
       this.plotData[id] = new Array(this.n).fill(NaN);
       this.plotColors[id] = new Array(this.n);
+      this.plotBaseColor[id] = col;
       if (fin(N(offset)) && N(offset)) this.plotOffset[id] = Math.round(N(offset));
     }
     const v = num(value);
@@ -894,13 +948,14 @@ export class Runtime {
     const col = color(c as Val);
     if (col) {
       this.plotColors[id][this.bar] = col;
-      const meta = this.meta.plots.find((p) => p.id === id)!;
-      if (col !== meta.color) this.plotVaries.add(id);
+      // Compare against the original color string so constant fade()/rgba() colors don't lock out the Style color picker.
+      if (this.plotBaseColor[id] === undefined) this.plotBaseColor[id] = col;
+      else if (col !== this.plotBaseColor[id]) this.plotVaries.add(id);
     }
     return { kind: 'plot', id, value: v };
   }
 
-  hline(node: CallExpr, [price, title, c, style, _width]: Val[]): Val {
+  hline(node: CallExpr, [price, title, c, style, width]: Val[]): Val {
     const id = this.key(node);
     const value = N(price);
     if (!this.levelSeen.has(id) && fin(value)) {
@@ -908,12 +963,18 @@ export class Runtime {
       const styles: Record<string, 0 | 1 | 2> = { solid: 0, line: 0, dotted: 1, dashed: 2 };
       const s = styles[str(style)];
       if (s === undefined) throw new ScriptError("hline() style must be 'solid', 'dashed' or 'dotted'");
-      this.meta.levels.push({ value, color: color(c as Val) ?? '#787b86', style: s, title: title === undefined ? undefined : str(title) });
+      this.meta.levels.push({
+        value,
+        color: color(c as Val) ?? '#787b86',
+        style: s,
+        title: title === undefined ? undefined : str(title),
+        width: Math.max(1, Math.min(4, Math.round(N(width)) || 1)),
+      });
     }
     return { kind: 'hline', id, value };
   }
 
-  fill(a: Val, b: Val, c?: string): Val {
+  fill(a: Val, b: Val, c?: string, colorDown?: string): Val {
     const h = (v: Val) => (v && typeof v === 'object' && !Array.isArray(v) && (v.kind === 'plot' || v.kind === 'hline') ? v : null);
     const ha = h(a),
       hb = h(b);
@@ -921,7 +982,12 @@ export class Runtime {
       throw new ScriptError('fill() needs two plots (p1 = plot(...)) or two hlines (h1 = hline(...)), saved in variables');
     if (ha.kind === 'plot') {
       if (!this.meta.fills.some((f) => f.from === ha.id && f.to === hb.id))
-        this.meta.fills.push({ from: ha.id, to: hb.id, color: c ?? fade(this.meta.plots.find((p) => p.id === ha.id)?.color ?? '#2962ff', 0.12) });
+        this.meta.fills.push({
+          from: ha.id,
+          to: hb.id,
+          color: c ?? fade(this.meta.plots.find((p) => p.id === ha.id)?.color ?? '#2962ff', 0.12),
+          colorDown,
+        });
     } else if (!this.meta.levelFill) {
       this.meta.levelFill = { from: Math.max(ha.value, hb.value), to: Math.min(ha.value, hb.value), color: c ?? 'rgba(126,87,194,0.08)' };
     }
@@ -1236,7 +1302,13 @@ export class Runtime {
       if (typeof a === 'string' || typeof b === 'string') return str(a) + str(b);
       if (Array.isArray(a) && Array.isArray(b)) return [...a, ...b];
     }
-    if (op === '*' && Array.isArray(a) && typeof b === 'number') return Array.from({ length: Math.max(0, Math.min(MAX_LOOP, b)) }, () => a).flat();
+    if (op === '*' && Array.isArray(a) && typeof b === 'number') {
+      const count = Math.max(0, Math.floor(b));
+      if (a.length * count > MAX_LOOP) throw new ScriptError(`list repetition exceeds ${MAX_LOOP} items`, e?.line, e?.col);
+      const out: Val[] = [];
+      for (let i = 0; i < count; i++) out.push(...a);
+      return out;
+    }
     const bad = (v: Val) => typeof v === 'object' || (typeof v === 'string' && op !== '+');
     if (bad(a) || bad(b)) {
       const where = e ?? { line: undefined, col: undefined };

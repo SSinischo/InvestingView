@@ -1,6 +1,6 @@
 // A small code editor for indicator scripts: syntax colors, line numbers, Python-style auto-indent,
-// an error-line marker, and a key row with the symbols phone keyboards hide.
-import { useEffect, useMemo, useRef } from 'react';
+// undo/redo history, an error-line marker, and a key row with the symbols phone keyboards hide.
+import { useEffect, useImperativeHandle, useMemo, useRef, type Ref } from 'react';
 import { BUILTIN_NAMES } from '../../indicators/lang/runtime';
 import { KEYWORDS } from '../../indicators/lang/lexer';
 import { useIsMobile } from '../../hooks/common';
@@ -9,6 +9,12 @@ const INDENT = '    ';
 const JS_KEYWORDS = new Set(['const', 'let', 'var', 'function', 'return', 'if', 'else', 'for', 'while', 'true', 'false', 'null', 'new', 'of', 'in', 'break', 'continue']);
 
 type Tok = { t: string; c?: string };
+
+export interface CodeEditorHandle {
+  insert: (snippet: string, cursorOffset?: number) => void;
+  undo: () => void;
+  redo: () => void;
+}
 
 /** Splits code into colored tokens, one array per line. */
 export function highlight(code: string, lang: 'stonks' | 'js'): Tok[][] {
@@ -54,6 +60,9 @@ export function CodeEditor({
   className = '',
   minHeight = 260,
   jumpTo,
+  onRun,
+  onSave,
+  editorRef,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -63,6 +72,9 @@ export function CodeEditor({
   minHeight?: number;
   /** Changing this moves the cursor to the start of that line. */
   jumpTo?: { line: number; n: number };
+  onRun?: () => void;
+  onSave?: () => void;
+  editorRef?: Ref<CodeEditorHandle>;
 }) {
   const ta = useRef<HTMLTextAreaElement>(null);
   const pre = useRef<HTMLPreElement>(null);
@@ -70,6 +82,19 @@ export function CodeEditor({
   const mobile = useIsMobile();
   const lines = useMemo(() => highlight(value, lang), [value, lang]);
   const unit = lang === 'stonks' ? INDENT : '  ';
+
+  // Local undo/redo stack so programmatic edits (Tab, Enter, mobile keybar, snippet insertion) remain undoable.
+  const past = useRef<{ v: string; s: number; e: number }[]>([]);
+  const future = useRef<{ v: string; s: number; e: number }[]>([]);
+
+  const pushHistory = (prevVal: string, s: number, e: number) => {
+    const top = past.current[past.current.length - 1];
+    if (!top || top.v !== prevVal) {
+      past.current.push({ v: prevVal, s, e });
+      if (past.current.length > 100) past.current.shift();
+    }
+    future.current = [];
+  };
 
   const sync = () => {
     const t = ta.current;
@@ -95,42 +120,114 @@ export function CodeEditor({
 
   /** Replaces the selection and puts the cursor at `cursor` (relative to the start of the selection). */
   const edit = (text: string, cursor = text.length, selStart?: number, selEnd?: number) => {
-    const t = ta.current!;
-    const s = selStart ?? t.selectionStart;
-    const e = selEnd ?? t.selectionEnd;
-    onChange(value.slice(0, s) + text + value.slice(e));
+    const t = ta.current;
+    const s = selStart ?? t?.selectionStart ?? value.length;
+    const e = selEnd ?? t?.selectionEnd ?? value.length;
+    pushHistory(value, s, e);
+    const next = value.slice(0, s) + text + value.slice(e);
+    onChange(next);
     requestAnimationFrame(() => {
+      if (!t) return;
       t.focus();
-      t.selectionStart = t.selectionEnd = s + cursor;
+      const pos = s + cursor;
+      t.selectionStart = t.selectionEnd = pos;
+      // Keep caret visible after pressing Enter near the bottom.
+      const lineIdx = next.slice(0, pos).split('\n').length - 1;
+      const lineY = lineIdx * 20;
+      if (lineY > t.scrollTop + t.clientHeight - 40) t.scrollTop = Math.max(0, lineY - t.clientHeight + 60);
+      sync();
     });
   };
+
+  const undo = () => {
+    const prev = past.current.pop();
+    if (!prev) return;
+    const t = ta.current;
+    future.current.push({ v: value, s: t?.selectionStart ?? value.length, e: t?.selectionEnd ?? value.length });
+    onChange(prev.v);
+    requestAnimationFrame(() => {
+      if (!t) return;
+      t.focus();
+      t.setSelectionRange(prev.s, prev.e);
+      sync();
+    });
+  };
+
+  const redo = () => {
+    const next = future.current.pop();
+    if (!next) return;
+    const t = ta.current;
+    past.current.push({ v: value, s: t?.selectionStart ?? value.length, e: t?.selectionEnd ?? value.length });
+    onChange(next.v);
+    requestAnimationFrame(() => {
+      if (!t) return;
+      t.focus();
+      t.setSelectionRange(next.s, next.e);
+      sync();
+    });
+  };
+
+  useImperativeHandle(editorRef, () => ({
+    insert: (snippet: string, cursorOffset?: number) => edit(snippet, cursorOffset ?? snippet.length),
+    undo,
+    redo,
+  }));
 
   const lineStart = (pos: number) => value.lastIndexOf('\n', pos - 1) + 1;
 
   const indentSelection = (out: boolean) => {
-    const t = ta.current!;
-    const s = lineStart(t.selectionStart);
-    const e = t.selectionEnd;
+    const t = ta.current;
+    if (!t) return;
+    const origStart = t.selectionStart;
+    const origEnd = t.selectionEnd;
+    const hadSelection = origStart !== origEnd;
+    const s = lineStart(origStart);
+    const e = origEnd;
     const block = value.slice(s, e);
     const changed = block
       .split('\n')
       .map((l) => (out ? l.replace(new RegExp(`^ {1,${unit.length}}`), '') : unit + l))
       .join('\n');
+    pushHistory(value, origStart, origEnd);
     onChange(value.slice(0, s) + changed + value.slice(e));
     requestAnimationFrame(() => {
       t.focus();
-      if (t.selectionStart === t.selectionEnd || !block.includes('\n')) {
+      if (!hadSelection || !block.includes('\n')) {
         const delta = changed.length - block.length;
         t.selectionStart = t.selectionEnd = Math.max(s, e + delta);
       } else {
         t.selectionStart = s;
         t.selectionEnd = s + changed.length;
       }
+      sync();
     });
   };
 
   const onKeyDown = (ev: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const t = ev.currentTarget;
+    if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter' && onRun) {
+      ev.preventDefault();
+      onRun();
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's' && onSave) {
+      ev.preventDefault();
+      onSave();
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') {
+      if (ev.shiftKey ? future.current.length : past.current.length) {
+        ev.preventDefault();
+        if (ev.shiftKey) redo();
+        else undo();
+        return;
+      }
+    }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'y' && future.current.length) {
+      ev.preventDefault();
+      redo();
+      return;
+    }
     if (ev.key === 'Tab') {
       ev.preventDefault();
       if (ev.shiftKey || t.value.slice(t.selectionStart, t.selectionEnd).includes('\n')) indentSelection(ev.shiftKey);
@@ -161,22 +258,30 @@ export function CodeEditor({
   };
 
   const keys: [string, () => void][] = [
+    ['↶', undo],
+    ['↷', redo],
     ['⇥', () => indentSelection(false)],
     ['⇤', () => indentSelection(true)],
     [':', () => edit(':')],
+    [',', () => edit(', ')],
     ['( )', () => edit('()', 1)],
     ['[ ]', () => edit('[]', 1)],
     ['"', () => edit('""', 1)],
     ['=', () => edit(' = ')],
     ['_', () => edit('_')],
+    ['+', () => edit(' + ')],
+    ['-', () => edit(' - ')],
+    ['*', () => edit(' * ')],
+    ['/', () => edit(' / ')],
     ['#', () => edit('# ')],
     ['<', () => edit(' < ')],
     ['>', () => edit(' > ')],
   ];
 
   const font = 'font-mono text-[12.5px] leading-5';
+  const effectiveMinH = mobile ? Math.min(minHeight, 110) : minHeight;
   return (
-    <div className={`flex min-h-0 flex-col overflow-hidden rounded border border-line bg-panel2 focus-within:border-accent ${className}`} style={{ minHeight }}>
+    <div className={`flex min-h-0 flex-col overflow-hidden rounded border border-line bg-panel2 focus-within:border-accent ${className}`} style={{ minHeight: effectiveMinH }}>
       <div className="relative flex min-h-0 flex-1">
         <div ref={gutter} className={`no-scrollbar w-9 shrink-0 select-none overflow-hidden border-r border-line py-2 pr-1.5 text-right text-muted/70 ${font}`}>
           {lines.map((_, i) => (
@@ -187,7 +292,12 @@ export function CodeEditor({
           <div className="h-8" />
         </div>
         <div className="relative min-w-0 flex-1">
-          <pre ref={pre} aria-hidden className={`pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre px-3 py-2 ${font}`}>
+          <pre
+            ref={pre}
+            aria-hidden
+            style={{ tabSize: 4 }}
+            className={`pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre px-3 py-2 ${font}`}
+          >
             {lines.map((toks, i) => (
               <div key={i} className={errorLine === i + 1 ? 'bg-down/10' : ''}>
                 {toks.length ? toks.map((k, j) => (k.c ? <span key={j} className={k.c}>{k.t}</span> : k.t)) : ' '}
@@ -203,9 +313,13 @@ export function CodeEditor({
             autoComplete="off"
             wrap="off"
             className={`absolute inset-0 h-full w-full resize-none overflow-auto whitespace-pre bg-transparent px-3 py-2 pb-10 text-transparent outline-none selection:bg-accent/30 ${font}`}
-            style={{ caretColor: 'var(--sv-text)', WebkitTextFillColor: 'transparent' }}
+            style={{ caretColor: 'var(--sv-text)', WebkitTextFillColor: 'transparent', tabSize: 4 }}
             value={value}
-            onChange={(e) => onChange(e.target.value)}
+            onChange={(e) => {
+              const t = e.currentTarget;
+              pushHistory(value, t.selectionStart, t.selectionEnd);
+              onChange(e.target.value);
+            }}
             onScroll={sync}
             onKeyDown={onKeyDown}
           />
@@ -217,7 +331,7 @@ export function CodeEditor({
             <button
               key={label}
               type="button"
-              className="h-8 min-w-9 shrink-0 rounded border border-line bg-panel2 px-2 font-mono text-[13px] active:bg-hover"
+              className="h-8 min-w-8 shrink-0 rounded border border-line bg-panel2 px-2 font-mono text-[13px] active:bg-hover"
               // Keep the textarea focused (and the keyboard open) while tapping a key.
               onMouseDown={(e) => e.preventDefault()}
               onPointerDown={(e) => e.preventDefault()}

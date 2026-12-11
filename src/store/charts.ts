@@ -164,7 +164,7 @@ interface ChartsStore {
   deleteTemplate: (id: string) => void;
   toggleFavoriteInterval: (iv: string) => void;
   toggleFavoriteIndicator: (id: string) => void;
-  saveScript: (s: Omit<SavedScript, 'id' | 'updated'> & { id?: string }) => string;
+  saveScript: (s: Omit<SavedScript, 'id' | 'updated'> & { id?: string; asNew?: boolean }) => string;
   deleteScript: (id: string) => void;
 }
 
@@ -220,7 +220,7 @@ export const useCharts = create<ChartsStore>()(
             if (l.id !== s.activeLayoutId) return l;
             const count = GRIDS.find((g) => g.id === grid)!.count;
             const charts = [...l.charts];
-            const base = charts[s.activeIndex] ?? charts[0];
+            const base = charts[s.activeIndex] ?? charts[0] ?? newChart('AAPL', '1D');
             while (charts.length < count) charts.push(newChart(base.symbol, base.interval, { type: base.type }));
             return { ...l, grid, charts };
           }),
@@ -257,7 +257,7 @@ export const useCharts = create<ChartsStore>()(
           ...touch(),
         })),
       saveScript: (sc) => {
-        const id = sc.id ?? get().scripts.find((x) => x.name === sc.name)?.id ?? uid();
+        const id = sc.asNew ? uid() : (sc.id ?? get().scripts.find((x) => x.name === sc.name)?.id ?? uid());
         const next: SavedScript = { id, name: sc.name, code: sc.code, lang: sc.lang, updated: Date.now() };
         set((s) => ({ scripts: [...s.scripts.filter((x) => x.id !== id), next], ...touch() }));
         return id;

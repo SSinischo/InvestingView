@@ -477,7 +477,7 @@ class Parser {
         let inner = s.slice(i + 1, end);
         let fmt: string | undefined;
         const colon = inner.lastIndexOf(':');
-        if (colon > 0 && /^[.,0-9a-z%]*$/i.test(inner.slice(colon + 1))) {
+        if (colon > 0 && /^[+.,0-9a-z%]*$/i.test(inner.slice(colon + 1))) {
           fmt = inner.slice(colon + 1);
           inner = inner.slice(0, colon);
         }

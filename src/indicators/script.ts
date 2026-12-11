@@ -12,8 +12,8 @@ export interface ScriptMeta {
   precision?: number;
   minMax?: [number, number];
   plots: { id: string; label: string; color: string; type?: string; width?: number; style?: 0 | 1 | 2 | 3 }[];
-  levels: { value: number; color?: string; style?: 0 | 1 | 2 | 3 }[];
-  fills?: { from: string; to: string; color: string }[];
+  levels: { value: number; color?: string; style?: 0 | 1 | 2 | 3; title?: string; width?: number }[];
+  fills?: { from: string; to: string; color: string; colorDown?: string }[];
   levelFill?: { from: number; to: number; color: string };
   /** JavaScript scripts only record name and default. */
   inputs: (Pick<InputMeta, 'name' | 'default'> & Partial<InputMeta>)[];
@@ -21,8 +21,16 @@ export interface ScriptMeta {
   errorLine?: number;
   /** print() output (StonksScript), newest last. */
   logs?: string[];
-  /** What the last check run drew besides plots and levels. */
-  drawn?: { markers: number; barColors: boolean; background: boolean };
+  /** Diagnostics from the last check run (non-persisted). */
+  drawn?: {
+    markers: number;
+    buys?: number;
+    sells?: number;
+    barColors: boolean;
+    background: boolean;
+    ms?: number;
+    plotStats?: { id: string; label: string; last: number; min: number; max: number; valid: number; total: number }[];
+  };
 }
 
 export const SCRIPT_TEMPLATE = `// StonksView script: JavaScript with TradingView-like helpers.
@@ -116,10 +124,42 @@ function execute(code: string, ctx: Ctx, inputValues: Record<string, unknown>) {
 }
 
 export function analyzeScript(code: string, ctx: Ctx, inputs: Record<string, unknown> = {}, lang: ScriptLang = 'js'): ScriptMeta {
+  const t0 = performance.now();
   try {
     const r = lang === 'stonks' ? runLang(code, ctx, inputs) : execute(code, ctx, inputs);
+    const ms = Math.round((performance.now() - t0) * 10) / 10;
     const o = r.output;
-    return { ...r.meta, drawn: { markers: o.markers?.length ?? 0, barColors: !!o.barColors?.some(Boolean), background: !!o.background?.some(Boolean) } };
+    const markers = o.markers ?? [];
+    const buys = markers.filter((m) => m.position === 'belowBar').length;
+    const sells = markers.filter((m) => m.position === 'aboveBar').length;
+    const plotStats = r.meta.plots.map((p) => {
+      const vals = o.plots[p.id] ?? [];
+      let valid = 0,
+        min = Infinity,
+        max = -Infinity,
+        last = NaN;
+      for (const v of vals) {
+        if (Number.isFinite(v)) {
+          valid++;
+          if (v < min) min = v;
+          if (v > max) max = v;
+          last = v;
+        }
+      }
+      return { id: p.id, label: p.label, last, min, max, valid, total: vals.length };
+    });
+    return {
+      ...r.meta,
+      drawn: {
+        markers: markers.length,
+        buys,
+        sells,
+        barColors: !!o.barColors?.some(Boolean),
+        background: !!o.background?.some(Boolean),
+        ms,
+        plotStats,
+      },
+    };
   } catch (e) {
     const se = e instanceof ScriptError ? e : null;
     return { overlay: true, plots: [], levels: [], inputs: [], error: se ? se.pretty : (e as Error).message, errorLine: se?.line };

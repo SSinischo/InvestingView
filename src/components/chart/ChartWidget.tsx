@@ -74,7 +74,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   const [version, setVersion] = useState(0);
   const [panes, setPanes] = useState<{ top: number; height: number }[]>([]);
   const [activeInd, setActiveInd] = useState<string | null>(null);
-  const [indCollapsed, setIndCollapsed] = useState(false);
+  const [indCollapsed, setIndCollapsed] = useState(() => mobile && settings.chartMobileCollapseInds);
   const [manualScale, setManualScale] = useState(false);
   const ctxMenu = useMenu<{ price?: number; index: number | null }>();
   const quote = useQuote(chart.symbol);
@@ -92,7 +92,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   const theme: EngineTheme = useMemo(
     () => ({
       dark,
-      bg: dark ? '#131722' : '#ffffff',
+      bg: dark ? (settings.oledBlack ? '#000000' : '#131722') : '#ffffff',
       text: dark ? '#b2b5be' : '#131722',
       grid: dark ? 'rgba(42,46,57,0.5)' : 'rgba(224,227,235,0.6)',
       border: dark ? '#2a2e39' : '#e0e3eb',
@@ -100,7 +100,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
       down: settings.downColor,
       crosshair: dark ? '#9598a1' : '#9598a1',
     }),
-    [dark, settings.upColor, settings.downColor],
+    [dark, settings.oledBlack, settings.upColor, settings.downColor],
   );
 
   const tz =
@@ -124,8 +124,9 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
       volumeBars: settings.volumeBars,
       watermark: settings.showWatermark && !compact ? `${displaySymbol(chart.symbol)}, ${chart.interval}` : undefined,
       shadeExtended: settings.extendedHours,
+      indPriceLabels: settings.chartIndPriceLabels,
     }),
-    [chart.type, chart.scale, chart.invert, chart.symbol, chart.interval, settings.showVolume, settings.showGrid, tz, settings.showPrevClose, settings.showDividends, settings.candleBorders, settings.volumeBars, settings.showWatermark, settings.extendedHours, compact],
+    [chart.type, chart.scale, chart.invert, chart.symbol, chart.interval, settings.showVolume, settings.showGrid, tz, settings.showPrevClose, settings.showDividends, settings.candleBorders, settings.volumeBars, settings.showWatermark, settings.extendedHours, settings.chartIndPriceLabels, compact],
   );
 
   // ---------------------------------------------------------------- engine lifecycle
@@ -166,6 +167,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   useEffect(() => {
     if (!engine) return;
     engine.setData({
+      symbol: chart.symbol,
       bars: shownBars,
       intervalSec: data.iv.seconds,
       intraday: data.iv.kind === 'intraday',
@@ -444,17 +446,18 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
         <span className={`${inst.visible ? '' : 'text-muted line-through'}`}>{name}</span>
         {params && <span className="text-muted">{params}</span>}
         <span className={`items-center gap-0.5 ${expanded ? 'flex' : 'hidden group-hover:flex'}`} onClick={(e) => e.stopPropagation()}>
-          <button className="rounded bg-panel2/80 p-0.5 hover:bg-hover" onClick={() => updateIndicator(inst.id, { visible: !inst.visible })} title={inst.visible ? 'Hide' : 'Show'}>
-            {inst.visible ? <Eye size={13} /> : <EyeOff size={13} />}
+          <button className={`rounded bg-panel2/80 hover:bg-hover ${mobile ? 'p-1.5' : 'p-0.5'}`} onClick={() => updateIndicator(inst.id, { visible: !inst.visible })} title={inst.visible ? 'Hide' : 'Show'}>
+            {inst.visible ? <Eye size={mobile ? 15 : 13} /> : <EyeOff size={mobile ? 15 : 13} />}
           </button>
-          <button className="rounded bg-panel2/80 p-0.5 hover:bg-hover" onClick={() => openIndicatorSettings({ instance: inst, onSave: (p) => updateIndicator(inst.id, p) })} title="Settings">
-            <Settings2 size={13} />
+          <button className={`rounded bg-panel2/80 hover:bg-hover ${mobile ? 'p-1.5' : 'p-0.5'}`} onClick={() => openIndicatorSettings({ instance: inst, onSave: (p) => updateIndicator(inst.id, p) })} title="Settings">
+            <Settings2 size={mobile ? 15 : 13} />
           </button>
-          <button className="rounded bg-panel2/80 p-0.5 hover:bg-hover" onClick={() => removeIndicator(inst.id)} title="Remove">
-            <X size={13} />
+          <button className={`rounded bg-panel2/80 hover:bg-hover ${mobile ? 'p-1.5' : 'p-0.5'}`} onClick={() => removeIndicator(inst.id)} title="Remove">
+            <X size={mobile ? 15 : 13} />
           </button>
         </span>
         {inst.visible &&
+          settings.chartLegendIndValues &&
           v?.values
             .filter((x) => !x.hidden && isNum(x.value))
             .map((x) => (
@@ -484,7 +487,10 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   return (
     <div
       className={`relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-panel ${props.border ? `border ${props.active ? 'border-accent' : 'border-line'}` : ''}`}
-      onPointerDown={() => props.onActivate?.()}
+      onPointerDown={() => {
+        if (activeInd) setActiveInd(null);
+        props.onActivate?.();
+      }}
     >
       <div className="relative min-h-0 flex-1">
         <div
@@ -523,7 +529,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
                 <span className="text-muted">{quote?.exchangeName ?? ''}</span>
               </span>
             )}
-            {bar && (
+            {bar && settings.chartLegendOhlc && (
               <span className="tabular flex flex-wrap gap-x-2">
                 {hover !== null && (
                   <span className="text-[11px] font-medium text-accent">{fmtBarTime(bar.t)}</span>
@@ -591,9 +597,10 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
             </div>
           )}
         </div>
-        {/* Pane legends */}
-        {paneInds.map((inst, k) => {
-          const p = panes[k + 1];
+        {/* Pane legends — match each indicator to its real engine pane index */}
+        {paneInds.map((inst) => {
+          const rec = indValues.find((x) => x.id === inst.id);
+          const p = rec && rec.pane > 0 ? panes[rec.pane] : undefined;
           if (!p) return null;
           return (
             <div key={inst.id} className="pointer-events-none absolute left-2 z-[3] select-none" style={{ top: p.top + 3 }}>
@@ -656,7 +663,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
         )}
         {engine && !compact && (
           <button
-            className="absolute bottom-9 right-[calc(var(--psw)+8px)] z-[3] hidden rounded bg-panel2/90 p-1 text-muted shadow hover:text-fg md:block"
+            className="absolute bottom-9 right-[calc(var(--psw)+8px)] z-[3] rounded bg-panel2/90 p-1.5 text-muted shadow hover:text-fg md:p-1"
             style={{ ['--psw' as string]: `${engine.priceScaleWidth()}px` }}
             title="Scroll to the most recent bar"
             onClick={() => engine.scrollToRealtime()}
@@ -815,7 +822,13 @@ function ScrubLayer({
         if (!left) gesture.current = null;
     }
   };
-  useEffect(() => () => onHover(null), [onHover]);
+  useEffect(
+    () => () => {
+      if (gesture.current?.kind === 'pending') clearTimeout(gesture.current.timer);
+      onHover(null);
+    },
+    [onHover],
+  );
   useEffect(() => stopKinetic, []);
   // Once the chart owns the gesture, stop the browser from scrolling the page underneath it.
   useEffect(() => {

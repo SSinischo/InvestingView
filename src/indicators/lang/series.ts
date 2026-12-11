@@ -194,6 +194,8 @@ export function rsi(st: St, bar: number, x: number, len: number) {
   const ch = change(sub(st, 'c'), bar, x, 1);
   const up = rma(sub(st, 'u'), bar, fin(ch) ? Math.max(ch, 0) : NaN, len);
   const dn = rma(sub(st, 'd'), bar, fin(ch) ? Math.max(-ch, 0) : NaN, len);
+  if (!fin(up) || !fin(dn)) return NaN;
+  if (up === 0 && dn === 0) return 50;
   return dn === 0 ? 100 : up === 0 ? 0 : 100 - 100 / (1 + up / dn);
 }
 
@@ -353,6 +355,7 @@ export function valuewhen(st: St, bar: number, cond: boolean, x: number, occurre
 
 /** Pivot high confirmed on this bar: the value `right` bars ago if it is higher than `left` bars before it and `right` bars after. */
 export function pivot(st: St, bar: number, x: number, left: number, right: number, hi: boolean) {
+  if (!fin(left) || !fin(right)) return NaN;
   left = Math.max(1, Math.round(left));
   right = Math.max(0, Math.round(right));
   const h = window(st, bar, x);
@@ -365,4 +368,124 @@ export function pivot(st: St, bar: number, x: number, left: number, right: numbe
     if (hi ? v >= c : v <= c) return NaN;
   }
   return c;
+}
+
+/** Arnaud Legoux Moving Average. */
+export function alma(st: St, bar: number, x: number, len: number, offset = 0.85, sigma = 6) {
+  len = L(len);
+  const h = window(st, bar, x);
+  if (h.length < len) return NaN;
+  const m = offset * (len - 1);
+  const s = len / (sigma || 6);
+  let acc = 0,
+    norm = 0;
+  for (let i = 0; i < len; i++) {
+    const v = h.at(len - 1 - i);
+    if (!fin(v)) return NaN;
+    const w = Math.exp(-((i - m) ** 2) / (2 * s * s));
+    acc += v * w;
+    norm += w;
+  }
+  return norm ? acc / norm : NaN;
+}
+
+/** Kaufman Adaptive Moving Average. */
+export function kama(st: St, bar: number, x: number, len: number, fast = 2, slow = 30) {
+  len = L(len);
+  const h = window(st, bar, x);
+  const o = hist(st, 'o');
+  if (h.length <= len) {
+    o.push(bar, NaN);
+    return NaN;
+  }
+  const changeVal = Math.abs(x - h.at(len));
+  let vol = 0;
+  for (let k = 0; k < len; k++) vol += Math.abs(h.at(k) - h.at(k + 1));
+  const fastA = 2 / (Math.max(1, fast) + 1);
+  const slowA = 2 / (Math.max(1, slow) + 1);
+  const er = vol ? changeVal / vol : 0;
+  const sc = (er * (fastA - slowA) + slowA) ** 2;
+  const p = o.prev(bar);
+  const prev = fin(p) ? p : h.at(1);
+  const v = fin(prev) ? prev + sc * (x - prev) : NaN;
+  o.push(bar, v);
+  return v;
+}
+
+/** Percent rank (0-100): percentage of the last `len` values strictly less than or equal to the current value. */
+export function percentrank(st: St, bar: number, x: number, len: number) {
+  len = L(len);
+  const h = window(st, bar, x);
+  if (h.length <= len || !fin(x)) return NaN;
+  let less = 0;
+  for (let k = 1; k <= len; k++) {
+    const v = h.at(k);
+    if (!fin(v)) return NaN;
+    if (v <= x) less++;
+  }
+  return (100 * less) / len;
+}
+
+/** Parabolic SAR (streaming per-bar). */
+export function psar(st: St, bar: number, high: number, low: number, close: number, start = 0.02, inc = 0.02, max = 0.2) {
+  const s = st as { up?: boolean; sar?: number; ep?: number; af?: number; prevH?: number; prevL?: number; prev2H?: number; prev2L?: number; prevC?: number };
+  if (bar === 0) {
+    s.up = true;
+    s.sar = low;
+    s.ep = high;
+    s.af = start;
+    s.prevH = high;
+    s.prevL = low;
+    s.prevC = close;
+    return NaN;
+  }
+  if (bar === 1) {
+    s.up = close >= (s.prevC ?? close);
+    s.sar = s.up ? Math.min(s.prevL ?? low, low) : Math.max(s.prevH ?? high, high);
+    s.ep = s.up ? high : low;
+    s.af = start;
+    s.prev2H = s.prevH;
+    s.prev2L = s.prevL;
+    s.prevH = high;
+    s.prevL = low;
+    s.prevC = close;
+    return s.sar;
+  }
+  let up = s.up!;
+  let sar = s.sar! + s.af! * (s.ep! - s.sar!);
+  let ep = s.ep!;
+  let af = s.af!;
+  if (up) {
+    sar = Math.min(sar, s.prevL!, s.prev2L ?? s.prevL!);
+    if (low < sar) {
+      up = false;
+      sar = ep;
+      ep = low;
+      af = start;
+    } else if (high > ep) {
+      ep = high;
+      af = Math.min(max, af + inc);
+    }
+  } else {
+    sar = Math.max(sar, s.prevH!, s.prev2H ?? s.prevH!);
+    if (high > sar) {
+      up = true;
+      sar = ep;
+      ep = high;
+      af = start;
+    } else if (low < ep) {
+      ep = low;
+      af = Math.min(max, af + inc);
+    }
+  }
+  s.up = up;
+  s.sar = sar;
+  s.ep = ep;
+  s.af = af;
+  s.prev2H = s.prevH;
+  s.prev2L = s.prevL;
+  s.prevH = high;
+  s.prevL = low;
+  s.prevC = close;
+  return sar;
 }

@@ -200,10 +200,23 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
     return () => clearInterval(id);
   }, [symbol, iv.base, prepost, intraday, enabled]);
 
+  const loadingOlderRef = useRef(false);
   const loadOlder = useCallback(() => {
-    if (noOlder || loadingOlder || !baseRef.current.length) return;
+    if (noOlder || loadingOlderRef.current || !baseRef.current.length) return;
     const first = baseRef.current[0].t;
-    const span = iv.base === '1m' ? 7 * 86400 : iv.base === '60m' ? 365 * 86400 : 60 * 86400;
+    const span =
+      iv.base === '1m'
+        ? 7 * 86400
+        : iv.base === '60m'
+          ? 365 * 86400
+          : iv.base === '1d'
+            ? 5 * 365 * 86400
+            : iv.base === '1wk'
+              ? 15 * 365 * 86400
+              : iv.base === '1mo' || iv.base === '3mo'
+                ? 30 * 365 * 86400
+                : 60 * 86400;
+    loadingOlderRef.current = true;
     setLoadingOlder(true);
     const gen = reqId.current;
     fetchHistory({ symbol, interval: iv.base, prepost, period1: first - span, period2: first - 1 })
@@ -219,8 +232,11 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
         }
       })
       .catch(() => gen === reqId.current && setNoOlder(true))
-      .finally(() => gen === reqId.current && setLoadingOlder(false));
-  }, [symbol, iv.base, prepost, noOlder, loadingOlder]);
+      .finally(() => {
+        loadingOlderRef.current = false;
+        if (gen === reqId.current) setLoadingOlder(false);
+      });
+  }, [symbol, iv.base, prepost, noOlder]);
 
   const current = baseKey === loadKey;
   const bars = useMemo(() => (current ? resample(base, iv, meta.gmtOffset) : []), [current, base, iv, meta.gmtOffset]);
@@ -234,6 +250,10 @@ export function useCompareData(symbols: string[], interval: string, extendedHour
   const [data, setData] = useState<Record<string, Bar[]>>({});
   const key = symbols.join(',');
   useEffect(() => {
+    if (!symbols.length) {
+      setData((prev) => (Object.keys(prev).length ? {} : prev));
+      return;
+    }
     let alive = true;
     const load = () =>
       Promise.all(

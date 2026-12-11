@@ -305,6 +305,7 @@ export default function SymbolPage() {
                           key={iv}
                           className={`flex w-full items-center px-3 py-1.5 text-left hover:bg-hover ${detail.interval === iv ? 'text-accent' : ''}`}
                           onClick={() => {
+                            setRangeId('');
                             updateDetail({ interval: iv });
                             ivMenu.close();
                           }}
@@ -320,7 +321,10 @@ export default function SymbolPage() {
                       onClick={async () => {
                         ivMenu.close();
                         const custom = await promptText('Custom interval (e.g. 3m, 45m, 4h, 2D)', '');
-                        if (custom) updateDetail({ interval: parseInterval(custom).id });
+                        if (custom) {
+                          setRangeId('');
+                          updateDetail({ interval: parseInterval(custom).id });
+                        }
                       }}
                     >
                       + Custom interval…

@@ -56,9 +56,11 @@ export interface EngineDisplay {
   volumeBars?: VolumeBarSettings;
   watermark?: string;
   shadeExtended: boolean;
+  indPriceLabels?: boolean;
 }
 
 export interface EngineData {
+  symbol?: string;
   bars: Bar[];
   intervalSec: number;
   intraday: boolean;
@@ -100,6 +102,7 @@ interface IndicatorRender {
   fills: { prim: BandFill; from: string; to: string; color: string; colorDown?: string }[];
   /** Per-bar background shading (scripts' background()), attached to the pane's first series. */
   shade?: { prim: BarShade; host: AnySeries };
+  mainLevels?: IPriceLine[];
   output?: Output;
 }
 
@@ -202,6 +205,10 @@ export class ChartEngine {
       this.markers = null;
       if (this.shade) this.main.detachPrimitive(this.shade);
       if (this.hlcBand) this.main.detachPrimitive(this.hlcBand);
+      for (const r of this.indicators) {
+        if (r.shade?.host === this.main) this.main.detachPrimitive(r.shade.prim);
+        if (r.mainLevels) r.mainLevels = [];
+      }
       this.prevCloseLine = null;
       this.priceLines.clear();
       this.chart.removeSeries(this.main);
@@ -281,6 +288,25 @@ export class ChartEngine {
     this.markers = createSeriesMarkers(this.main, []);
     this.shade = new SessionShade([], [], this.theme.dark ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.035)');
     this.main.attachPrimitive(this.shade);
+    // Re-attach overlay script shades and hline-only levels to the newly created main series.
+    for (const r of this.indicators) {
+      if (r.shade && r.pane === 0 && !Object.values(r.series).length) {
+        this.main.attachPrimitive(r.shade.prim);
+        r.shade.host = this.main;
+      }
+      if (r.inst.visible && r.pane === 0 && !Object.values(r.series).length && r.def.levels?.length) {
+        r.mainLevels = r.def.levels.map((lv) =>
+          this.main.createPriceLine({
+            price: lv.value,
+            color: lv.color ?? '#787b86',
+            lineStyle: DASH[lv.style ?? 2],
+            lineWidth: (lv.width ?? 1) as 1,
+            axisLabelVisible: !!lv.title,
+            title: lv.title ?? '',
+          }),
+        );
+      }
+    }
     if (!this.watermark) {
       this.watermark = createTextWatermark(this.chart.panes()[0], { horzAlign: 'center', vertAlign: 'center', lines: [] });
     }
@@ -312,6 +338,9 @@ export class ChartEngine {
       grid: { vertLines: { color: display.showGrid ? this.theme.grid : 'transparent' }, horzLines: { color: display.showGrid ? this.theme.grid : 'transparent' } },
     });
     this.applyScale();
+    if (prev.indPriceLabels !== display.indPriceLabels) {
+      this.setIndicators(this.indicatorList);
+    }
     if (prev.chartType !== display.chartType || prev.candleBorders !== display.candleBorders || prev.timezone !== display.timezone) {
       // createMain() drops price lines with the old series, so capture them first.
       const lines = [...this.priceLines.values()].map((x) => x.spec);
@@ -596,6 +625,7 @@ export class ChartEngine {
     for (const r of this.indicators) {
       for (const f of r.fills) r.series[f.from]?.detachPrimitive(f.prim);
       if (r.shade) r.shade.host.detachPrimitive(r.shade.prim);
+      if (r.mainLevels) for (const pl of r.mainLevels) this.main.removePriceLine(pl);
       for (const s of Object.values(r.series)) this.chart.removeSeries(s);
     }
     this.indicators = [];
@@ -603,54 +633,69 @@ export class ChartEngine {
       if (!this.chart.panes()[i].getSeries().length) this.chart.removePane(i);
     }
     let paneCounter = 1;
+    const showIndLabels = this.display.indPriceLabels !== false;
     for (const inst of list) {
       const def = inst.type === 'script' ? scriptDef(inst) : INDICATOR_MAP[inst.type];
       if (!def) continue;
-      const pane = def.overlay ? 0 : paneCounter++;
+      const plots = def.plots;
+      const needsPane = !def.overlay && inst.visible && plots.length > 0;
+      const pane = def.overlay ? 0 : needsPane ? paneCounter++ : -1;
       const render: IndicatorRender = { inst, def, pane, series: {}, fills: [] };
       const precision = def.precision ?? (def.overlay ? this.priceFormat().precision : 2);
-      const plots = inst.type === 'script' ? def.plots : def.plots;
-      for (const p of plots) {
-        const st = inst.styles[p.id] ?? {};
-        const color = st.color ?? p.color;
-        const visible = inst.visible && st.visible !== false;
-        const base = {
-          priceFormat: def.id === 'volume' ? { type: 'volume' as const } : { type: 'price' as const, precision, minMove: 1 / 10 ** precision },
-          priceLineVisible: false,
-          lastValueVisible: visible,
-          visible,
-          crosshairMarkerVisible: false,
-          title: '',
-        };
-        let s: AnySeries;
-        const type = p.type ?? 'line';
-        if (type === 'histogram' || type === 'columns') s = this.chart.addSeries(HistogramSeries, { ...base, color }, pane);
-        else if (type === 'area') s = this.chart.addSeries(AreaSeries, { ...base, lineColor: color, topColor: color + '55', bottomColor: color + '05', lineWidth: (st.width ?? p.width ?? 1) as 1 }, pane);
-        else
-          s = this.chart.addSeries(
-            LineSeries,
-            {
-              ...base,
-              color,
-              lineWidth: (st.width ?? p.width ?? (type === 'circles' ? 2 : 1)) as 1,
-              lineStyle: DASH[st.style ?? p.style ?? 0],
-              lineType: type === 'step' ? LineType.WithSteps : LineType.Simple,
-              lineVisible: type !== 'circles',
-              pointMarkersVisible: type === 'circles',
-              pointMarkersRadius: type === 'circles' ? 1.5 : undefined,
-            },
-            pane,
-          );
-        render.series[p.id] = s;
+      if (pane >= 0) {
+        for (const p of plots) {
+          const st = inst.styles[p.id] ?? {};
+          const color = st.color ?? p.color;
+          const visible = inst.visible && st.visible !== false;
+          const base = {
+            priceFormat: def.id === 'volume' ? { type: 'volume' as const } : { type: 'price' as const, precision, minMove: 1 / 10 ** precision },
+            priceLineVisible: false,
+            lastValueVisible: visible && showIndLabels,
+            visible,
+            crosshairMarkerVisible: false,
+            title: '',
+          };
+          let s: AnySeries;
+          const type = p.type ?? 'line';
+          if (type === 'histogram' || type === 'columns') s = this.chart.addSeries(HistogramSeries, { ...base, color }, pane);
+          else if (type === 'area') s = this.chart.addSeries(AreaSeries, { ...base, lineColor: color, topColor: color + '55', bottomColor: color + '05', lineWidth: (st.width ?? p.width ?? 1) as 1 }, pane);
+          else
+            s = this.chart.addSeries(
+              LineSeries,
+              {
+                ...base,
+                color,
+                lineWidth: (st.width ?? p.width ?? (type === 'circles' ? 2 : 1)) as 1,
+                lineStyle: DASH[st.style ?? p.style ?? 0],
+                lineType: type === 'step' ? LineType.WithSteps : LineType.Simple,
+                lineVisible: type !== 'circles',
+                pointMarkersVisible: type === 'circles',
+                pointMarkersRadius: type === 'circles' ? 1.5 : undefined,
+              },
+              pane,
+            );
+          render.series[p.id] = s;
+        }
       }
       const first = Object.values(render.series)[0];
-      // Scripts may draw levels on the price pane too (hline on an overlay script).
-      if (first && (pane > 0 || inst.type === 'script')) {
-        if (inst.visible)
-          for (const lv of def.levels ?? [])
-            first.createPriceLine({ price: lv.value, color: lv.color ?? '#787b86', lineStyle: DASH[lv.style ?? 2], lineWidth: 1, axisLabelVisible: false, title: '' });
-        if (def.levelFill && inst.visible) first.attachPrimitive(new LevelFill(def.levelFill.from, def.levelFill.to, def.levelFill.color));
-        if (def.minMax && pane > 0) first.applyOptions({ autoscaleInfoProvider: () => ({ priceRange: { minValue: def.minMax![0], maxValue: def.minMax![1] } }) } as never);
+      // Scripts may draw levels on the price pane too (including hline()-only overlay scripts).
+      const levelHost = first ?? (pane === 0 && inst.type === 'script' ? this.main : undefined);
+      if (levelHost && (pane > 0 || inst.type === 'script')) {
+        if (inst.visible && def.levels?.length) {
+          const created = def.levels.map((lv) =>
+            levelHost.createPriceLine({
+              price: lv.value,
+              color: lv.color ?? '#787b86',
+              lineStyle: DASH[lv.style ?? 2],
+              lineWidth: (lv.width ?? 1) as 1,
+              axisLabelVisible: !!lv.title,
+              title: lv.title ?? '',
+            }),
+          );
+          if (levelHost === this.main) render.mainLevels = created;
+        }
+        if (first && def.levelFill && inst.visible) first.attachPrimitive(new LevelFill(def.levelFill.from, def.levelFill.to, def.levelFill.color));
+        if (first && def.minMax && pane > 0) first.applyOptions({ autoscaleInfoProvider: () => ({ priceRange: { minValue: def.minMax![0], maxValue: def.minMax![1] } }) } as never);
       }
       if (inst.type === 'script' && inst.visible) {
         const host = first ?? (pane === 0 ? this.main : undefined);
@@ -664,7 +709,7 @@ export class ChartEngine {
         const s = render.series[f.from];
         if (!s || !inst.visible) continue;
         const color = inst.styles[`fill_${f.from}_${f.to}`]?.color ?? f.color;
-        const colorDown = def.id === 'ichimoku' ? 'rgba(244,67,54,0.10)' : undefined;
+        const colorDown = (f as { colorDown?: string }).colorDown ?? (def.id === 'ichimoku' ? 'rgba(244,67,54,0.10)' : undefined);
         const prim = new BandFill([], color, colorDown);
         s.attachPrimitive(prim);
         render.fills.push({ prim, from: f.from, to: f.to, color, colorDown });
@@ -684,9 +729,13 @@ export class ChartEngine {
   private restorePaneHeights(count: number) {
     const panes = this.chart.panes();
     if (panes.length < 2) return;
+    if (this.paneHeights.length === panes.length && this.paneHeights.every((h) => h > 20)) {
+      const base = this.paneHeights[panes.length - 1] || 100;
+      for (let i = 0; i < panes.length; i++) panes[i].setStretchFactor(Math.max(0.25, this.paneHeights[i] / base));
+      return;
+    }
     panes[0].setStretchFactor(Math.max(1.5, 4 - (count - 2) * 0.5));
     for (let i = 1; i < panes.length; i++) panes[i].setStretchFactor(1);
-    void count;
   }
 
   private renderIndicatorsData(lastOnly = false) {
@@ -700,11 +749,13 @@ export class ChartEngine {
     let markersChanged = false;
     let maxLen = n;
     let warmup = -1;
+    const markerSig = (ms?: { i: number; text?: string; color: string; position: string }[]) =>
+      !ms?.length ? '0' : `${ms.length}|${ms[ms.length - 1].i}|${ms[ms.length - 1].text ?? ''}|${ms[ms.length - 1].color}|${ms[ms.length - 1].position}`;
     for (const r of this.indicators) {
       if (!r.inst.visible) continue;
-      const prevMarkers = r.output?.markers?.length ?? 0;
+      const prevSig = markerSig(r.output?.markers);
       r.output = r.inst.type === 'script' ? runScript(r.inst.script ?? '', ctx, r.inst.inputs, r.inst.scriptLang) : runIndicator(r.def, ctx, r.inst.inputs);
-      if ((r.output.markers?.length ?? 0) !== prevMarkers) markersChanged = true;
+      if (markerSig(r.output.markers) !== prevSig) markersChanged = true;
       if (r.output.warmup !== undefined) warmup = Math.max(warmup, r.output.warmup);
       for (const vals of Object.values(r.output.plots)) maxLen = Math.max(maxLen, vals.length);
     }
@@ -713,6 +764,8 @@ export class ChartEngine {
     if (maxLen > n) lastOnly = false;
     for (const r of this.indicators) {
       if (!r.inst.visible || !r.output) continue;
+      // Repainting indicators (ZigZag, LinReg Channel), negative-offset MAs, and custom scripts can alter bars before n-1.
+      const canIncremental = lastOnly && r.inst.type !== 'script' && r.def.id !== 'zigzag' && r.def.id !== 'linreg' && r.def.id !== 'ichimoku' && !(Number(r.inst.inputs?.offset) < 0);
       for (const [pid, s] of Object.entries(r.series)) {
         const vals = r.output.plots[pid];
         const colors = r.output.colors?.[pid];
@@ -725,7 +778,7 @@ export class ChartEngine {
           if (!Number.isFinite(v)) return { time: times[i] };
           return colors?.[i] ? { time: times[i], value: v, color: colors[i] } : { time: times[i], value: v };
         };
-        if (lastOnly && vals.length) s.update(point(vals.length - 1) as never);
+        if (canIncremental && vals.length) s.update(point(vals.length - 1) as never);
         else s.setData(vals.slice(0, times.length).map((_, i) => point(i)) as never);
       }
       for (const f of r.fills) {
@@ -888,7 +941,7 @@ export class ChartEngine {
   /** The indicator context for the current data (scripts are checked against it in the editor). */
   indicatorCtx() {
     const d = this.data;
-    return buildCtx(d.bars, d.intervalSec, d.intraday, d.gmtOffset, { tz: d.exchangeTz, regular: d.regular });
+    return buildCtx(d.bars, d.intervalSec, d.intraday, d.gmtOffset, { tz: d.exchangeTz, regular: d.regular, symbol: d.symbol });
   }
   priceToY(p: number) {
     return this.main.priceToCoordinate(p);
@@ -965,7 +1018,8 @@ export class ChartEngine {
     this.chart.timeScale().scrollToRealTime();
   }
   showRange(fromT: number, toT?: number) {
-    const from = this.timeToLogical(fromT);
+    // Clamp the left boundary near the first available bar so recent IPOs don't get crushed to the right edge.
+    const from = Math.max(-2, this.timeToLogical(fromT));
     const to = toT !== undefined ? this.timeToLogical(toT) : this.data.bars.length - 1 + 3;
     this.chart.timeScale().setVisibleLogicalRange({ from, to });
   }
@@ -1036,7 +1090,7 @@ function scriptDef(inst: IndicatorInstance): IndicatorDef {
     overlay: meta?.overlay ?? true,
     inputs: [],
     plots: (meta?.plots ?? []).map((p) => ({ ...p, type: p.type as never })),
-    levels: (meta?.levels ?? []).map((l) => ({ value: l.value, color: l.color, style: l.style ?? 2 })),
+    levels: (meta?.levels ?? []).map((l) => ({ value: l.value, color: l.color, style: l.style ?? 2, title: l.title, width: l.width })),
     fills: meta?.fills,
     levelFill: meta?.levelFill,
     precision: meta?.precision,

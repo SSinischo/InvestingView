@@ -29,6 +29,8 @@ export interface Ctx {
   local: () => Arr;
   /** Regular session [start, end) as exchange-local time-of-day seconds, for markets with extended hours. */
   regular?: [number, number];
+  /** Ticker symbol of the active chart, exposed as `symbol` in StonksScript. */
+  symbol?: string;
 }
 
 export type InputDef =
@@ -55,6 +57,8 @@ export interface Level {
   value: number;
   color?: string;
   style?: 0 | 1 | 2 | 3;
+  title?: string;
+  width?: number;
 }
 
 export interface Marker {
@@ -643,6 +647,7 @@ export const INDICATORS: IndicatorDef[] = [
     plots: [{ id: 'zz', label: 'Zig Zag', color: '#2962ff', width: 2 }],
     calc: (c, i) => {
       const dev = n(i.dev) / 100;
+      const depth = Math.max(1, Math.round(n(i.depth)));
       const out = new Array(c.n).fill(NaN);
       const pts: [number, number][] = [];
       let dir = 0,
@@ -651,7 +656,7 @@ export const INDICATORS: IndicatorDef[] = [
       for (let k = 1; k < c.n; k++) {
         if (dir >= 0) {
           if (c.h[k] > extVal || dir === 0) {
-            if (dir === 0 && c.h[k] <= extVal && c.l[k] < extVal * (1 - dev)) {
+            if (dir === 0 && c.h[k] <= extVal && k - extIdx >= depth && c.l[k] < extVal * (1 - dev)) {
               pts.push([extIdx, extVal]);
               dir = -1;
               extIdx = k;
@@ -663,7 +668,7 @@ export const INDICATORS: IndicatorDef[] = [
               extVal = c.h[k];
               if (dir === 0) dir = 1;
             }
-          } else if (c.l[k] < extVal * (1 - dev)) {
+          } else if (k - extIdx >= depth && c.l[k] < extVal * (1 - dev)) {
             pts.push([extIdx, extVal]);
             dir = -1;
             extIdx = k;
@@ -673,7 +678,7 @@ export const INDICATORS: IndicatorDef[] = [
           if (c.l[k] < extVal) {
             extIdx = k;
             extVal = c.l[k];
-          } else if (c.h[k] > extVal * (1 + dev)) {
+          } else if (k - extIdx >= depth && c.h[k] > extVal * (1 + dev)) {
             pts.push([extIdx, extVal]);
             dir = 1;
             extIdx = k;
@@ -1509,7 +1514,7 @@ export function defaultInputs(def: IndicatorDef): Inputs {
 
 export const SOURCES = ['open', 'high', 'low', 'close', 'hl2', 'hlc3', 'ohlc4', 'hlcc4'];
 
-export function buildCtx(bars: Bar[], intervalSec: number, intraday: boolean, gmtOffsetSec: number, opts: { tz?: string; regular?: [number, number] } = {}): Ctx {
+export function buildCtx(bars: Bar[], intervalSec: number, intraday: boolean, gmtOffsetSec: number, opts: { tz?: string; regular?: [number, number]; symbol?: string } = {}): Ctx {
   const t = bars.map((b) => b.t),
     o = bars.map((b) => b.o),
     h = bars.map((b) => b.h),
@@ -1562,7 +1567,7 @@ export function buildCtx(bars: Bar[], intervalSec: number, intraday: boolean, gm
   };
   let localCache: Arr | undefined;
   const local = () => (localCache ??= intraday ? t.map((x) => x + (opts.tz ? tzOffset(x, opts.tz) : gmtOffsetSec)) : t);
-  return { n: bars.length, t, o, h, l, c, v, src, periodKey, intervalSec, intraday, local, regular: intraday ? opts.regular : undefined };
+  return { n: bars.length, t, o, h, l, c, v, src, periodKey, intervalSec, intraday, local, regular: intraday ? opts.regular : undefined, symbol: opts.symbol };
 }
 
 export function runIndicator(def: IndicatorDef, ctx: Ctx, inputs: Inputs): Output {

@@ -87,4 +87,23 @@ describe('indicator registry', () => {
     const k = bars.findIndex((_, i) => i > 0 && ctx.periodKey(i, 'D') !== ctx.periodKey(i - 1, 'D'));
     expect(out.plots.vwap[k]).toBeCloseTo((bars[k].h + bars[k].l + bars[k].c) / 3);
   });
+
+  it('guards TA edge cases (len=0, flat RSI/MFI, DMI warmup NaNs)', () => {
+    const flat = new Array(30).fill(50);
+    const vol = new Array(30).fill(100);
+    expect(ta.ema(flat, 0).every((v) => Number.isFinite(v))).toBe(true);
+    expect(ta.rma(flat, 0).every((v) => Number.isFinite(v))).toBe(true);
+    expect(ta.rsi(flat, 14)[29]).toBe(50);
+    expect(ta.mfi(flat, vol, 14)[29]).toBe(50);
+    const d = ta.dmi(
+      bars.map((b) => b.h),
+      bars.map((b) => b.l),
+      bars.map((b) => b.c),
+      14,
+      14,
+    );
+    // Warmup bars must stay NaN (not 0), so ADX isn't biased downward.
+    expect(Number.isNaN(d.adx[10])).toBe(true);
+    expect(Number.isFinite(d.adx[bars.length - 1])).toBe(true);
+  });
 });

@@ -150,20 +150,26 @@ export default function ChartPage() {
   }, []);
 
   const toggleFs = () => {
-    if (document.fullscreenElement) document.exitFullscreen();
-    else rootRef.current?.requestFullscreen?.();
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => setFs(false));
+    } else if (!mobile && rootRef.current?.requestFullscreen) {
+      rootRef.current.requestFullscreen().catch(() => setFs((v) => !v));
+    } else {
+      // Mobile / Safari PWA CSS-fullscreen fallback (hides the toolbar/chrome or expands chart view).
+      setFs((v) => !v);
+    }
   };
 
   const sidebarTab = (settings.sidebarTab as SidebarTab) ?? 'watchlist';
 
   return (
-    <div ref={rootRef} className="flex h-full flex-col bg-panel">
+    <div ref={rootRef} className={`flex h-full flex-col bg-panel ${mobile ? 'pt-safe' : ''} ${fs && !document.fullscreenElement ? 'fixed inset-0 z-40' : ''}`}>
       <ChartToolbar
         chart={active}
         onChange={(p) => update(activeIndex, p)}
         getChart={getActive}
         compact={mobile}
-        fullscreen={mobile ? undefined : { on: fs, toggle: toggleFs }}
+        fullscreen={{ on: fs, toggle: toggleFs }}
         right={
           mobile ? (
             <>

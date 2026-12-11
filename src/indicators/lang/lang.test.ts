@@ -245,6 +245,41 @@ background(fade(red, 0.2) if r < 30 else None)
     expect(only('plot(math.max(1, 5, 3) + math.abs(-2))')[0]).toBe(7);
     expect(run('bgcolor(color.new(color.red, 80))').output.background![0]).toBe('rgba(242,54,69,0.2)');
   });
+
+  it('new TA built-ins, two-color fill, f-string + sign, and constant fade color', () => {
+    near(only('plot(alma(close, 9, 0.85, 6))'), ta.alma(closes, 9, 0.85, 6));
+    near(only('plot(kama(close, 10))'), ta.kama(closes, 10));
+    near(only('plot(wpr(14))'), ta.wpr(ctx.h, ctx.l, ctx.c, 14));
+    near(only('plot(acc_dist())'), ta.accDist(ctx.h, ctx.l, ctx.c, ctx.v));
+    const pr = only('plot(percentrank(close, 14))');
+    expect(pr[200]).toBeGreaterThanOrEqual(0);
+    expect(pr[200]).toBeLessThanOrEqual(100);
+    const adxOut = only('plot(adx(14))');
+    near(adxOut, ta.dmi(ctx.h, ctx.l, ctx.c, 14, 14).adx);
+    const dmiRes = run('p, m, a = dmi(14, 14)\nplot(p)\nplot(m)\nplot(a)');
+    expect(dmiRes.meta.plots).toHaveLength(3);
+    const psarOut = only('plot(psar(0.02, 0.02, 0.2))');
+    expect(Number.isFinite(psarOut[100])).toBe(true);
+
+    // Two-color fill and hline width/title
+    const fillRes = run('a = plot(ema(close, 5))\nb = plot(ema(close, 20))\nfill(a, b, color=fade(green, 0.2), color_down=fade(red, 0.2))\nhline(100, "Zero", color=gray, width=2)');
+    expect(fillRes.meta.fills[0].colorDown).toBe('rgba(8,153,129,0.2)'.replace('8,153,129', '242,54,69'));
+    expect(fillRes.meta.levels[0]).toMatchObject({ value: 100, title: 'Zero', width: 2 });
+
+    // Constant fade() color does not mark plot as per-bar varying
+    const fadePlot = run('plot(close, color=fade(blue, 0.5))');
+    expect(Object.keys(fadePlot.output.colors ?? {})).toHaveLength(0);
+
+    // pivot_high(close, 5) uses close as source instead of treating close price as bar count
+    const ph2 = only('plot(pivot_high(close, 3))');
+    const ph3 = only('plot(pivot_high(close, 3, 3))');
+    near(ph2, ph3);
+
+    // f-string '+' sign specifier and safe nested list repetition
+    const fRes = run('if is_last:\n    print(f"{1.25:+.2f}")\n    xs = [[1]] * 2\n    print(str(xs[0]))\nplot(close)');
+    expect(fRes.meta.logs[0]).toContain('+1.25');
+    expect(fRes.meta.logs[1]).toContain('[1]');
+  });
 });
 
 describe('StonksScript: friendly errors', () => {
