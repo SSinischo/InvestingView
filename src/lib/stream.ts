@@ -1,11 +1,36 @@
 import { create } from 'zustand';
 import { useEffect, useMemo } from 'react';
 import type { Quote, Tick } from '../../shared/types';
-import { fetchQuotes, TOKEN_KEY } from './api';
+import { ApiError, fetchQuotes, TOKEN_KEY } from './api';
 import { BrowserFeeds } from './feeds';
 import { useFeedSettings } from '../store/feeds';
 
-export type LiveQuote = Quote & { dir?: 1 | -1; tickAt?: number };
+export type LiveQuote = Quote & {
+  dir?: 1 | -1;
+  tickAt?: number;
+  /** Last session's quote, loaded from this device at startup and not refreshed yet: show it, but don't act on it. */
+  stale?: true;
+};
+
+/** Last-known quotes kept on this device, so a cold start shows prices at once while fresh ones load. */
+const CACHE_KEY = 'sv-quotes';
+const CACHE_MAX = 300;
+const CACHE_MAX_AGE = 7 * 86400_000;
+
+function loadCachedQuotes(): Record<string, LiveQuote> {
+  try {
+    if (typeof window === 'undefined') return {};
+    const raw = localStorage.getItem(CACHE_KEY);
+    if (!raw) return {};
+    const { at, q } = JSON.parse(raw) as { at?: number; q?: Quote[] };
+    if (!Array.isArray(q) || !at || !(Date.now() - at < CACHE_MAX_AGE)) return {};
+    const out: Record<string, LiveQuote> = {};
+    for (const x of q) if (x && typeof x.symbol === 'string' && typeof x.price === 'number') out[x.symbol] = { ...x, stale: true };
+    return out;
+  } catch {
+    return {};
+  }
+}
 
 interface QuoteState {
   quotes: Record<string, LiveQuote>;
@@ -17,7 +42,7 @@ interface QuoteState {
 }
 
 export const useQuoteStore = create<QuoteState>((set) => ({
-  quotes: {},
+  quotes: loadCachedQuotes(),
   connected: false,
   transport: null,
   applyQuotes: (qs) =>
@@ -44,7 +69,7 @@ export const useQuoteStore = create<QuoteState>((set) => ({
             dir: prev.dir,
             tickAt: prev.tickAt,
           };
-        } else next[q.symbol] = { ...prev, ...q, dir: prev?.dir, tickAt: prev?.tickAt };
+        } else next[q.symbol] = { ...prev, ...q, dir: prev?.dir, tickAt: prev?.tickAt, stale: undefined };
       }
       return { quotes: next };
     }),
@@ -97,20 +122,51 @@ export const useQuoteStore = create<QuoteState>((set) => ({
 
 type TickListener = (ticks: Tick[]) => void;
 
+/**
+ * How much a subscriber needs its prices: a single-symbol display (a quote header, a row that subscribes itself),
+ * a list (all of a watchlist's or a page's symbols, on screen or not), or background work (alerts, paper trading).
+ * Rows actually on screen (see visibleRef) come before all of these.
+ */
+export type SubPriority = 'focus' | 'list' | 'background';
+const TIER: Record<SubPriority, number> = { focus: 1, list: 2, background: 3 };
+
 /** REST refresh of subscribed quotes while nothing streams, and alongside browser feeds (volume, day range, session). */
 const POLL_MS = 5_000;
 const POLL_WITH_FEEDS_MS = 10_000;
+/** Quote requests give up sooner than other API calls: after a phone wakes, a dead connection can hang a request. */
+const QUOTE_TIMEOUT_MS = 6_000;
+/** Most symbols per quote request (the server's Yahoo batch size). */
+const BATCH = 100;
 /** Longest wait between WebSocket retries on a host where /ws has never opened (serverless hosting). */
 const MAX_WS_RETRY_NEVER_OPENED = 5 * 60_000;
+/**
+ * Set when this host's /ws refused to open (Amplify has no WebSockets). Next start goes straight to the browser
+ * feeds and checks /ws again only after startup, instead of waiting for it to fail first.
+ */
+const NO_WS_KEY = 'sv-no-ws';
+const NO_WS_TTL = 7 * 86400_000;
+const NO_WS_PROBE_MS = 30_000;
+
+function noWsKnown() {
+  try {
+    const at = Number(localStorage.getItem(NO_WS_KEY));
+    return at > 0 && Date.now() - at < NO_WS_TTL;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Live quotes. In order of preference: this server's WebSocket stream (/ws), which merges the server's providers;
  * sources the browser connects to directly (Yahoo, Coinbase, ...; see feeds.ts), where the server can't stream;
  * and REST polling of /api/quote, which also fills in the fields the feeds don't carry.
+ * Requests go out in order of need: symbols on screen first, then single-symbol displays, lists, background work.
  */
 class StreamClient {
   private ws: WebSocket | null = null;
   private refs = new Map<string, number>();
+  /** Subscription counts per symbol for each tier (focus, list, background). */
+  private tiers = new Map<string, [number, number, number]>();
   private listeners = new Set<TickListener>();
   private backoff = 1000;
   private pendingSub = new Set<string>();
@@ -119,14 +175,28 @@ class StreamClient {
   private everOpened = false;
   private wsFailed = false;
   private polling = false;
+  private pollCtl: AbortController | null = null;
   private lastPoll = 0;
+  /** Symbols that need a first (or fresh) snapshot, sent together once the rows they belong to have laid out. */
+  private pendingSnap = new Set<string>();
+  private snapScheduled = false;
+  private snapCtls = new Set<AbortController>();
+  /** Symbols with a quote request in flight, so a new subscriber doesn't ask for them again. */
+  private inflight = new Map<string, number>();
   private retryTimer: number | null = null;
   private pongTimer: number | null = null;
   private hiddenAt = 0;
   private feeds = new BrowserFeeds((ticks) => this.deliver(ticks));
+  // Elements showing a symbol, and which of them are on screen.
+  private io: IntersectionObserver | null = null;
+  private observed = new Map<Element, string>();
+  private onScreen = new Set<Element>();
+  private visible = new Map<string, number>();
+  private visTimer: number | null = null;
 
   constructor() {
     if (typeof window === 'undefined') return;
+    this.wsFailed = noWsKnown();
     this.feeds.configure(useFeedSettings.getState());
     useFeedSettings.subscribe((cfg, prev) => {
       this.feeds.configure(cfg);
@@ -150,12 +220,19 @@ class StreamClient {
       }
       this.feeds.wake(wasOffline || sleptMs > 15_000);
       // Always pull a fresh REST snapshot immediately on wake/reconnect so prices catch up even before WS resumes.
-      if (wasOffline || sleptMs > 5_000 || !this.streaming) this.poll(true, true);
+      // Requests left over from before the phone slept may never answer: drop them rather than wait them out.
+      if (wasOffline || sleptMs > 5_000 || !this.streaming) {
+        for (const c of this.snapCtls) c.abort();
+        this.poll(true, true, true);
+      }
     };
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') this.hiddenAt = Date.now();
-      else onResume(false);
+      if (document.visibilityState === 'hidden') {
+        this.hiddenAt = Date.now();
+        this.saveCache();
+      } else onResume(false);
     });
+    window.addEventListener('pagehide', () => this.saveCache());
     window.addEventListener('online', () => onResume(true));
     window.addEventListener('pageshow', (e) => {
       if (e.persisted) onResume(true);
@@ -163,6 +240,16 @@ class StreamClient {
     window.setInterval(() => this.poll(), 1_000);
     // Pick the route at startup (server stream or browser feeds), so it's settled before the first subscription.
     window.setTimeout(() => {
+      if (this.wsFailed && this.mode === 'auto' && !this.ws) {
+        // /ws didn't open on this host last time: stream from the browser now and look at /ws again off the startup path.
+        this.updateFeeds();
+        this.backoff = 60_000;
+        this.retryTimer = window.setTimeout(() => {
+          this.retryTimer = null;
+          this.connect();
+        }, NO_WS_PROBE_MS);
+        return;
+      }
       if (!this.ws) this.connect();
       this.updateFeeds();
     }, 0);
@@ -202,7 +289,7 @@ class StreamClient {
     this.closeWs();
     if (this.mode !== 'browser') this.connect();
     this.feeds.wake(true);
-    this.poll(true, true);
+    this.poll(true, true, true);
   }
 
   private get mode() {
@@ -213,14 +300,90 @@ class StreamClient {
     return this.ws?.readyState === WebSocket.OPEN;
   }
 
+  private pollInterval() {
+    return this.feeds.active && this.feeds.live ? POLL_WITH_FEEDS_MS : POLL_MS;
+  }
+
+  // ------------------------------------------------------------------ priority
+
+  /** 0 on screen, then the most urgent tier among the symbol's subscribers. */
+  private rank(symbol: string): number {
+    if (this.visible.has(symbol)) return 0;
+    const t = this.tiers.get(symbol);
+    if (t) for (let i = 0; i < 3; i++) if (t[i] > 0) return i + 1;
+    return 3;
+  }
+
+  /** The symbols, most urgent first (stable within a tier, so list order is kept). */
+  private ranked(symbols: Iterable<string>): string[] {
+    const withRank = [...symbols].map((s) => [this.rank(s), s] as const);
+    withRank.sort((a, b) => a[0] - b[0]);
+    return withRank.map((x) => x[1]);
+  }
+
+  /** Start tracking whether an element showing `symbol` is on screen. */
+  observe(el: Element, symbol: string) {
+    if (typeof IntersectionObserver === 'undefined') return;
+    this.io ??= new IntersectionObserver(
+      (entries) => {
+        let changed = false;
+        for (const e of entries) {
+          const s = this.observed.get(e.target);
+          if (!s) continue;
+          if (e.isIntersecting && !this.onScreen.has(e.target)) {
+            this.onScreen.add(e.target);
+            this.visible.set(s, (this.visible.get(s) ?? 0) + 1);
+            changed = true;
+          } else if (!e.isIntersecting && this.onScreen.has(e.target)) {
+            this.onScreen.delete(e.target);
+            this.dropVisible(s);
+            changed = true;
+          }
+        }
+        if (changed) this.visibilityChanged();
+      },
+      // Rows just past the edge count too: they're a flick away.
+      { rootMargin: '200px 0px' },
+    );
+    this.observed.set(el, symbol);
+    this.io.observe(el);
+  }
+
+  unobserve(el: Element) {
+    this.io?.unobserve(el);
+    const s = this.observed.get(el);
+    this.observed.delete(el);
+    if (s && this.onScreen.delete(el)) {
+      this.dropVisible(s);
+      this.visibilityChanged();
+    }
+  }
+
+  private dropVisible(s: string) {
+    const n = (this.visible.get(s) ?? 1) - 1;
+    if (n > 0) this.visible.set(s, n);
+    else this.visible.delete(s);
+  }
+
+  /** Re-rank the browser feeds' symbols (Finnhub's free plan carries only 50: those on screen get them). */
+  private visibilityChanged() {
+    if (this.visTimer !== null) return;
+    this.visTimer = window.setTimeout(() => {
+      this.visTimer = null;
+      if (this.feeds.active) this.feeds.setSymbols(this.ranked(this.refs.keys()));
+    }, 250);
+  }
+
+  // ------------------------------------------------------------------ browser feeds
+
   /** Browser feeds run in "browser" mode, and in "auto" mode once the server's stream has proven unavailable. */
   private updateFeeds() {
     const mode = this.mode;
     const want = !this.streaming && (mode === 'browser' || (mode === 'auto' && this.wsFailed && !this.everOpened));
     if (want) {
-      if (this.feeds.active) this.feeds.setSymbols([...this.refs.keys()]);
+      if (this.feeds.active) this.feeds.setSymbols(this.ranked(this.refs.keys()));
       else {
-        this.feeds.start([...this.refs.keys()]);
+        this.feeds.start(this.ranked(this.refs.keys()));
         if (!useQuoteStore.getState().transport) useQuoteStore.setState({ transport: 'browser' });
       }
     } else if (this.feeds.active) {
@@ -237,50 +400,167 @@ class StreamClient {
     if (!st.connected || st.transport !== 'browser') useQuoteStore.setState({ connected: true, transport: 'browser' });
   }
 
-  /** REST refresh of every subscribed symbol: the only source while nothing streams, a slower top-up beside feeds. */
-  private poll(force = false, allowWhileStreaming = false) {
-    if (this.polling || document.visibilityState !== 'visible') return;
+  // ------------------------------------------------------------------ REST
+
+  private track(symbols: string[], d: 1 | -1) {
+    for (const s of symbols) {
+      const n = (this.inflight.get(s) ?? 0) + d;
+      if (n > 0) this.inflight.set(s, n);
+      else this.inflight.delete(s);
+    }
+  }
+
+  /** One quote request, retried once: right after a phone wakes, the first request often fails or hangs. */
+  private async fetchBatch(batch: string[], signal: AbortSignal): Promise<Quote[]> {
+    try {
+      return await fetchQuotes(batch, { signal, timeoutMs: QUOTE_TIMEOUT_MS });
+    } catch (e) {
+      if (signal.aborted || (e instanceof ApiError && e.status < 500)) throw e;
+      await new Promise((r) => setTimeout(r, 400));
+      if (signal.aborted) throw e;
+      return fetchQuotes(batch, { signal, timeoutMs: QUOTE_TIMEOUT_MS });
+    }
+  }
+
+  /**
+   * Fetch quotes most urgent first: what's on screen (and single-symbol displays) goes out alone, so it isn't
+   * held up by off-screen rows, then the rest in parallel. `apply` gets each batch as it arrives.
+   */
+  private async fetchRanked(symbols: string[], signal: AbortSignal, apply: (qs: Quote[]) => void): Promise<boolean[]> {
+    let ranked = this.ranked(symbols);
+    const run = (batch: string[]) =>
+      this.fetchBatch(batch, signal).then(
+        (qs) => {
+          if (signal.aborted) return false;
+          apply(qs);
+          return true;
+        },
+        () => false,
+      );
+    const results: boolean[] = [];
+    let lead = 0;
+    while (lead < ranked.length && lead < BATCH && this.rank(ranked[lead]) <= 1) lead++;
+    if (lead > 0 && lead < ranked.length) {
+      results.push(await run(ranked.slice(0, lead)));
+      if (signal.aborted) return results;
+      ranked = ranked.slice(lead);
+    }
+    const batches: Promise<boolean>[] = [];
+    for (let i = 0; i < ranked.length; i += BATCH) batches.push(run(ranked.slice(i, i + BATCH)));
+    results.push(...(await Promise.all(batches)));
+    return results;
+  }
+
+  /**
+   * REST refresh of every subscribed symbol: the only source while nothing streams, a slower top-up beside feeds.
+   * `restart` replaces a refresh still in flight (after the phone slept, it may never answer).
+   */
+  private poll(force = false, allowWhileStreaming = false, restart = false) {
+    if (document.visibilityState !== 'visible') return;
+    if (this.polling && !restart) return;
     if (!allowWhileStreaming && this.streaming) return;
     const feedsLive = this.feeds.active && this.feeds.live;
-    if (!force && Date.now() - this.lastPoll < (feedsLive ? POLL_WITH_FEEDS_MS : POLL_MS) - 250) return;
+    if (!force && Date.now() - this.lastPoll < this.pollInterval() - 250) return;
     const symbols = [...this.refs.keys()];
     if (!symbols.length) return;
+    this.pollCtl?.abort();
+    const ctl = new AbortController();
+    this.pollCtl = ctl;
     this.polling = true;
     this.lastPoll = Date.now();
-    const batches: Promise<boolean>[] = [];
-    for (let i = 0; i < symbols.length; i += 100)
-      batches.push(
-        fetchQuotes(symbols.slice(i, i + 100))
-          .then((qs) => {
-            const before = useQuoteStore.getState().quotes;
-            // Without a feed, regular-session price changes also go to tick listeners so open charts keep moving.
-            const ticks: Tick[] = [];
-            if (!feedsLive && !this.streaming)
-              for (const q of qs) {
-                const prev = before[q.symbol];
-                if (prev && q.price && q.time && q.price !== prev.price && q.time > (prev.time ?? 0))
-                  ticks.push({ s: q.symbol, p: q.price, t: q.time, v: q.volume, mh: 1 });
-              }
-            useQuoteStore.getState().applyQuotes(qs);
-            if (ticks.length) for (const l of this.listeners) l(ticks);
-            return true;
-          })
-          .catch(() => false),
-      );
-    Promise.all(batches)
+    this.track(symbols, 1);
+    this.fetchRanked(symbols, ctl.signal, (qs) => {
+      const before = useQuoteStore.getState().quotes;
+      // Without a feed, regular-session price changes also go to tick listeners so open charts keep moving.
+      const ticks: Tick[] = [];
+      if (!feedsLive && !this.streaming)
+        for (const q of qs) {
+          const prev = before[q.symbol];
+          if (prev && !prev.stale && q.price && q.time && q.price !== prev.price && q.time > (prev.time ?? 0))
+            ticks.push({ s: q.symbol, p: q.price, t: q.time, v: q.volume, mh: 1 });
+        }
+      useQuoteStore.getState().applyQuotes(qs);
+      if (ticks.length) for (const l of this.listeners) l(ticks);
+    })
       .then((ok) => {
-        if (this.streaming) return;
+        if (ctl.signal.aborted || this.streaming) return;
         if (this.feeds.active && this.feeds.live) {
           useQuoteStore.setState({ connected: true, transport: 'browser' });
           return;
         }
         const live = ok.some(Boolean);
         useQuoteStore.setState({ connected: live, transport: live ? 'poll' : null });
+        // Nothing came back (often the network is still waking up): try again in a couple of seconds.
+        if (!live) this.lastPoll = Date.now() - this.pollInterval() + 2_000;
       })
       .finally(() => {
-        this.polling = false;
+        this.track(symbols, -1);
+        if (this.pollCtl === ctl) {
+          this.pollCtl = null;
+          this.polling = false;
+        }
       });
   }
+
+  /** Wait two frames, so rows mounted with these subscriptions have reported whether they're on screen. */
+  private scheduleSnapshot() {
+    if (this.snapScheduled) return;
+    this.snapScheduled = true;
+    let done = false;
+    const run = () => {
+      if (done) return;
+      done = true;
+      this.snapScheduled = false;
+      this.runSnapshot();
+    };
+    requestAnimationFrame(() => requestAnimationFrame(run));
+    window.setTimeout(run, 150);
+  }
+
+  /** One request for everything that subscribed since the last one, instead of one per component. */
+  private runSnapshot() {
+    const want = [...this.pendingSnap].filter((s) => this.refs.has(s) && !this.inflight.has(s));
+    this.pendingSnap.clear();
+    if (!want.length) return;
+    // Nothing polled yet (startup) or a poll is nearly due: refresh everything subscribed in one go.
+    if (!this.streaming && !this.polling && document.visibilityState === 'visible' && Date.now() - this.lastPoll > this.pollInterval() - 1_500) {
+      this.poll(true);
+      return;
+    }
+    const ctl = new AbortController();
+    this.snapCtls.add(ctl);
+    this.track(want, 1);
+    this.fetchRanked(want, ctl.signal, (qs) => useQuoteStore.getState().applyQuotes(qs)).finally(() => {
+      this.snapCtls.delete(ctl);
+      this.track(want, -1);
+    });
+  }
+
+  /** Keep the quotes in use for the next cold start. */
+  private saveCache() {
+    try {
+      const quotes = useQuoteStore.getState().quotes;
+      const subscribed = this.ranked(this.refs.keys());
+      const inUse = new Set(subscribed);
+      const others = Object.keys(quotes)
+        .filter((s) => !inUse.has(s))
+        .sort((a, b) => (quotes[b].time ?? 0) - (quotes[a].time ?? 0));
+      const out: Quote[] = [];
+      for (const s of [...subscribed, ...others]) {
+        const q = quotes[s];
+        if (!q) continue;
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        const { dir, tickAt, stale, ...rest } = q;
+        out.push(rest);
+        if (out.length >= CACHE_MAX) break;
+      }
+      localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), q: out }));
+    } catch {
+      /* storage full or unavailable */
+    }
+  }
+
+  // ------------------------------------------------------------------ server stream
 
   private closeWs() {
     this.clearPongTimer();
@@ -309,9 +589,14 @@ class StreamClient {
     ws.onopen = () => {
       this.backoff = 1000;
       this.everOpened = true;
+      try {
+        localStorage.removeItem(NO_WS_KEY);
+      } catch {
+        /* unavailable */
+      }
       useQuoteStore.setState({ connected: true, transport: 'ws' });
       this.updateFeeds();
-      if (this.refs.size) ws.send(JSON.stringify({ op: 'sub', symbols: [...this.refs.keys()] }));
+      if (this.refs.size) ws.send(JSON.stringify({ op: 'sub', symbols: this.ranked(this.refs.keys()) }));
       this.pendingSub.clear();
       this.pendingUnsub.clear();
     };
@@ -333,10 +618,20 @@ class StreamClient {
       if (this.ws !== ws) return;
       this.clearPongTimer();
       this.ws = null;
-      if (!this.everOpened) this.wsFailed = true;
+      if (!this.everOpened) {
+        this.wsFailed = true;
+        // Remember it (online only: offline, every host fails), so the next start doesn't wait for this again.
+        if (navigator.onLine !== false)
+          try {
+            localStorage.setItem(NO_WS_KEY, String(Date.now()));
+          } catch {
+            /* unavailable */
+          }
+      }
       if (useQuoteStore.getState().transport === 'ws') useQuoteStore.setState({ connected: false, transport: null });
       this.updateFeeds();
-      this.poll(true);
+      // Switch to polling at once, unless a refresh just went out (e.g. the startup snapshot).
+      if (Date.now() - this.lastPoll > 2_000) this.poll(true);
       this.retryTimer = window.setTimeout(() => {
         this.retryTimer = null;
         this.connect();
@@ -353,47 +648,51 @@ class StreamClient {
       this.flushTimer = null;
       if (!this.ws && this.retryTimer === null) this.connect();
       if (this.ws?.readyState !== WebSocket.OPEN) {
-        // onopen sends the full set; until then symbols come from the browser feeds and polling (new ones already
-        // got a snapshot in subscribe()).
+        // onopen sends the full set; until then symbols come from the browser feeds and polling (new ones get a
+        // snapshot from scheduleSnapshot()).
         this.pendingSub.clear();
         this.pendingUnsub.clear();
         this.updateFeeds();
         return;
       }
-      if (this.pendingSub.size) this.ws.send(JSON.stringify({ op: 'sub', symbols: [...this.pendingSub] }));
+      if (this.pendingSub.size) this.ws.send(JSON.stringify({ op: 'sub', symbols: this.ranked(this.pendingSub) }));
       if (this.pendingUnsub.size) this.ws.send(JSON.stringify({ op: 'unsub', symbols: [...this.pendingUnsub] }));
       this.pendingSub.clear();
       this.pendingUnsub.clear();
     }, 25);
   }
 
-  subscribe(symbols: string[]): () => void {
+  subscribe(symbols: string[], priority: SubPriority = 'list'): () => void {
+    const tier = TIER[priority] - 1;
     const fresh: string[] = [];
     for (const s of symbols) {
       const n = this.refs.get(s) ?? 0;
       this.refs.set(s, n + 1);
+      const t = this.tiers.get(s) ?? [0, 0, 0];
+      t[tier]++;
+      this.tiers.set(s, t);
       if (n === 0) {
         fresh.push(s);
         if (this.pendingUnsub.has(s)) this.pendingUnsub.delete(s);
         else this.pendingSub.add(s);
       }
     }
-    // Load snapshots for anything missing or stale (e.g. re-visiting a symbol after a while).
+    // Load snapshots for anything missing or stale (e.g. re-visiting a symbol after a while, or last session's cache).
     const now = Date.now();
     const quotes = useQuoteStore.getState().quotes;
-    const missing = fresh.filter((s) => {
+    for (const s of fresh) {
       const q = quotes[s];
-      return !q || (!this.streaming && q.tickAt !== undefined && now - q.tickAt > 60_000);
-    });
-    if (missing.length) {
-      for (let i = 0; i < missing.length; i += 100)
-        fetchQuotes(missing.slice(i, i + 100))
-          .then((qs) => useQuoteStore.getState().applyQuotes(qs))
-          .catch(() => {});
+      if (!q || q.stale || (!this.streaming && q.tickAt !== undefined && now - q.tickAt > 60_000)) this.pendingSnap.add(s);
     }
-    if (fresh.length) this.scheduleFlush();
+    if (this.pendingSnap.size && typeof window !== 'undefined') this.scheduleSnapshot();
+    if (fresh.length && typeof window !== 'undefined') this.scheduleFlush();
     return () => {
       for (const s of symbols) {
+        const t = this.tiers.get(s);
+        if (t) {
+          t[tier] = Math.max(0, t[tier] - 1);
+          if (!t[0] && !t[1] && !t[2]) this.tiers.delete(s);
+        }
         const n = (this.refs.get(s) ?? 1) - 1;
         if (n <= 0) {
           this.refs.delete(s);
@@ -401,7 +700,7 @@ class StreamClient {
           else this.pendingUnsub.add(s);
         } else this.refs.set(s, n);
       }
-      this.scheduleFlush();
+      if (typeof window !== 'undefined') this.scheduleFlush();
     };
   }
 
@@ -416,16 +715,16 @@ class StreamClient {
 export const stream = new StreamClient();
 
 /** Subscribe to live data for a set of symbols for the lifetime of the component. */
-export function useSubscribe(symbols: (string | undefined)[]) {
+export function useSubscribe(symbols: (string | undefined)[], priority: SubPriority = 'list') {
   const key = symbols.filter(Boolean).join(',');
   useEffect(() => {
     if (!key) return;
-    return stream.subscribe(key.split(','));
-  }, [key]);
+    return stream.subscribe(key.split(','), priority);
+  }, [key, priority]);
 }
 
 export function useQuote(symbol: string | undefined): LiveQuote | undefined {
-  useSubscribe([symbol]);
+  useSubscribe([symbol], 'focus');
   return useQuoteStore((s) => (symbol ? s.quotes[symbol] : undefined));
 }
 
@@ -435,4 +734,24 @@ export function useQuotesMap(symbols: string[]): Record<string, LiveQuote> {
   const quotes = useQuoteStore((s) => s.quotes);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   return useMemo(() => Object.fromEntries(symbols.map((s) => [s, quotes[s]])), [key, quotes]);
+}
+
+type VisibleRef = (el: Element | null) => (() => void) | undefined;
+const visibleRefs = new Map<string, VisibleRef>();
+
+/**
+ * Ref for an element that shows `symbol` (a watchlist row, a quote card): while it is on screen, that symbol's
+ * quotes are requested ahead of everything else. One stable callback per symbol, so it can be used inside maps.
+ */
+export function visibleRef(symbol: string): VisibleRef {
+  let fn = visibleRefs.get(symbol);
+  if (!fn) {
+    fn = (el) => {
+      if (!el) return undefined;
+      stream.observe(el, symbol);
+      return () => stream.unobserve(el);
+    };
+    visibleRefs.set(symbol, fn);
+  }
+  return fn;
 }

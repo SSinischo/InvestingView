@@ -179,6 +179,11 @@ option {
 
 .tabular {
   font-variant-numeric: tabular-nums;
+  transition: opacity 0.2s;
+}
+/* Last session's cached quote, shown while the fresh one loads. */
+[data-stale] .tabular {
+  opacity: 0.5;
 }
 
 .no-scrollbar {

@@ -205,7 +205,7 @@ function loadLast(): Map<string, LastRec> {
 export function AlertEngine() {
   const alerts = useAlerts((s) => s.alerts);
   const active = alerts.filter((a) => a.active);
-  useSubscribe([...new Set(active.map((a) => a.symbol))]);
+  useSubscribe([...new Set(active.map((a) => a.symbol))], 'background');
   const last = useRef<Map<string, LastRec>>(loadLast());
 
   useEffect(() => {
@@ -242,7 +242,8 @@ export function AlertEngine() {
           continue;
         }
         const q = state.quotes[a.symbol];
-        if (!q?.price) continue;
+        // Last session's cached price isn't a market move: wait for a fresh one.
+        if (!q?.price || q.stale) continue;
         const px =
           ext && q.marketState === 'PRE' && q.preMarketPrice
             ? q.preMarketPrice

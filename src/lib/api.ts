@@ -19,6 +19,17 @@ export class ApiError extends Error {
   }
 }
 
+/** Aborts when either does (AbortSignal.any is missing before Safari 17.4, which would drop the timeout). */
+function anySignal(a: AbortSignal, b: AbortSignal): AbortSignal {
+  if ('any' in AbortSignal) return AbortSignal.any([a, b]);
+  const ctl = new AbortController();
+  const abort = () => ctl.abort();
+  if (a.aborted || b.aborted) abort();
+  a.addEventListener('abort', abort, { once: true });
+  b.addEventListener('abort', abort, { once: true });
+  return ctl.signal;
+}
+
 export async function api<T>(path: string, init: RequestInit & { json?: unknown; timeoutMs?: number } = {}): Promise<T> {
   const token = localStorage.getItem(TOKEN_KEY);
   const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
@@ -30,10 +41,7 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown;
   }
   // Prevent hung mobile network requests from stalling polling/sync indefinitely.
   const timeoutSignal = timeoutMs > 0 && typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(timeoutMs) : undefined;
-  const signal =
-    rest.signal && timeoutSignal && 'any' in AbortSignal
-      ? AbortSignal.any([rest.signal, timeoutSignal])
-      : rest.signal ?? timeoutSignal;
+  const signal = rest.signal && timeoutSignal ? anySignal(rest.signal, timeoutSignal) : (rest.signal ?? timeoutSignal);
   const res = await fetch(`/api${path}`, { ...rest, headers, signal });
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
@@ -53,8 +61,8 @@ const q = (params: Record<string, string | number | boolean | undefined>) => {
   return s.toString();
 };
 
-export const fetchQuotes = (symbols: string[]) =>
-  symbols.length ? api<Quote[]>(`/quote?${q({ symbols: symbols.join(',') })}`) : Promise.resolve([]);
+export const fetchQuotes = (symbols: string[], init: { signal?: AbortSignal; timeoutMs?: number } = {}) =>
+  symbols.length ? api<Quote[]>(`/quote?${q({ symbols: symbols.join(',') })}`, init) : Promise.resolve([]);
 
 export const fetchHistory = (p: { symbol: string; interval: string; period1?: number; period2?: number; prepost?: boolean }) =>
   api<HistoryResponse>(`/history?${q(p)}`);

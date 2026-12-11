@@ -7,7 +7,7 @@ import { useAuth } from '../store/sync';
 import { useAlerts } from '../store/alerts';
 import { equityOf, usePaper } from '../store/paper';
 import { useNotes } from '../store/notes';
-import { useQuotesMap } from '../lib/stream';
+import { useQuotesMap, useSubscribe } from '../lib/stream';
 import { getRecent } from '../components/SymbolSearch';
 import { SymbolLogo } from '../components/SymbolLogo';
 import { changeClass, displaySymbol, fmtPct, fmtPrice, timeAgo } from '../lib/format';
@@ -47,7 +47,7 @@ function PaperSummary() {
   const cash = usePaper((s) => s.cash);
   const start = usePaper((s) => s.startingCash);
   const syms = useMemo(() => Object.keys(positions), [positions]);
-  useQuotesMap(syms); // keep position prices live so equity updates
+  useSubscribe(syms, 'background'); // keep position prices live so equity updates
   const equity = equityOf({ cash, positions });
   const pnl = equity - start;
   return (

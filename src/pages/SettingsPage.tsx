@@ -152,13 +152,16 @@ const SHORTCUTS: [string, string][] = [
   ['?', 'Show shortcuts on Supercharts'],
 ];
 
+/** Device-local state, not user data: the token, the cached quotes and whether this host has /ws. */
+const NOT_BACKED_UP = new Set(['sv-token', 'sv-quotes', 'sv-no-ws']);
+
 export default function SettingsPage() {
   const s = useSettings();
   const exportAll = () => {
     const data: Record<string, unknown> = {};
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i)!;
-      if (!k.startsWith('sv-') || k === 'sv-token') continue;
+      if (!k.startsWith('sv-') || NOT_BACKED_UP.has(k)) continue;
       if (k === 'sv-feeds') {
         // Strip device-local API keys from backup exports.
         try {
@@ -186,7 +189,7 @@ export default function SettingsPage() {
       }
       if (!(await confirmDialog('Replace all local StonksView data with this backup?'))) return;
       for (const [k, v] of Object.entries(data)) {
-        if (k.startsWith('sv-') && k !== 'sv-token' && typeof v === 'string') localStorage.setItem(k, v);
+        if (k.startsWith('sv-') && !NOT_BACKED_UP.has(k) && typeof v === 'string') localStorage.setItem(k, v);
       }
       location.reload();
     });

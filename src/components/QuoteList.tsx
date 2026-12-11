@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuote } from '../lib/stream';
+import { useQuote, visibleRef } from '../lib/stream';
 import { changeClass, displaySymbol, fmtCompact, fmtPct, fmtPrice } from '../lib/format';
 import { SymbolLogo } from './SymbolLogo';
 import { Sparkline } from './Sparkline';
@@ -32,7 +32,7 @@ const QuoteRow = memo(function QuoteRow({ symbol, name, showVolume, showCap, spa
       ? [label, ticker]
       : [ticker, q?.shortName ?? q?.name ?? ''];
   return (
-    <button className="flex w-full items-center gap-3 border-b border-line px-3 py-2 text-left last:border-0 hover:bg-hover" onClick={() => nav(`/symbol/${encodeURIComponent(symbol)}`)}>
+    <button ref={visibleRef(symbol)} data-stale={q?.stale} className="flex w-full items-center gap-3 border-b border-line px-3 py-2 text-left last:border-0 hover:bg-hover" onClick={() => nav(`/symbol/${encodeURIComponent(symbol)}`)}>
       <SymbolLogo symbol={symbol} size={26} />
       <div className="min-w-0 flex-1">
         <div className="truncate text-[13px] font-semibold">{title}</div>

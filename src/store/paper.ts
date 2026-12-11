@@ -77,9 +77,10 @@ interface PaperState {
   _fill: (orderId: string, price: number) => void;
 }
 
-const livePrice = (symbol: string, side?: Side) => {
+/** `fresh`: only a price from this session, not last session's cached one (for fills). */
+const livePrice = (symbol: string, side?: Side, fresh = false) => {
   const q = useQuoteStore.getState().quotes[symbol];
-  if (!q) return undefined;
+  if (!q || (fresh && q.stale)) return undefined;
   // Option spreads are wide, so their bid/ask is used unless it is far from the last trade.
   const tol = isOptionSymbol(symbol) ? 0.5 : 0.02;
   if (q.price > 0) {
@@ -156,12 +157,14 @@ export const usePaper = create<PaperState>()(
         }
         set((st) => ({ orders: [order, ...st.orders].slice(0, 5000), updatedAt: Date.now() }));
         if (order.status === 'open' && o.type === 'market') {
-          const px = livePrice(o.symbol, o.side);
+          const px = livePrice(o.symbol, o.side, true);
           if (px) get()._fill(order.id, px);
-          else
+          else {
+            const reason = useQuoteStore.getState().quotes[o.symbol]?.stale ? 'Price still loading, try again in a moment' : 'No price available';
             set((st) => ({
-              orders: st.orders.map((x) => (x.id === order.id ? { ...x, status: 'rejected', reason: 'No price available' } : x)),
+              orders: st.orders.map((x) => (x.id === order.id ? { ...x, status: 'rejected', reason } : x)),
             }));
+          }
         }
         return get().orders.find((x) => x.id === order.id)!;
       },
@@ -306,7 +309,7 @@ export function PaperEngine() {
     }
     return [...syms].join(',');
   });
-  useSubscribe(symbols ? symbols.split(',') : []);
+  useSubscribe(symbols ? symbols.split(',') : [], 'background');
   useEffect(() => {
     // Record account equity periodically while positions are open.
     const id = setInterval(() => {
@@ -339,8 +342,8 @@ export function PaperEngine() {
       for (const p of Object.values(s.positions)) {
         const o = parseOcc(p.symbol);
         if (!o || expiryTime(o.expiry) > nowSec) continue;
-        const uq = quotes[o.underlying];
-        const cq = quotes[p.symbol];
+        const uq = quotes[o.underlying]?.stale ? undefined : quotes[o.underlying];
+        const cq = quotes[p.symbol]?.stale ? undefined : quotes[p.symbol];
         if (!uq && !cq) {
           // Wait until quotes load instead of settling ITM options at $0 on startup.
           needQuotes.push(o.underlying, p.symbol);
@@ -374,7 +377,7 @@ export function PaperEngine() {
       for (const o of paper.orders) {
         if (o.status !== 'open' || o.type === 'market') continue;
         const q = state.quotes[o.symbol];
-        if (!q?.price) continue;
+        if (!q?.price || q.stale) continue;
         const p = q.price;
         if (o.type === 'limit') {
           if ((o.side === 'buy' && p <= o.limitPrice!) || (o.side === 'sell' && p >= o.limitPrice!)) paper._fill(o.id, o.side === 'buy' ? Math.min(p, o.limitPrice!) : Math.max(p, o.limitPrice!));

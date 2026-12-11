@@ -1,7 +1,7 @@
 import { memo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, EyeOff, LineChart, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
-import { useQuote } from '../lib/stream';
+import { useQuote, visibleRef } from '../lib/stream';
 import { changeClass, displaySymbol, fmtPct, fmtPrice } from '../lib/format';
 import { symbolName } from '../lib/symbols';
 import { Sparkline } from './Sparkline';
@@ -146,6 +146,8 @@ const MarketCard = memo(function MarketCard({
   };
   return (
     <button
+      ref={visibleRef(symbol)}
+      data-stale={q?.stale}
       onClick={(e) => {
         if (press.current?.fired) {
           e.preventDefault();

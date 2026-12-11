@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Columns3, Download, GripVertical, ListPlus, Loader2, Plus, Save, Search, Trash2, X, Zap } from 'lucide-react';
 import type { Quote, ScreenerFilter } from '../../shared/types';
 import { fetchPredefined, runScreener } from '../lib/api';
-import { useQuoteStore, useSubscribe } from '../lib/stream';
+import { useQuoteStore, useSubscribe, visibleRef } from '../lib/stream';
 import { changeClass, displaySymbol, downloadFile, fmtCompact, fmtNum, fmtPct, fmtPrice, isNum } from '../lib/format';
 import { SymbolLogo } from '../components/SymbolLogo';
 import { Menu, Popover, Tabs, promptText, toast, useMenu } from '../components/ui';
@@ -454,7 +454,7 @@ export default function ScreenerPage() {
             {display.map((q) => {
               const second = (sort.col === 'price' || sort.col === 'chg' ? undefined : COLS[sort.col]) ?? COLS.vol;
               return (
-                <button key={q.symbol} className="flex w-full items-center gap-2.5 border-b border-line px-3 py-2 text-left active:bg-hover" onClick={() => nav(`/symbol/${encodeURIComponent(q.symbol)}`)}>
+                <button key={q.symbol} ref={visibleRef(q.symbol)} className="flex w-full items-center gap-2.5 border-b border-line px-3 py-2 text-left active:bg-hover" onClick={() => nav(`/symbol/${encodeURIComponent(q.symbol)}`)}>
                   <SymbolLogo symbol={q.symbol} size={28} />
                   <div className="min-w-0 flex-1">
                     <div className="text-[14px] font-semibold leading-tight">{displaySymbol(q.symbol)}</div>
@@ -522,7 +522,7 @@ export default function ScreenerPage() {
             </thead>
             <tbody>
               {display.map((q) => (
-                <tr key={q.symbol} className="cursor-pointer border-b border-line hover:bg-hover" onClick={() => nav(`/symbol/${encodeURIComponent(q.symbol)}`)}>
+                <tr key={q.symbol} ref={visibleRef(q.symbol)} className="cursor-pointer border-b border-line hover:bg-hover" onClick={() => nav(`/symbol/${encodeURIComponent(q.symbol)}`)}>
                   <td className="px-3 py-1.5">
                     <div className="flex items-center gap-2.5">
                       <SymbolLogo symbol={q.symbol} size={24} />

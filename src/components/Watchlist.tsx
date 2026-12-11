@@ -32,7 +32,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { useQuoteStore, useSubscribe, type LiveQuote } from '../lib/stream';
+import { useQuoteStore, useSubscribe, visibleRef, type LiveQuote } from '../lib/stream';
 import { changeClass, displaySymbol, downloadFile, fmtCompact, fmtPct, fmtPrice, fmtChange } from '../lib/format';
 import { FLAG_COLORS, MATCH_HEADER, PIN_HEADER, isSection, sectionName, useActiveList, useWatchlists, exportListText } from '../store/watchlists';
 import { useDynamicRefresh } from '../lib/dynamicLists';
@@ -942,6 +942,8 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
   const label = symbolLines(v.names, displaySymbol(p.symbol), symbolName(p.symbol) ?? q?.shortName ?? q?.name);
 
   const common = {
+    ref: visibleRef(p.symbol),
+    'data-stale': q?.stale,
     'data-wl-index': p.index,
     draggable: !p.page && !p.editing && !!p.onDragStart,
     onDragStart: (e: React.DragEvent) => {
