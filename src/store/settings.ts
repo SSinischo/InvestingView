@@ -27,6 +27,28 @@ export const WL_COLUMN_IDS = [
 ] as const;
 export type WlColumnId = (typeof WL_COLUMN_IDS)[number];
 
+/** Sections of a symbol's summary page that the user can reorder and switch off. */
+export const SUMMARY_SECTION_IDS = [
+  'trade',
+  'earnings',
+  'performance',
+  'notes',
+  'technicals',
+  'keyStats',
+  'analysts',
+  'about',
+  'related',
+  'news',
+] as const;
+export type SummarySectionId = (typeof SUMMARY_SECTION_IDS)[number];
+
+/** Saved order, dropping unknown ids and appending sections added since it was saved. */
+export function cleanSummaryOrder(order: unknown): SummarySectionId[] {
+  const known = new Set<string>(SUMMARY_SECTION_IDS);
+  const kept = (Array.isArray(order) ? order : []).filter((x, i, a): x is SummarySectionId => known.has(x) && a.indexOf(x) === i);
+  return [...kept, ...SUMMARY_SECTION_IDS.filter((x) => !kept.includes(x))];
+}
+
 export type SparkSize = 'sm' | 'md' | 'lg' | 'xl';
 
 /** Where pre/post-market moves appear: hidden, under the price (or symbol), or in their own column. */
@@ -73,6 +95,10 @@ export interface SettingsState {
   /** List rows: change as a filled pill or as colored text. */
   wlBadgeStyle: 'badge' | 'text';
   watchlistDisplay: 'change' | 'percent' | 'marketCap';
+  /** Summary page sections, in display order. */
+  summaryOrder: SummarySectionId[];
+  /** Summary page sections the user switched off. */
+  summaryHidden: SummarySectionId[];
   magnet: 'off' | 'weak' | 'strong';
   showGrid: boolean;
   showWatermark: boolean;
@@ -125,6 +151,8 @@ export const useSettings = create<SettingsState>()(
       extendedHours: true,
       ...WATCHLIST_DISPLAY_DEFAULTS,
       wlColumns: [...WATCHLIST_DISPLAY_DEFAULTS.wlColumns],
+      summaryOrder: [...SUMMARY_SECTION_IDS],
+      summaryHidden: [],
       magnet: 'off',
       showGrid: true,
       showWatermark: true,

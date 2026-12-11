@@ -83,7 +83,9 @@ export function normQuote(q: any): Quote {
     postMarketChange: num(q.postMarketChange),
     postMarketChangePercent: num(q.postMarketChangePercent),
     time: ms(q.regularMarketTime),
-    earningsTimestamp: ms(q.earningsTimestamp),
+    // Yahoo's earningsTimestamp is the latest report, which is already in the past once a company has
+    // reported; earningsTimestampStart/End hold the next (often estimated) date. Prefer the upcoming one.
+    ...nextEarnings(q),
     analystRating: q.averageAnalystRating,
     timezone: q.exchangeTimezoneName,
     timezoneShort: q.exchangeTimezoneShortName,
@@ -398,6 +400,16 @@ export async function getSpark(
     ),
   );
   return Object.assign({}, ...parts);
+}
+
+function nextEarnings(q: any): { earningsTimestamp?: number; earningsTimestampEnd?: number; earningsEstimate?: boolean } {
+  const last = num(q.earningsTimestamp);
+  const start = num(q.earningsTimestampStart);
+  if (start !== undefined && (last === undefined || start >= last)) {
+    const end = num(q.earningsTimestampEnd);
+    return { earningsTimestamp: ms(start), earningsTimestampEnd: end !== undefined && end > start ? ms(end) : undefined, earningsEstimate: q.isEarningsDateEstimate === true };
+  }
+  return { earningsTimestamp: ms(last) };
 }
 
 // ---------------------------------------------------------------- summary / fundamentals

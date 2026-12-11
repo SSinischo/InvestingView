@@ -48,7 +48,12 @@ export interface Quote {
   postMarketChange?: number;
   postMarketChangePercent?: number;
   time?: number; // ms
-  earningsTimestamp?: number; // ms
+  /** Next earnings date when Yahoo has one (else the latest report), ms. */
+  earningsTimestamp?: number;
+  /** End of the window when the next date is only known as a range, ms. */
+  earningsTimestampEnd?: number;
+  /** The next earnings date is Yahoo's estimate, not confirmed by the company. */
+  earningsEstimate?: boolean;
   analystRating?: string;
   timezone?: string;
   timezoneShort?: string;

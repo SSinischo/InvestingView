@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Bell, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FlaskConical, Maximize2, MoreHorizontal, Plus, Settings, Share2, ShoppingCart, Star } from 'lucide-react';
+import { ArrowLeft, Bell, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FlaskConical, LayoutList, Maximize2, MoreHorizontal, Plus, Settings, Share2, ShoppingCart, Star } from 'lucide-react';
 import { useQuote, useQuoteStore } from '../lib/stream';
 import { useAsync, useIsMobile } from '../hooks/common';
 import { fetchRecommendations, fetchSpark, fetchSummary } from '../lib/api';
@@ -15,7 +15,7 @@ import { openIndicatorPicker } from '../components/chart/IndicatorDialogs';
 import { openSymbolSearch, pushRecent } from '../components/SymbolSearch';
 import { CHART_TYPES, useCharts, type ChartState } from '../store/charts';
 import { isSection, useActiveList, useWatchlists } from '../store/watchlists';
-import { useSettings } from '../store/settings';
+import { useSettings, type SummarySectionId } from '../store/settings';
 import type { DrawingType } from '../store/drawings';
 import { INTERVAL_GROUPS, intervalLongLabel, parseInterval } from '../lib/intervals';
 import { Menu, Popover, Tabs, promptText, toast, useMenu } from '../components/ui';
@@ -30,6 +30,7 @@ import { OptionChainView } from '../components/options/OptionChain';
 import { ContractOverview } from '../components/options/ContractOverview';
 import { daysTo, fmtExpiryLong, fmtStrike, parseOcc } from '../../shared/options';
 import { useOptions } from '../store/options';
+import { fmtEarnings, nextEarnings, NextEarningsLine, openSummaryCustomizer, SummaryCustomizer, UpcomingEarnings, useSummarySections } from '../components/symbol/SummaryLayout';
 
 const COMPARE_COLORS = ['#ff9800', '#9c27b0', '#00bcd4', '#e91e63', '#4caf50', '#795548', '#3f51b5'];
 
@@ -70,6 +71,9 @@ export default function SymbolPage() {
   const ivMenu = useMenu();
   const typeMenu = useMenu();
   const moreMenu = useMenu();
+  const sections = useSummarySections();
+  // Buy/Sell sits under the chart (on every tab) when it leads the list; otherwise it goes in the overview at its place.
+  const tradeOnTop = sections[0] === 'trade';
 
   useEffect(() => {
     setTab('overview');
@@ -187,6 +191,7 @@ export default function SymbolPage() {
             items={[
               { label: 'Open in Supercharts', icon: <Maximize2 size={15} />, onClick: () => nav(`/chart/${encodeURIComponent(symbol)}`) },
               { label: 'Paper trade', icon: <ShoppingCart size={15} />, onClick: () => openOrderTicket({ symbol }) },
+              { label: 'Customize summary', icon: <LayoutList size={15} />, onClick: openSummaryCustomizer },
               {
                 label: 'Share',
                 icon: <Share2 size={15} />,
@@ -245,6 +250,7 @@ export default function SymbolPage() {
                       <span className="text-xs text-muted">{ext.label}</span>
                     </div>
                   )}
+                  {isEquity && <NextEarningsLine q={q} sum={sum} loading={summary.loading} />}
                 </>
               ) : (
                 <div className="h-16 animate-pulse rounded bg-panel2" />
@@ -390,20 +396,13 @@ export default function SymbolPage() {
               <ChartSettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} chart={chart} onChange={(p) => updateDetail(p)} />
             </div>
 
-            <div className="flex gap-2 px-3 pb-2 md:hidden">
-              <button className="h-10 flex-1 rounded-lg bg-accent font-semibold text-white" onClick={() => openOrderTicket({ symbol, side: 'buy' })}>
-                Buy
-              </button>
-              <button className="h-10 flex-1 rounded-lg bg-down font-semibold text-white" onClick={() => openOrderTicket({ symbol, side: 'sell' })}>
-                Sell
-              </button>
-            </div>
+            {tradeOnTop && <TradeButtons symbol={symbol} className="px-3 pb-2" />}
 
             <div className="sticky z-10 bg-panel" style={{ top: 'calc(var(--safe-top) + 49px)' }}>
               <Tabs tabs={tabs} value={tab} onChange={setTab} className="px-1 md:px-0" />
             </div>
             <div className="px-3 py-4 md:px-0">
-              {tab === 'overview' && (occ ? <ContractOverview symbol={symbol} /> : <Overview symbol={symbol} sum={sum} onTab={setTab} />)}
+              {tab === 'overview' && (occ ? <ContractOverview symbol={symbol} /> : <Overview symbol={symbol} sum={sum} sections={tradeOnTop ? sections.slice(1) : sections} onTab={setTab} />)}
               {tab === 'technicals' && <TechnicalsTab symbol={symbol} />}
               {tab === 'news' && <NewsList symbols={[occ?.underlying ?? symbol]} count={50} />}
               {tab === 'financials' && <FinancialsTab symbol={symbol} />}
@@ -430,11 +429,25 @@ export default function SymbolPage() {
             </div>
           </div>
           <aside className="hidden py-4 lg:block">
-            <KeyStats symbol={symbol} sum={sum} />
-            <Related symbol={symbol} />
+            {sections.includes('keyStats') && <KeyStats symbol={symbol} sum={sum} />}
+            {sections.includes('related') && <Related symbol={symbol} />}
           </aside>
         </div>
       </div>
+      <SummaryCustomizer />
+    </div>
+  );
+}
+
+function TradeButtons({ symbol, className = '' }: { symbol: string; className?: string }) {
+  return (
+    <div className={`flex gap-2 md:hidden ${className}`}>
+      <button className="h-10 flex-1 rounded-lg bg-accent font-semibold text-white" onClick={() => openOrderTicket({ symbol, side: 'buy' })}>
+        Buy
+      </button>
+      <button className="h-10 flex-1 rounded-lg bg-down font-semibold text-white" onClick={() => openOrderTicket({ symbol, side: 'sell' })}>
+        Sell
+      </button>
     </div>
   );
 }
@@ -497,7 +510,7 @@ function KeyStats({ symbol, sum, tiles }: { symbol: string; sum: any; tiles?: bo
   const ce = sum?.calendarEvents ?? {};
   if (!q) return null;
   const h = q.priceHint;
-  const earn = (ce.earnings?.earningsDate ?? []).map((d: unknown) => v(d)).filter(isNum) as number[];
+  const earn = nextEarnings(q, sum);
   const pct = (x: unknown, d = 2) => (isNum(v(x)) ? fmtPct(v(x)! * 100, d, false) : '—');
   const rows: [string, string | undefined][] = [
     ['Previous close', fmtPrice(q.prevClose, h)],
@@ -516,7 +529,7 @@ function KeyStats({ symbol, sum, tiles }: { symbol: string; sum: any; tiles?: bo
       ['EPS (TTM)', fmtNum(q.eps)],
       ['PEG ratio', fmtNum(v(ks.pegRatio))],
       ['Price/book', fmtNum(q.priceToBook)],
-      ['Earnings date', earn.length ? earn.map((d) => fmtDate(d * 1000)).join(' – ') : q.earningsTimestamp ? fmtDate(q.earningsTimestamp) : '—'],
+      ['Next earnings', earn ? `${fmtEarnings(earn, q.timezone)}${earn.estimate ? ' (est.)' : ''}` : 'Not announced'],
       ['Forward dividend & yield', isNum(q.dividendRate) ? `${fmtNum(q.dividendRate)} (${fmtPct(q.dividendYield, 2, false)})` : '—'],
       ['Ex-dividend date', v(ce.exDividendDate ?? sd.exDividendDate) ? fmtDate(v(ce.exDividendDate ?? sd.exDividendDate)! * 1000) : '—'],
       ['1y target est.', fmtPrice(v(fd.targetMeanPrice))],
@@ -625,82 +638,99 @@ function Performance({ symbol }: { symbol: string }) {
   );
 }
 
-function Overview({ symbol, sum, onTab }: { symbol: string; sum: any; onTab: (t: TabId) => void }) {
+function Overview({ symbol, sum, sections, onTab }: { symbol: string; sum: any; sections: SummarySectionId[]; onTab: (t: TabId) => void }) {
   const q = useQuote(symbol);
   const prof = sum?.assetProfile ?? sum?.summaryProfile;
   const fd = sum?.financialData;
-  const ce = sum?.calendarEvents?.earnings;
   const trend = sum?.recommendationTrend?.trend?.[0];
   const [more, setMore] = useState(false);
   const desc: string | undefined = prof?.longBusinessSummary ?? prof?.description;
-  const earnDate = v(ce?.earningsDate?.[0]);
+  const render = (id: SummarySectionId) => {
+    switch (id) {
+      case 'trade':
+        return <TradeButtons symbol={symbol} className="mb-6" />;
+      case 'performance':
+        return <Performance symbol={symbol} />;
+      case 'notes':
+        return <NotesCard symbol={symbol} />;
+      case 'technicals':
+        return (
+          <Section title="Technicals">
+            <TechnicalsSummaryCard symbol={symbol} onDetails={() => onTab('technicals')} />
+          </Section>
+        );
+      case 'keyStats':
+        return (
+          <div className="lg:hidden">
+            <KeyStats symbol={symbol} sum={sum} tiles />
+          </div>
+        );
+      case 'earnings':
+        return q?.type === 'EQUITY' ? (
+          <Section title="Upcoming earnings">
+            <UpcomingEarnings q={q} sum={sum} />
+          </Section>
+        ) : null;
+      case 'analysts':
+        return trend && fd ? (
+          <Section
+            title="Analyst consensus"
+            right={
+              <button className="text-sm text-accent" onClick={() => onTab('analysis')}>
+                Details →
+              </button>
+            }
+          >
+            <ConsensusBar trend={trend} label={s(fd.recommendationKey)} target={v(fd.targetMeanPrice)} price={q?.price} />
+          </Section>
+        ) : null;
+      case 'about':
+        return desc ? (
+          <Section title={`About ${q?.shortName ?? displaySymbol(symbol)}`}>
+            <p className={`text-sm leading-6 text-fg/90 ${more ? '' : 'line-clamp-4'}`}>{desc}</p>
+            <div className="mt-1 flex flex-wrap gap-x-4 text-sm">
+              <button className="text-accent" onClick={() => setMore((m) => !m)}>
+                {more ? 'Show less' : 'Show more'}
+              </button>
+              {prof?.sector && (
+                <span className="text-muted">
+                  {prof.sector} · {prof.industry}
+                </span>
+              )}
+            </div>
+          </Section>
+        ) : null;
+      case 'related':
+        return (
+          <div className="lg:hidden">
+            <Related symbol={symbol} />
+          </div>
+        );
+      case 'news':
+        return (
+          <Section
+            title="Recent news"
+            right={
+              <button className="text-sm text-accent" onClick={() => onTab('news')}>
+                More →
+              </button>
+            }
+          >
+            <NewsList symbols={[symbol]} count={8} compact />
+          </Section>
+        );
+    }
+  };
   return (
     <div>
-      <Performance symbol={symbol} />
-      <NotesCard symbol={symbol} />
-      <Section title="Technicals">
-        <TechnicalsSummaryCard symbol={symbol} onDetails={() => onTab('technicals')} />
-      </Section>
-      <div className="lg:hidden">
-        <KeyStats symbol={symbol} sum={sum} tiles />
+      {sections.map((id) => (
+        <Fragment key={id}>{render(id)}</Fragment>
+      ))}
+      <div className="flex justify-center pb-2">
+        <button className="flex items-center gap-1.5 text-sm text-muted hover:text-fg" onClick={openSummaryCustomizer}>
+          <LayoutList size={15} /> Customize sections
+        </button>
       </div>
-      {isNum(earnDate) && (
-        <Section title="Upcoming earnings">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {[
-              ['Date', fmtDate(earnDate * 1000)],
-              ['EPS estimate', fmtNum(v(ce.earningsAverage))],
-              ['EPS range', `${fmtNum(v(ce.earningsLow))} – ${fmtNum(v(ce.earningsHigh))}`],
-              ['Revenue est.', fmtCompact(v(ce.revenueAverage))],
-            ].map(([k, val]) => (
-              <div key={k} className="rounded-lg bg-panel2 p-3">
-                <div className="text-[11px] text-muted">{k}</div>
-                <div className="tabular font-semibold">{val}</div>
-              </div>
-            ))}
-          </div>
-        </Section>
-      )}
-      {trend && fd && (
-        <Section
-          title="Analyst consensus"
-          right={
-            <button className="text-sm text-accent" onClick={() => onTab('analysis')}>
-              Details →
-            </button>
-          }
-        >
-          <ConsensusBar trend={trend} label={s(fd.recommendationKey)} target={v(fd.targetMeanPrice)} price={q?.price} />
-        </Section>
-      )}
-      {desc && (
-        <Section title={`About ${q?.shortName ?? displaySymbol(symbol)}`}>
-          <p className={`text-sm leading-6 text-fg/90 ${more ? '' : 'line-clamp-4'}`}>{desc}</p>
-          <div className="mt-1 flex flex-wrap gap-x-4 text-sm">
-            <button className="text-accent" onClick={() => setMore((m) => !m)}>
-              {more ? 'Show less' : 'Show more'}
-            </button>
-            {prof?.sector && (
-              <span className="text-muted">
-                {prof.sector} · {prof.industry}
-              </span>
-            )}
-          </div>
-        </Section>
-      )}
-      <div className="lg:hidden">
-        <Related symbol={symbol} />
-      </div>
-      <Section
-        title="Recent news"
-        right={
-          <button className="text-sm text-accent" onClick={() => onTab('news')}>
-            More →
-          </button>
-        }
-      >
-        <NewsList symbols={[symbol]} count={8} compact />
-      </Section>
     </div>
   );
 }
