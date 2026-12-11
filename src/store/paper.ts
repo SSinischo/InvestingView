@@ -5,6 +5,7 @@ import { uid } from '../lib/format';
 import { useQuoteStore, useSubscribe } from '../lib/stream';
 import { useToasts } from '../components/ui';
 import { CONTRACT_SIZE, expiryTime, intrinsic, isOptionSymbol, parseOcc } from '../../shared/options';
+import { applyFill, type Basket, type BasketItem, type Leg } from '../lib/baskets';
 
 /** Shares per unit: option contracts cover 100 shares, everything else trades one-for-one. */
 export const contractMultiplier = (symbol: string) => (isOptionSymbol(symbol) ? CONTRACT_SIZE : 1);
@@ -29,6 +30,16 @@ export interface Order {
   filledAt?: number;
   fillPrice?: number;
   reason?: string;
+  /** Id of the basket this order was part of. */
+  basket?: string;
+}
+
+export interface BasketTradeResult {
+  filled: number;
+  rejected: { symbol: string; reason: string }[];
+  /** Cash spent on buys and received from sells. */
+  spent: number;
+  received: number;
 }
 
 export interface Position {
@@ -48,6 +59,7 @@ interface PaperState {
   orders: Order[];
   realized: number;
   equityHistory: { t: number; v: number }[];
+  baskets: Basket[];
   updatedAt: number;
   snapshot: () => void;
   placeOrder: (o: Omit<Order, 'id' | 'status' | 'createdAt'>) => Order;
@@ -56,6 +68,11 @@ interface PaperState {
   closePosition: (symbol: string) => void;
   reset: (cash?: number) => void;
   setConfig: (patch: Partial<Pick<PaperState, 'commission' | 'leverage'>>) => void;
+  /** Create (no id) or update a basket's name and target weights. Returns its id. */
+  saveBasket: (b: { id?: string; name: string; items: BasketItem[] }) => string;
+  deleteBasket: (id: string) => void;
+  /** Place a basket's planned orders at market and track the fills as the basket's holdings. */
+  tradeBasket: (id: string, legs: Leg[]) => BasketTradeResult;
   _fill: (orderId: string, price: number) => void;
 }
 
@@ -75,6 +92,12 @@ export function equityOf(s: Pick<PaperState, 'cash' | 'positions'>) {
   return eq;
 }
 
+/** Room for new exposure: equity × leverage minus what's already deployed. */
+export function buyingPower(s: Pick<PaperState, 'cash' | 'positions' | 'leverage'>) {
+  const gross = Object.values(s.positions).reduce((a, p) => a + Math.abs(p.qty) * contractMultiplier(p.symbol) * (livePrice(p.symbol) ?? p.avgPrice), 0);
+  return Math.max(0, equityOf(s) * s.leverage - gross);
+}
+
 export const usePaper = create<PaperState>()(
   persist(
     (set, get) => ({
@@ -86,6 +109,7 @@ export const usePaper = create<PaperState>()(
       orders: [],
       realized: 0,
       equityHistory: [],
+      baskets: [],
       updatedAt: 0,
       snapshot: () => {
         const s = get();
@@ -142,9 +166,49 @@ export const usePaper = create<PaperState>()(
           orders: [],
           realized: 0,
           equityHistory: [{ t: Date.now(), v: cash ?? s.startingCash }],
+          // Baskets stay defined but hold nothing in a fresh account.
+          baskets: s.baskets.map((b) => ({ ...b, holdings: {}, realized: 0 })),
           updatedAt: Date.now(),
         })),
       setConfig: (patch) => set({ ...patch, updatedAt: Date.now() }),
+      saveBasket: ({ id, name, items }) => {
+        const bid = id ?? uid();
+        set((s) => ({
+          baskets: id
+            ? s.baskets.map((b) => (b.id === id ? { ...b, name, items } : b))
+            : [...s.baskets, { id: bid, name, items, holdings: {}, realized: 0, createdAt: Date.now() }],
+          updatedAt: Date.now(),
+        }));
+        return bid;
+      },
+      deleteBasket: (id) => set((s) => ({ baskets: s.baskets.filter((b) => b.id !== id), updatedAt: Date.now() })),
+      tradeBasket: (id, legs) => {
+        const res: BasketTradeResult = { filled: 0, rejected: [], spent: 0, received: 0 };
+        if (!get().baskets.some((b) => b.id === id)) return res;
+        for (const leg of legs) {
+          const o = get().placeOrder({ symbol: leg.symbol, side: leg.side, type: 'market', qty: leg.qty, basket: id });
+          if (o.status !== 'filled' || !o.fillPrice) {
+            res.rejected.push({ symbol: leg.symbol, reason: o.reason ?? 'Not filled' });
+            continue;
+          }
+          res.filled++;
+          if (leg.side === 'buy') res.spent += o.qty * o.fillPrice;
+          else res.received += o.qty * o.fillPrice;
+          const price = o.fillPrice;
+          set((s) => ({
+            baskets: s.baskets.map((b) => {
+              if (b.id !== id) return b;
+              const { holding, realized } = applyFill(b.holdings[leg.symbol], leg.side, o.qty, price);
+              const holdings = { ...b.holdings };
+              if (holding) holdings[leg.symbol] = holding;
+              else delete holdings[leg.symbol];
+              return { ...b, holdings, realized: b.realized + realized };
+            }),
+            updatedAt: Date.now(),
+          }));
+        }
+        return res;
+      },
       _fill: (orderId, price) => {
         const s = get();
         const o = s.orders.find((x) => x.id === orderId);
@@ -191,7 +255,9 @@ export const usePaper = create<PaperState>()(
           realized: s.realized + realized - s.commission,
           updatedAt: Date.now(),
         });
-        useToasts.getState().push(
+        // A basket reports its fills in one summary instead.
+        if (!o.basket)
+          useToasts.getState().push(
           { title: `Paper order filled`, body: `${o.side.toUpperCase()} ${o.qty} ${o.symbol} @ ${price.toFixed(price < 1 ? 4 : 2)}`, kind: 'success' },
           4000,
         );

@@ -11,6 +11,7 @@ import { PageHeader } from '../components/PageHeader';
 import { useIsMobile } from '../hooks/common';
 import { openOrderTicket } from '../components/OrderTicket';
 import { resolvedDark, useSettings } from '../store/settings';
+import { BasketsPanel } from '../components/Baskets';
 
 function EquityChart() {
   const ref = useRef<HTMLDivElement>(null);
@@ -53,7 +54,7 @@ export default function PortfolioPage() {
   const paper = usePaper();
   const nav = useNavigate();
   const mobile = useIsMobile();
-  const [tab, setTab] = useState<'positions' | 'working' | 'history'>('positions');
+  const [tab, setTab] = useState<'positions' | 'baskets' | 'working' | 'history'>('positions');
   useQuoteStore((s) => s.quotes); // re-render on price changes for live P&L
   const equity = equityOf(paper);
   const positions = Object.values(paper.positions);
@@ -126,6 +127,7 @@ export default function PortfolioPage() {
           onChange={setTab}
           tabs={[
             { id: 'positions', label: `Positions (${positions.length})` },
+            { id: 'baskets', label: `Baskets${paper.baskets.length ? ` (${paper.baskets.length})` : ''}` },
             { id: 'working', label: `${mobile ? 'Orders' : 'Working orders'} (${working.length})` },
             { id: 'history', label: `History (${history.length})` },
           ]}
@@ -164,16 +166,18 @@ export default function PortfolioPage() {
           ) : (
             <Empty>No open positions. Place an order from any chart, symbol page or with “New order”.</Empty>
           ))}
+        {tab === 'baskets' && <BasketsPanel />}
         {tab === 'working' &&
           (working.length ? (
             working.map((o) => (
               <div key={o.id} className="flex items-center gap-3 border-b border-line py-2 text-[13px]">
                 <span className={`w-12 font-semibold ${o.side === 'buy' ? 'text-accent' : 'text-down'}`}>{o.side.toUpperCase()}</span>
                 <span className="flex-1">
-                  {o.qty} {displaySymbol(o.symbol)} · {o.type.replace('_', ' ')}
+                  {fmtNum(o.qty, o.qty % 1 ? 4 : 0)} {displaySymbol(o.symbol)} · {o.type.replace('_', ' ')}
                   {o.limitPrice ? ` limit ${fmtPrice(o.limitPrice)}` : ''}
                   {o.stopPrice ? ` stop ${fmtPrice(o.stopPrice)}` : ''}
                   {o.oco ? ' · OCO' : ''}
+                  <BasketTag id={o.basket} />
                 </span>
                 <span className="text-xs text-muted">{timeAgo(o.createdAt)}</span>
                 <button className="icon-btn" title="Cancel" onClick={() => paper.cancelOrder(o.id)}>
@@ -190,8 +194,9 @@ export default function PortfolioPage() {
               <div key={o.id} className="flex items-center gap-3 border-b border-line py-2 text-[13px]">
                 <span className={`w-12 font-semibold ${o.side === 'buy' ? 'text-accent' : 'text-down'}`}>{o.side.toUpperCase()}</span>
                 <span className="flex-1">
-                  {o.qty} {displaySymbol(o.symbol)} · {o.type.replace('_', ' ')}
+                  {fmtNum(o.qty, o.qty % 1 ? 4 : 0)} {displaySymbol(o.symbol)} · {o.type.replace('_', ' ')}
                   {o.fillPrice ? ` @ ${fmtPrice(o.fillPrice)}` : ''}
+                  <BasketTag id={o.basket} />
                 </span>
                 <span className={`text-xs ${o.status === 'filled' ? 'up' : o.status === 'rejected' ? 'down' : 'text-muted'}`}>
                   {o.status}
@@ -207,6 +212,12 @@ export default function PortfolioPage() {
       </div>
     </div>
   );
+}
+
+function BasketTag({ id }: { id?: string }) {
+  const name = usePaper((s) => (id ? (s.baskets.find((b) => b.id === id)?.name ?? 'basket') : undefined));
+  if (!name) return null;
+  return <span className="ml-1.5 rounded bg-accent/15 px-1 py-px text-[10px] font-medium text-accent">{name}</span>;
 }
 
 function PositionCard({ symbol, qty, avg, onOpen, onClose }: { symbol: string; qty: number; avg: number; onOpen: () => void; onClose: () => void }) {
