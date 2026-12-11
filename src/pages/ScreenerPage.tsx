@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Columns3, Download, GripVertical, ListPlus, Loader2, Plus, Save, Search, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Columns3, Download, GripVertical, ListPlus, Loader2, Plus, Save, Search, Trash2, X, Zap } from 'lucide-react';
 import type { Quote, ScreenerFilter } from '../../shared/types';
 import { fetchPredefined, runScreener } from '../lib/api';
 import { useQuoteStore, useSubscribe } from '../lib/stream';
@@ -10,121 +10,10 @@ import { Menu, Popover, Tabs, promptText, toast, useMenu } from '../components/u
 import { useIsMobile } from '../hooks/common';
 import { useWatchlists } from '../store/watchlists';
 import { useScreens, type ColumnLayout, type FilterLogic, type FilterVal, type RangeVal } from '../store/screens';
-
-type Asset = 'EQUITY' | 'ETF' | 'CRYPTO' | 'PREDEFINED';
-
-interface FieldDef {
-  id: string;
-  label: string;
-  field: string;
-  kind: 'range' | 'multi';
-  unit?: '%' | '$' | '';
-  presets?: { label: string; min?: number; max?: number }[];
-  options?: { value: string; label: string }[];
-  assets: Asset[];
-}
-
-const B = 1e9,
-  M = 1e6;
-const SECTORS = ['Technology', 'Financial Services', 'Healthcare', 'Consumer Cyclical', 'Communication Services', 'Industrials', 'Consumer Defensive', 'Energy', 'Basic Materials', 'Real Estate', 'Utilities'];
-
-const FIELDS: FieldDef[] = [
-  {
-    id: 'mcap',
-    label: 'Market cap',
-    field: 'intradaymarketcap',
-    kind: 'range',
-    unit: '$',
-    assets: ['EQUITY'],
-    presets: [
-      { label: 'Mega (>200B)', min: 200 * B },
-      { label: 'Large (10B–200B)', min: 10 * B, max: 200 * B },
-      { label: 'Mid (2B–10B)', min: 2 * B, max: 10 * B },
-      { label: 'Small (300M–2B)', min: 300 * M, max: 2 * B },
-      { label: 'Micro (50M–300M)', min: 50 * M, max: 300 * M },
-      { label: 'Nano (<50M)', max: 50 * M },
-    ],
-  },
-  { id: 'aum', label: 'Net assets', field: 'fundnetassets', kind: 'range', unit: '$', assets: ['ETF'], presets: [{ label: '>10B', min: 10 * B }, { label: '>1B', min: B }, { label: '>100M', min: 100 * M }, { label: '<100M', max: 100 * M }] },
-  { id: 'price', label: 'Price', field: 'intradayprice', kind: 'range', unit: '$', assets: ['EQUITY', 'ETF'], presets: [{ label: 'Under $5', max: 5 }, { label: '$5–$10', min: 5, max: 10 }, { label: '$10–$50', min: 10, max: 50 }, { label: '$50–$100', min: 50, max: 100 }, { label: 'Over $100', min: 100 }] },
-  { id: 'chg', label: 'Change %', field: 'percentchange', kind: 'range', unit: '%', assets: ['EQUITY', 'ETF'], presets: [{ label: 'Up > 10%', min: 10 }, { label: 'Up > 5%', min: 5 }, { label: 'Up > 2%', min: 2 }, { label: 'Up', min: 0 }, { label: 'Down', max: 0 }, { label: 'Down > 2%', max: -2 }, { label: 'Down > 5%', max: -5 }, { label: 'Down > 10%', max: -10 }] },
-  { id: 'vol', label: 'Volume', field: 'dayvolume', kind: 'range', assets: ['EQUITY', 'ETF'], presets: [{ label: '> 100K', min: 1e5 }, { label: '> 500K', min: 5e5 }, { label: '> 1M', min: M }, { label: '> 5M', min: 5 * M }, { label: '> 20M', min: 20 * M }] },
-  { id: 'avgvol', label: 'Avg volume (3M)', field: 'avgdailyvol3m', kind: 'range', assets: ['EQUITY', 'ETF'], presets: [{ label: '> 100K', min: 1e5 }, { label: '> 500K', min: 5e5 }, { label: '> 1M', min: M }, { label: '> 5M', min: 5 * M }] },
-  { id: 'pe', label: 'P/E (TTM)', field: 'peratio.lasttwelvemonths', kind: 'range', assets: ['EQUITY'], presets: [{ label: 'Under 15', min: 0, max: 15 }, { label: '15–25', min: 15, max: 25 }, { label: '25–50', min: 25, max: 50 }, { label: 'Over 50', min: 50 }] },
-  // Yahoo can't screen on forward P/E; the server filters the largest matches itself.
-  { id: 'fpe', label: 'Forward P/E', field: 'forward_pe', kind: 'range', assets: ['EQUITY'], presets: [{ label: 'Under 10', min: 0, max: 10 }, { label: 'Under 15', min: 0, max: 15 }, { label: '15–25', min: 15, max: 25 }, { label: '25–50', min: 25, max: 50 }, { label: 'Over 50', min: 50 }] },
-  { id: 'peg', label: 'PEG ratio', field: 'pegratio_5y', kind: 'range', assets: ['EQUITY'], presets: [{ label: 'Under 1', min: 0, max: 1 }, { label: '1–2', min: 1, max: 2 }, { label: 'Over 2', min: 2 }] },
-  { id: 'pb', label: 'Price/book', field: 'pricebookratio.quarterly', kind: 'range', assets: ['EQUITY'], presets: [{ label: 'Under 1', min: 0, max: 1 }, { label: '1–3', min: 1, max: 3 }, { label: 'Over 3', min: 3 }] },
-  { id: 'dy', label: 'Dividend yield', field: 'forward_dividend_yield', kind: 'range', unit: '%', assets: ['EQUITY'], presets: [{ label: '> 1%', min: 1 }, { label: '> 2%', min: 2 }, { label: '> 3%', min: 3 }, { label: '> 5%', min: 5 }, { label: '> 8%', min: 8 }] },
-  { id: 'divgrowth', label: 'Dividend growth years', field: 'consecutive_years_of_dividend_growth_count', kind: 'range', assets: ['EQUITY'], presets: [{ label: '5+ years', min: 5 }, { label: '10+ years', min: 10 }, { label: '25+ (aristocrats)', min: 25 }] },
-  { id: 'epsg', label: 'EPS growth (TTM)', field: 'epsgrowth.lasttwelvemonths', kind: 'range', unit: '%', assets: ['EQUITY'], presets: [{ label: 'Positive', min: 0 }, { label: '> 10%', min: 10 }, { label: '> 25%', min: 25 }, { label: '> 50%', min: 50 }, { label: 'Negative', max: 0 }] },
-  { id: 'revg', label: 'Revenue growth (1Y)', field: 'totalrevenues1yrgrowth.lasttwelvemonths', kind: 'range', unit: '%', assets: ['EQUITY'], presets: [{ label: 'Positive', min: 0 }, { label: '> 10%', min: 10 }, { label: '> 25%', min: 25 }, { label: '> 50%', min: 50 }] },
-  { id: 'qrevg', label: 'Quarterly revenue growth', field: 'quarterlyrevenuegrowth.quarterly', kind: 'range', unit: '%', assets: ['EQUITY'], presets: [{ label: 'Positive', min: 0 }, { label: '> 10%', min: 10 }, { label: '> 25%', min: 25 }] },
-  { id: 'roe', label: 'Return on equity', field: 'returnonequity.lasttwelvemonths', kind: 'range', unit: '%', assets: ['EQUITY'], presets: [{ label: 'Positive', min: 0 }, { label: '> 10%', min: 10 }, { label: '> 20%', min: 20 }, { label: '> 30%', min: 30 }] },
-  { id: 'margin', label: 'Net margin', field: 'netincomemargin.lasttwelvemonths', kind: 'range', unit: '%', assets: ['EQUITY'], presets: [{ label: 'Positive', min: 0 }, { label: '> 10%', min: 10 }, { label: '> 20%', min: 20 }] },
-  { id: 'beta', label: 'Beta', field: 'beta', kind: 'range', assets: ['EQUITY'], presets: [{ label: 'Under 0.5', max: 0.5 }, { label: '0.5–1', min: 0.5, max: 1 }, { label: '1–1.5', min: 1, max: 1.5 }, { label: 'Over 1.5', min: 1.5 }] },
-  { id: 'w52', label: '52-week change', field: 'fiftytwowkpercentchange', kind: 'range', unit: '%', assets: ['EQUITY'], presets: [{ label: 'Up > 50%', min: 50 }, { label: 'Up > 20%', min: 20 }, { label: 'Up', min: 0 }, { label: 'Down', max: 0 }, { label: 'Down > 20%', max: -20 }, { label: 'Down > 50%', max: -50 }] },
-  { id: 'short', label: 'Short % of float', field: 'short_percentage_of_float.value', kind: 'range', unit: '%', assets: ['EQUITY'], presets: [{ label: '> 5%', min: 5 }, { label: '> 10%', min: 10 }, { label: '> 20%', min: 20 }, { label: '> 30%', min: 30 }] },
-  { id: 'sector', label: 'Sector', field: 'sector', kind: 'multi', assets: ['EQUITY'], options: SECTORS.map((s) => ({ value: s, label: s })) },
-  {
-    id: 'exchange',
-    label: 'Exchange',
-    field: 'exchange',
-    kind: 'multi',
-    assets: ['EQUITY', 'ETF'],
-    options: [
-      { value: 'NMS', label: 'NASDAQ Global Select' },
-      { value: 'NGM', label: 'NASDAQ Global Market' },
-      { value: 'NCM', label: 'NASDAQ Capital Market' },
-      { value: 'NYQ', label: 'NYSE' },
-      { value: 'ASE', label: 'NYSE American' },
-      { value: 'PCX', label: 'NYSE Arca' },
-      { value: 'BTS', label: 'Cboe BZX' },
-      { value: 'PNK', label: 'OTC Markets' },
-    ],
-  },
-];
-
-const REGIONS: [string, string][] = [
-  ['us', 'United States'],
-  ['ca', 'Canada'],
-  ['gb', 'United Kingdom'],
-  ['de', 'Germany'],
-  ['fr', 'France'],
-  ['it', 'Italy'],
-  ['es', 'Spain'],
-  ['nl', 'Netherlands'],
-  ['ch', 'Switzerland'],
-  ['se', 'Sweden'],
-  ['jp', 'Japan'],
-  ['hk', 'Hong Kong'],
-  ['cn', 'China'],
-  ['tw', 'Taiwan'],
-  ['kr', 'South Korea'],
-  ['in', 'India'],
-  ['sg', 'Singapore'],
-  ['au', 'Australia'],
-  ['br', 'Brazil'],
-  ['mx', 'Mexico'],
-];
-
-const PREDEFINED: [string, string][] = [
-  ['day_gainers', 'Day gainers'],
-  ['day_losers', 'Day losers'],
-  ['most_actives', 'Most active'],
-  ['small_cap_gainers', 'Small cap gainers'],
-  ['aggressive_small_caps', 'Aggressive small caps'],
-  ['growth_technology_stocks', 'Growth tech'],
-  ['undervalued_growth_stocks', 'Undervalued growth'],
-  ['undervalued_large_caps', 'Undervalued large caps'],
-  ['most_shorted_stocks', 'Most shorted'],
-  ['portfolio_anchors', 'Portfolio anchors'],
-  ['solid_large_growth_funds', 'Large growth funds'],
-  ['solid_midcap_growth_funds', 'Mid-cap growth funds'],
-  ['conservative_foreign_funds', 'Conservative foreign funds'],
-  ['high_yield_bond', 'High yield bond funds'],
-  ['top_mutual_funds', 'Top mutual funds'],
-];
+import { B, FIELDS, M, PREDEFINED, REGIONS, describe, toFilters, type Asset } from '../lib/screenerFields';
+import { FilterEditor } from '../components/FilterEditor';
+import { openDynamicListDialog } from '../components/DynamicListDialog';
+import { DYNAMIC_SORTS, blankSpec } from '../lib/dynamicLists';
 
 type ColGroup = 'Price' | 'Volume' | 'Valuation' | 'Dividends' | 'Performance' | 'Technicals' | 'Funds' | 'Info';
 const GROUPS: ColGroup[] = ['Price', 'Volume', 'Valuation', 'Dividends', 'Performance', 'Technicals', 'Funds', 'Info'];
@@ -254,34 +143,6 @@ const PAGE = 100;
 /** Phones show one value column: whatever the list is sorted by (price & change are always visible). */
 const MOBILE_SORTS = ['mcap', 'chg', 'vol', 'relvol', 'price', 'pe', 'fpe', 'dy', 'w52', 'hi52', 'sma200', 'eps'];
 
-function toFilters(vals: Record<string, FilterVal>, asset: Asset): ScreenerFilter[] {
-  const out: ScreenerFilter[] = [];
-  for (const [id, val] of Object.entries(vals)) {
-    const def = FIELDS.find((f) => f.id === id);
-    if (!def || !def.assets.includes(asset)) continue;
-    if (Array.isArray(val)) {
-      if (val.length) out.push({ field: def.field, op: 'in', value: val });
-    } else {
-      const { min, max } = val as RangeVal;
-      if (isNum(min) && isNum(max)) out.push({ field: def.field, op: 'btwn', value: [min, max] });
-      else if (isNum(min)) out.push({ field: def.field, op: 'gt', value: min });
-      else if (isNum(max)) out.push({ field: def.field, op: 'lt', value: max });
-    }
-  }
-  return out;
-}
-
-function describe(def: FieldDef, val: FilterVal): string {
-  if (Array.isArray(val)) return val.length === 1 ? (def.options?.find((o) => o.value === val[0])?.label ?? val[0]) : `${val.length} selected`;
-  const preset = def.presets?.find((p) => p.min === val.min && p.max === val.max);
-  if (preset) return preset.label;
-  const f = (x: number) => (def.unit === '%' ? `${x}%` : def.unit === '$' && x >= 1e6 ? `$${fmtCompact(x)}` : def.unit === '$' ? `$${x}` : fmtCompact(x));
-  if (isNum(val.min) && isNum(val.max)) return `${f(val.min)}–${f(val.max)}`;
-  if (isNum(val.min)) return `> ${f(val.min)}`;
-  if (isNum(val.max)) return `< ${f(val.max)}`;
-  return 'Any';
-}
-
 export default function ScreenerPage() {
   const nav = useNavigate();
   const mobile = useIsMobile();
@@ -308,6 +169,7 @@ export default function ScreenerPage() {
   const screens = useScreens();
   const quotes = useQuoteStore((s) => s.quotes);
   const addSymbols = useWatchlists((s) => s.addSymbols);
+  const activeList = useWatchlists((s) => s.lists.find((l) => l.id === s.activeId));
 
   const columns = cleanCols(screens.activeColumns) ?? COLUMN_SETS.Overview;
   const setColumns = (cols: string[]) => screens.setActiveColumns(cols.length ? cols : COLUMN_SETS.Overview);
@@ -410,6 +272,19 @@ export default function ScreenerPage() {
     toast('Screen saved', name, 'success');
   };
 
+  const saveDynamic = () => {
+    const name = screens.screens.find((s) => s.id === savedId)?.name ?? (asset === 'PREDEFINED' ? (PREDEFINED.find(([id]) => id === predef)?.[1] ?? 'Screen') : 'My screen');
+    if (asset === 'PREDEFINED') return openDynamicListDialog({ seed: { name, spec: blankSpec({ source: 'predefined', predefined: predef }) } });
+    const a = asset === 'ETF' ? 'ETF' : 'EQUITY';
+    const known = DYNAMIC_SORTS.some((x) => x.field === serverSort && x.assets.includes(a));
+    openDynamicListDialog({
+      seed: {
+        name,
+        spec: blankSpec({ asset: a, region, filters, logic, sort: { field: known ? serverSort! : a === 'ETF' ? 'fundnetassets' : 'intradaymarketcap', dir: sort.dir } }),
+      },
+    });
+  };
+
   const saveLayout = async () => {
     const name = await promptText('Column layout name', activeLayout?.name ?? 'My columns');
     if (!name?.trim()) return;
@@ -432,10 +307,19 @@ export default function ScreenerPage() {
           <button className="icon-btn" title="Export CSV" onClick={exportCsv}>
             <Download size={17} />
           </button>
+          {asset !== 'CRYPTO' && (
+            <button className="icon-btn" title="Save as a dynamic watchlist (refreshes on its own)" onClick={saveDynamic}>
+              <Zap size={17} />
+            </button>
+          )}
           <button
             className="icon-btn"
             title="Add all results to the active watchlist"
             onClick={() => {
+              if (activeList?.dynamic) {
+                toast('The active watchlist is dynamic', 'Switch to a regular list to add these symbols, or save this screen as a dynamic list.', 'error');
+                return;
+              }
               addSymbols(display.map((q) => q.symbol));
               toast(`Added ${display.length} symbols to watchlist`, undefined, 'success');
             }}
@@ -767,68 +651,6 @@ export default function ScreenerPage() {
         />
       )}
     </div>
-  );
-}
-
-function FilterEditor({ def, anchor, value, onChange, onClose }: { def: FieldDef; anchor: HTMLElement; value: FilterVal | undefined; onChange: (v: FilterVal | null) => void; onClose: () => void }) {
-  const range = (value && !Array.isArray(value) ? value : {}) as RangeVal;
-  const [min, setMin] = useState(isNum(range.min) ? String(range.min) : '');
-  const [max, setMax] = useState(isNum(range.max) ? String(range.max) : '');
-  const multi = Array.isArray(value) ? value : [];
-  return (
-    <Popover anchor={anchor} open onClose={onClose} title={def.label}>
-      <div className="w-64 p-3 pt-1 md:pt-3">
-        <div className="mb-2 hidden text-sm font-semibold md:block">{def.label}</div>
-        {def.kind === 'multi' ? (
-          <div className="max-h-72 space-y-1 overflow-auto">
-            {def.options!.map((o) => (
-              <label key={o.value} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-hover">
-                <input type="checkbox" checked={multi.includes(o.value)} onChange={(e) => onChange(e.target.checked ? [...multi, o.value] : multi.filter((x) => x !== o.value))} />
-                {o.label}
-              </label>
-            ))}
-          </div>
-        ) : (
-          <>
-            <div className="flex flex-wrap gap-1">
-              {def.presets?.map((p) => (
-                <button
-                  key={p.label}
-                  className={`chip ${range.min === p.min && range.max === p.max ? 'active' : ''}`}
-                  onClick={() => {
-                    onChange({ min: p.min, max: p.max });
-                    setMin(p.min !== undefined ? String(p.min) : '');
-                    setMax(p.max !== undefined ? String(p.max) : '');
-                  }}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-            <div className="mt-3 text-xs text-muted">Custom range {def.unit === '%' ? '(%)' : def.unit === '$' ? '($)' : ''}</div>
-            <div className="mt-1 flex gap-2">
-              <input className="input w-full" placeholder="Min" inputMode="decimal" value={min} onChange={(e) => setMin(e.target.value)} />
-              <input className="input w-full" placeholder="Max" inputMode="decimal" value={max} onChange={(e) => setMax(e.target.value)} />
-            </div>
-            <button
-              className="btn-primary mt-2 w-full"
-              onClick={() => {
-                const parse = (s: string) => {
-                  const m = /^([-\d.]+)\s*([kmbt])?$/i.exec(s.trim());
-                  if (!m) return undefined;
-                  const mult = { k: 1e3, m: 1e6, b: 1e9, t: 1e12 }[(m[2] ?? '').toLowerCase()] ?? 1;
-                  return Number(m[1]) * mult;
-                };
-                onChange({ min: parse(min), max: parse(max) });
-                onClose();
-              }}
-            >
-              Apply
-            </button>
-          </>
-        )}
-      </div>
-    </Popover>
   );
 }
 

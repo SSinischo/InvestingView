@@ -20,17 +20,23 @@ import {
   Moon,
   MoreHorizontal,
   Pencil,
+  Pin,
+  PinOff,
   Plus,
+  RefreshCw,
   Rows3,
   Search,
   SlidersHorizontal,
   Trash2,
   Upload,
   X,
+  Zap,
 } from 'lucide-react';
 import { useQuoteStore, useSubscribe, type LiveQuote } from '../lib/stream';
 import { changeClass, displaySymbol, downloadFile, fmtCompact, fmtPct, fmtPrice, fmtChange } from '../lib/format';
-import { FLAG_COLORS, isSection, sectionName, useActiveList, useWatchlists, exportListText } from '../store/watchlists';
+import { FLAG_COLORS, MATCH_HEADER, PIN_HEADER, isSection, sectionName, useActiveList, useWatchlists, exportListText } from '../store/watchlists';
+import { useDynamicRefresh } from '../lib/dynamicLists';
+import { openDynamicListDialog } from './DynamicListDialog';
 import { useSettings, type ExtFormat, type ExtLabel, type ExtMode, type NameDisplay, type WlColumnId } from '../store/settings';
 import { SymbolLogo } from './SymbolLogo';
 import { Sparkline } from './Sparkline';
@@ -130,6 +136,10 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
 
   const symbols = useMemo(() => list.items.filter((i) => !isSection(i)), [list.items]);
   useSubscribe(symbols);
+  const dyn = list.dynamic;
+  const dynStatus = useDynamicRefresh(list);
+  /** The two built-in headers of a dynamic list can't be renamed, removed or dragged. */
+  const fixedSection = (item: string) => !!dyn && (item === PIN_HEADER || item === MATCH_HEADER);
   const quotes = useQuoteStore((s) => (sort || filterText ? s.quotes : null));
   const page = variant === 'page' || mobile;
   const activeFlags = useMemo(() => FLAG_COLORS.filter((c) => symbols.some((s) => wl.flags[s] === c)), [symbols, wl.flags]);
@@ -254,7 +264,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
     setSort(null);
   };
 
-  const addSymbols = () => openSymbolSearch({ title: `Add to ${list.name}`, addMode: true });
+  const addSymbols = () => openSymbolSearch({ title: dyn ? `Pin to ${list.name}` : `Add to ${list.name}`, addMode: true });
 
   const compactHeader = mobile && page;
   const listItems: MenuItem[] = [
@@ -262,15 +272,29 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
     { header: true, label: 'Watchlists' },
     ...wl.lists.map((l) => ({
       label: l.name,
+      icon: l.dynamic ? <Zap size={14} /> : undefined,
       checked: l.id === list.id,
       right: String(l.items.filter((i) => !isSection(i)).length),
       onClick: () => wl.setActive(l.id),
     })),
     { divider: true },
     { label: 'Create new list', icon: <ListPlus size={16} />, onClick: async () => { const n = await promptText('New watchlist name', 'Watchlist'); if (n) wl.createList(n); } },
+    { label: 'New dynamic list…', icon: <Zap size={16} />, onClick: () => openDynamicListDialog() },
     { label: 'Rename', icon: <Pencil size={16} />, onClick: async () => { const n = await promptText('Rename watchlist', list.name); if (n) wl.renameList(list.id, n); } },
     { label: 'Make a copy', icon: <Copy size={16} />, onClick: () => wl.duplicateList(list.id) },
-    { label: 'Add section', icon: <Rows3 size={16} />, onClick: async () => { const n = await promptText('Section name'); if (n) wl.addSection(n); } },
+    ...(dyn
+      ? [
+          { label: 'Edit filters…', icon: <SlidersHorizontal size={16} />, onClick: () => openDynamicListDialog({ listId: list.id }) },
+          { label: 'Refresh matches', icon: <RefreshCw size={16} />, onClick: dynStatus.refresh },
+          {
+            label: 'Convert to regular list',
+            icon: <ListPlus size={16} />,
+            onClick: async () => {
+              if (await confirmDialog(`Turn "${list.name}" into a regular list? It keeps its current symbols and stops updating.`)) wl.freezeList(list.id);
+            },
+          },
+        ]
+      : [{ label: 'Add section', icon: <Rows3 size={16} />, onClick: async () => { const n = await promptText('Section name'); if (n) wl.addSection(n); } }]),
     { divider: true },
     { label: 'Display options…', icon: <SlidersHorizontal size={16} />, onClick: () => setDisplayOpen(true) },
     { label: 'Show chart preview', checked: settings.showSparklines, icon: <LineChart size={16} />, onClick: () => settings.set({ showSparklines: !settings.showSparklines }) },
@@ -285,7 +309,9 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
     { label: 'Sort A→Z', icon: <ArrowDownUp size={16} />, onClick: () => wl.sortList((a, b) => a.localeCompare(b)) },
     { label: 'Import list…', icon: <Upload size={16} />, onClick: () => fileRef.current?.click() },
     { label: 'Export list', icon: <Download size={16} />, onClick: () => downloadFile(`${list.name}.txt`, exportListText(list)) },
-    { label: 'Clear list', icon: <MinusCircle size={16} />, danger: true, onClick: async () => { if (await confirmDialog(`Remove all symbols from "${list.name}"?`)) wl.setItems([]); } },
+    dyn
+      ? { label: 'Unpin all', icon: <PinOff size={16} />, danger: true, disabled: !dyn.pinned.length, onClick: () => wl.updateDynamic(list.id, { pinned: [] }) }
+      : { label: 'Clear list', icon: <MinusCircle size={16} />, danger: true, onClick: async () => { if (await confirmDialog(`Remove all symbols from "${list.name}"?`)) wl.setItems([]); } },
     { label: 'Delete list', icon: <Trash2 size={16} />, danger: true, onClick: async () => { if (await confirmDialog(`Delete watchlist "${list.name}"?`)) wl.deleteList(list.id); } },
   ];
 
@@ -327,14 +353,27 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
     { divider: true },
     { label: 'Trade (paper)…', icon: <ShoppingCart size={16} />, onClick: () => openOrderTicket({ symbol }) },
     { divider: true },
-    { label: 'Move to top', icon: <ArrowUpToLine size={16} />, onClick: () => wl.moveItem(index, 0) },
-    { label: 'Move to bottom', icon: <ArrowDownToLine size={16} />, onClick: () => wl.moveItem(index, list.items.length - 1) },
-    { label: 'Add section above', icon: <Rows3 size={16} />, onClick: async () => { const n = await promptText('Section name'); if (n) wl.addSection(n, undefined, index); } },
+    ...(dyn
+      ? [
+          dyn.pinned.includes(symbol)
+            ? { label: 'Unpin', icon: <PinOff size={16} />, onClick: () => wl.pin(symbol, false) }
+            : { label: 'Pin (always show)', icon: <Pin size={16} />, onClick: () => wl.pin(symbol, true) },
+        ]
+      : [
+          { label: 'Move to top', icon: <ArrowUpToLine size={16} />, onClick: () => wl.moveItem(index, 0) },
+          { label: 'Move to bottom', icon: <ArrowDownToLine size={16} />, onClick: () => wl.moveItem(index, list.items.length - 1) },
+          { label: 'Add section above', icon: <Rows3 size={16} />, onClick: async () => { const n = await promptText('Section name'); if (n) wl.addSection(n, undefined, index); } },
+        ]),
     ...wl.lists
       .filter((l) => l.id !== list.id)
       .map((l) => ({ label: `Copy to "${l.name}"`, icon: <Copy size={16} />, onClick: () => { wl.addSymbol(symbol, l.id); toast(`Added ${displaySymbol(symbol)} to ${l.name}`); } })),
     { divider: true },
-    { label: `Remove ${displaySymbol(symbol)}`, icon: <Trash2 size={16} />, danger: true, onClick: () => wl.removeItem(index) },
+    {
+      label: dyn && !dyn.pinned.includes(symbol) ? `Hide ${displaySymbol(symbol)} from this list` : `Remove ${displaySymbol(symbol)}`,
+      icon: <Trash2 size={16} />,
+      danger: true,
+      onClick: () => wl.removeItem(index),
+    },
   ];
 
   const onDrop = (to: number) => {
@@ -509,6 +548,24 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
         </button>
       </div>
       )}
+      {dyn && (
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-line bg-accent/5 px-3 py-1 text-xs text-muted">
+          <Zap size={12} className="shrink-0 text-accent" />
+          <span className="min-w-0 flex-1 truncate">
+            {dynStatus.error ? (
+              <span className="text-down">Couldn't refresh: {dynStatus.error}</span>
+            ) : (
+              <DynamicSummary list={list.items} total={dynStatus.total} refreshed={dyn.refreshed} every={dyn.refresh} />
+            )}
+          </span>
+          <button className="icon-btn h-6 w-6 shrink-0" title="Refresh matches" aria-label="Refresh matches" onClick={dynStatus.refresh} disabled={dynStatus.loading}>
+            <RefreshCw size={13} className={dynStatus.loading ? 'animate-spin' : ''} />
+          </button>
+          <button className="btn-ghost h-6 shrink-0 px-1.5 text-xs" onClick={() => openDynamicListDialog({ listId: list.id })}>
+            <SlidersHorizontal size={12} /> Filters
+          </button>
+        </div>
+      )}
       {(filterOpen || flagFilter) && (
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line bg-panel2/40 px-2.5 py-1.5">
           <input
@@ -595,6 +652,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
               className={`chip h-7 ${l.id === list.id ? 'active font-semibold' : ''}`}
               onClick={() => wl.setActive(l.id)}
             >
+              {l.dynamic && <Zap size={11} />}
               {l.name}
             </button>
           ))}
@@ -633,7 +691,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
             <div
               key={item + index}
               data-wl-index={index}
-              draggable={!page}
+              draggable={!page && !fixedSection(item)}
               onDragStart={() => setDrag({ from: index, over: index })}
               onDragOver={(e) => {
                 e.preventDefault();
@@ -644,7 +702,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
                 drag?.over === index ? 'border-t-2 border-t-accent' : ''
               }`}
             >
-              {editing && (
+              {editing && !fixedSection(item) && (
                 <span className="touch-none p-1" onPointerDown={(e) => startHandleDrag(e, index)}>
                   <GripVertical size={16} />
                 </span>
@@ -660,9 +718,10 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
                 }
               >
                 {collapsed.has(item) ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                {fixedSection(item) && item === PIN_HEADER && <Pin size={11} />}
                 {sectionName(item)}
               </button>
-              {editing ? (
+              {fixedSection(item) ? null : editing ? (
                 <button className="icon-btn h-7 text-down" onClick={() => wl.removeItem(index)}>
                   <MinusCircle size={18} />
                 </button>
@@ -710,7 +769,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
             onDrop={() => onDrop(list.items.length)}
           />
         )}
-        {!symbols.length && (
+        {!symbols.length && !dyn && (
           <div className="flex flex-col items-center gap-3 px-6 py-12 text-center text-muted">
             <div>This list is empty.</div>
             <button className="btn-primary" onClick={addSymbols}>
@@ -718,7 +777,25 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
             </button>
           </div>
         )}
-        {page && symbols.length > 0 && (
+        {dyn && !list.items.some((it, i) => i > list.items.indexOf(MATCH_HEADER) && !isSection(it)) && (
+          <div className="flex flex-col items-center gap-3 px-6 py-10 text-center text-sm text-muted">
+            <div>{dynStatus.loading && !dyn.refreshed ? 'Finding matches…' : dynStatus.error ? 'The screen couldn’t be loaded.' : 'Nothing matches these filters right now.'}</div>
+            <button className="btn-outline" onClick={() => openDynamicListDialog({ listId: list.id })}>
+              <SlidersHorizontal size={15} /> Edit filters
+            </button>
+          </div>
+        )}
+        {page && symbols.length > 0 && dyn && (
+          <div className="flex justify-center gap-2 px-4 py-4">
+            <button className="btn-outline" onClick={addSymbols}>
+              <Pin size={16} /> Pin a symbol
+            </button>
+            <button className="btn-outline" onClick={() => openDynamicListDialog({ listId: list.id })}>
+              <SlidersHorizontal size={16} /> Edit filters
+            </button>
+          </div>
+        )}
+        {page && symbols.length > 0 && !dyn && (
           <div className="flex justify-center gap-2 px-4 py-4">
             <button className="btn-outline" onClick={addSymbols}>
               <Plus size={16} /> Add symbol
@@ -766,6 +843,26 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
         }
       />
     </div>
+  );
+}
+
+/** "25 matches of 142 · updated 2 min ago", kept current by its own timer. */
+function DynamicSummary({ list, total, refreshed, every }: { list: string[]; total?: number; refreshed?: number; every: number }) {
+  const [, setNow] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  const at = list.indexOf(MATCH_HEADER);
+  const shown = list.slice(at + 1).filter((i) => !isSection(i)).length;
+  const mins = refreshed ? Math.floor((Date.now() - refreshed) / 60_000) : null;
+  const ago = mins === null ? 'not loaded yet' : mins < 1 ? 'updated just now' : mins < 60 ? `updated ${mins} min ago` : `updated ${Math.floor(mins / 60)} hr ago`;
+  return (
+    <>
+      {shown} match{shown === 1 ? '' : 'es'}
+      {total !== undefined && total > shown ? ` of ${fmtCompact(total)}` : ''} · {ago}
+      <span className="hidden sm:inline"> · every {every < 60 ? `${every} min` : 'hour'}</span>
+    </>
   );
 }
 

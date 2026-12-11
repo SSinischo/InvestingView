@@ -23,6 +23,7 @@ import { SyncManager } from './store/sync';
 import { PaperEngine } from './store/paper';
 import { IndicatorDialogsHost } from './components/chart/IndicatorDialogs';
 import { OrderTicketHost } from './components/OrderTicket';
+import { DynamicListDialogHost } from './components/DynamicListDialog';
 
 const WatchlistPage = lazy(() => import('./pages/WatchlistPage'));
 const MarketsPage = lazy(() => import('./pages/MarketsPage'));
@@ -212,6 +213,7 @@ export default function App() {
       <AlertDialogHost />
       <IndicatorDialogsHost />
       <OrderTicketHost />
+      <DynamicListDialogHost />
       <DialogHost />
       <Toasts />
     </BrowserRouter>
