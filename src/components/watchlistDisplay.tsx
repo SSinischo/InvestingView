@@ -227,7 +227,14 @@ export function ExtValue({ e, format, label, hint, layout, className = '' }: { e
   );
 }
 
-export const EXT_COLUMN = { head: 'Ext', min: 60, fr: 0.9 };
+/** Formats that show two values (and so can go on one line or two). */
+export const twoValues = (f: ExtFormat) => f === 'pricePct' || f === 'changePct';
+
+/** The pre/post column's size: wider when two values share one line. */
+export function extColumn(format: ExtFormat, lines: 'one' | 'two') {
+  const wide = lines === 'one' && twoValues(format);
+  return { head: 'Ext', min: wide ? 100 : 60, fr: wide ? 1.4 : 0.9, page: wide ? 112 : 64 };
+}
 
 // ------------------------------------------------------------------ Symbol label
 
@@ -364,6 +371,20 @@ export function WatchlistDisplayOptions({ scope }: { scope: 'page' | 'sidebar' |
               ['price', 'Price'],
             ]}
             onChange={(v) => s.set({ extFormat: v })}
+          />
+        </Row>
+        <Row
+          label="Column layout"
+          hint={s.extMode !== 'column' ? 'For the own-column setting' : !twoValues(s.extFormat) ? 'For two values (price & %, chg & %)' : undefined}
+          disabled={s.extMode !== 'column' || !twoValues(s.extFormat)}
+        >
+          <Seg
+            value={s.extLines}
+            options={[
+              ['one', 'One line'],
+              ['two', 'Two lines'],
+            ]}
+            onChange={(v) => s.set({ extLines: v })}
           />
         </Row>
         <Row label="Session label" disabled={!ext}>

@@ -57,6 +57,8 @@ export interface SettingsState {
   extMode: ExtMode;
   extFormat: ExtFormat;
   extLabel: ExtLabel;
+  /** In the pre/post column, a two-value format (price & %, change & %) on one line or stacked on two. */
+  extLines: 'one' | 'two';
   /** Keep showing the post-market move once the market has closed (overnight, weekends). */
   extAfterClose: boolean;
   /** Symbol label on the full list (phones and the Watchlists page). */
@@ -101,7 +103,8 @@ export const WATCHLIST_DISPLAY_DEFAULTS = {
   wlColumns: ['last', 'change', 'changePct'],
   extMode: 'inline',
   extFormat: 'pricePct',
-  extLabel: 'text',
+  extLabel: 'icon',
+  extLines: 'two',
   extAfterClose: true,
   nameDisplay: 'both',
   sidebarNameDisplay: 'ticker',
@@ -139,13 +142,18 @@ export const useSettings = create<SettingsState>()(
       updatedAt: 0,
       set: (patch) => set({ ...patch, updatedAt: Date.now() }),
     }),
-    { name: 'sv-settings', version: 2, migrate: (p, v) => migrateSettings(p as Record<string, unknown>, v) as unknown as SettingsState },
+    { name: 'sv-settings', version: 3, migrate: (p, v) => migrateSettings(p as Record<string, unknown>, v) as unknown as SettingsState },
   ),
 );
 
-/** v1 kept watchlist columns as fixed on/off flags; v2 has an ordered list and a separate extended-hours mode. */
+/**
+ * v1 kept watchlist columns as fixed on/off flags; v2 has an ordered list and a separate extended-hours mode.
+ * v3 labels the pre/post session with an icon instead of text, to save space.
+ */
 export function migrateSettings(p: Record<string, unknown>, version: number) {
-  if (!p || version >= 2) return p;
+  if (!p) return p;
+  if (version < 3 && p.extLabel === 'text') p.extLabel = 'icon';
+  if (version >= 2) return p;
   const c = p.watchlistColumns as Partial<Record<'change' | 'volume' | 'marketCap' | 'extended', boolean>> | undefined;
   if (c && !Array.isArray(p.wlColumns)) {
     p.wlColumns = ['last', ...(c.change !== false ? ['change'] : []), 'changePct', ...(c.volume ? ['volume'] : []), ...(c.marketCap ? ['marketCap'] : [])];

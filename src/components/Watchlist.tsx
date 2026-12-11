@@ -37,7 +37,7 @@ import { Sparkline } from './Sparkline';
 import { Menu, Modal, confirmDialog, promptText, useMenu, toast, type MenuItem } from './ui';
 import {
   COLUMNS,
-  EXT_COLUMN,
+  extColumn,
   ExtValue,
   PAGE_FIXED,
   WatchlistDisplayOptions,
@@ -61,7 +61,7 @@ type GridCol = WlColumnId | 'ext';
 interface RowView {
   /** Data columns: the grid on desktop; on list rows, the extra stats beside price and change. */
   cols: GridCol[];
-  ext: { mode: ExtMode; format: ExtFormat; label: ExtLabel; afterClose: boolean };
+  ext: { mode: ExtMode; format: ExtFormat; label: ExtLabel; lines: 'one' | 'two'; afterClose: boolean };
   names: NameDisplay;
   logos: boolean;
   flash: boolean;
@@ -82,7 +82,7 @@ function sortValue(key: SortKey, s: string, q: LiveQuote | undefined, ext: RowVi
 }
 
 /** Desktop grid tracks: symbol, preview, then each column; with the minimum width before it scrolls sideways. */
-function gridLayout(cols: GridCol[], spark: number | null, wideName: boolean): { style: CSSProperties; minWidth: number } {
+function gridLayout(cols: GridCol[], spark: number | null, wideName: boolean, ext: RowView['ext']): { style: CSSProperties; minWidth: number } {
   const sym = wideName ? [88, 1.8] : [64, 1.4];
   const parts = [`minmax(${sym[0]}px,${sym[1]}fr)`];
   let min = sym[0];
@@ -91,7 +91,7 @@ function gridLayout(cols: GridCol[], spark: number | null, wideName: boolean): {
     min += spark;
   }
   for (const c of cols) {
-    const d = c === 'ext' ? EXT_COLUMN : COLUMNS[c];
+    const d = c === 'ext' ? extColumn(ext.format, ext.lines) : COLUMNS[c];
     parts.push(`minmax(${d.min}px,${d.fr}fr)`);
     min += d.min;
   }
@@ -138,8 +138,8 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
   const allCols = cleanColumns(settings.wlColumns);
   const colsKey = allCols.join(',');
   const extCfg = useMemo(
-    () => ({ mode: settings.extMode, format: settings.extFormat, label: settings.extLabel, afterClose: settings.extAfterClose }),
-    [settings.extMode, settings.extFormat, settings.extLabel, settings.extAfterClose],
+    () => ({ mode: settings.extMode, format: settings.extFormat, label: settings.extLabel, lines: settings.extLines ?? 'two', afterClose: settings.extAfterClose }),
+    [settings.extMode, settings.extFormat, settings.extLabel, settings.extLines, settings.extAfterClose],
   );
   const names = page ? settings.nameDisplay : settings.sidebarNameDisplay;
   // Compact rows only apply with the previews hidden: a preview needs the row height.
@@ -153,7 +153,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
       const after = Math.max(cols.indexOf('changePct'), cols.indexOf('change'), cols.indexOf('last'));
       cols.splice(after >= 0 ? after + 1 : page ? 0 : cols.length, 0, 'ext');
     }
-    const grid = page ? null : gridLayout(cols, settings.showSparklines ? spark.width : null, names !== 'ticker');
+    const grid = page ? null : gridLayout(cols, settings.showSparklines ? spark.width : null, names !== 'ticker', extCfg);
     const v: RowView = {
       cols,
       ext: extCfg,
@@ -581,7 +581,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
             {view.spark && <span />}
             {view.cols.map((c) => (
               <SortHead key={c} k={c} className="truncate">
-                {c === 'ext' ? EXT_COLUMN.head : COLUMNS[c].head}
+                {c === 'ext' ? 'Ext' : COLUMNS[c].head}
               </SortHead>
             ))}
           </div>
@@ -890,18 +890,32 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
             </button>
           )}
           {v.logos && <SymbolLogo symbol={p.symbol} size={v.compact ? 24 : 32} />}
-          <div className="min-w-0 flex-1">
+          {/* The label gives way first (truncated, but always wide enough for a ticker), then the preview. */}
+          <div className="min-w-[56px] flex-1">
             <div className={`truncate font-semibold leading-tight ${v.compact ? 'text-[14px]' : 'text-[15px]'}`} title={label.secondary}>
               {label.primary}
             </div>
             {label.secondary && <div className={`truncate text-muted ${v.compact ? 'text-[11px] leading-tight' : 'text-xs'}`}>{label.secondary}</div>}
           </div>
-          {!p.editing && sparkEl}
+          {!p.editing && v.spark && (
+            <div className="min-w-[36px] shrink overflow-hidden" style={{ width: v.spark.width }}>
+              <Sparkline
+                symbol={p.symbol}
+                range={v.spark.range}
+                width={v.spark.width}
+                height={v.spark.height}
+                fill={v.spark.fill}
+                baseline={v.spark.baseline}
+                livePrice={v.spark.range === '1d' ? q?.price : undefined}
+                className="block !w-full"
+              />
+            </div>
+          )}
           {!p.editing &&
             v.cols.map((c) =>
               c === 'ext' ? (
-                <div key={c} className="flex w-[64px] shrink-0 justify-end text-[11px]">
-                  {ext ? <ExtValue e={ext} format={v.ext.format} label={v.ext.label} hint={hint} layout="stack" /> : <span className="text-muted">—</span>}
+                <div key={c} className="flex shrink-0 justify-end text-[11px]" style={{ width: extColumn(v.ext.format, v.ext.lines).page }}>
+                  {ext ? <ExtValue e={ext} format={v.ext.format} label={v.ext.label} hint={hint} layout={v.ext.lines === 'one' ? 'inline' : 'stack'} /> : <span className="text-muted">—</span>}
                 </div>
               ) : (
                 <StatCell key={c} col={c} q={q} hint={hint} compact={v.compact} />
@@ -980,7 +994,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
         if (c === 'ext')
           return (
             <span key={c} className="flex min-w-0 justify-end text-[11px]">
-              {ext ? <ExtValue e={ext} format={v.ext.format} label={v.ext.label} hint={hint} layout="stack" /> : <span className="text-muted">—</span>}
+              {ext ? <ExtValue e={ext} format={v.ext.format} label={v.ext.label} hint={hint} layout={v.ext.lines === 'one' ? 'inline' : 'stack'} /> : <span className="text-muted">—</span>}
             </span>
           );
         if (c === 'last')
