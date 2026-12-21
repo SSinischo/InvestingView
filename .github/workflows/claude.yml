@@ -1,0 +1,78 @@
+# Mention @claude in a comment on an issue or pull request (from the GitHub app on the phone works) to have Claude
+# answer or push more commits. On a diag/* or claude/* pull request, staging
+# (https://preview-noxz--investingview.amplify.app) is then redeployed from that branch, so a follow-up such as
+# "@claude still blurry, see screenshot" can be tested again in a few minutes.
+#
+# Only the repository owner can start it: the repository is public.
+name: Claude
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+  pull_request_review:
+    types: [submitted]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  id-token: write
+  actions: read
+
+concurrency:
+  group: claude-${{ github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  claude:
+    if: >-
+      (
+        (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude') && github.event.comment.user.login == github.repository_owner) ||
+        (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude') && github.event.comment.user.login == github.repository_owner) ||
+        (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude') && github.event.review.user.login == github.repository_owner)
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number || (github.event.issue.pull_request && github.event.issue.number) || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Commit identity
+        run: |
+          git config user.name ssinischo
+          git config user.email scott@sinischo.com
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          settings: '{"includeCoAuthoredBy": false, "attribution": {"commit": "", "pr": ""}}'
+          claude_args: >-
+            --model claude-opus-5-5
+            --max-turns 120
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(npm run build),Bash(npx tsc *),Bash(npx vitest *),Bash(git status*),Bash(git diff*),Bash(git log*),Bash(git show*),Bash(git add *),Bash(git commit *)"
+            --append-system-prompt "This repository is public: never quote private diagnostics data, user ids or email addresses. Run npx tsc --noEmit -p . and npm run build before committing. Never add Co-Authored-By lines or mention Claude or AI in commits. Never push to main or staging and never merge."
+
+      - name: Redeploy staging from the pull request
+        if: env.PR != ''
+        run: |
+          b=$(gh pr view "$PR" --json headRefName -q .headRefName)
+          case "$b" in
+            diag/*|claude/*)
+              git fetch origin "$b"
+              git push --force origin "FETCH_HEAD:refs/heads/staging"
+              echo "Staging now runs $b";;
+            *) echo "Not a fix branch ($b); staging unchanged";;
+          esac

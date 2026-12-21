@@ -46,6 +46,7 @@ import { amplifyNotifyDb } from './notify/amplify.ts';
 import { amplifyPushStore, isPushEndpoint, parseSubscription, PushError, sendToAll, vapidPublicKey, type PushStore } from './push.ts';
 import { yahoo, YahooError } from './yahoo.ts';
 import { listDiagReports, saveLocalDiagReport } from './diag.ts';
+import { fileNewDiagIssues } from './diagIssues.ts';
 
 const app = express();
 app.disable('x-powered-by');
@@ -362,7 +363,14 @@ api.post(
   '/notify/run',
   h(async (req) => {
     requireOperator(req);
-    return notifyRun(req);
+    // The same minute tick files new diagnostics reports as GitHub issues (server/diagIssues.ts); its failure must
+    // never hold up notifications, so it runs after them and only logs.
+    const result = await notifyRun(req);
+    const diag = await fileNewDiagIssues().catch((e) => {
+      console.warn(`[diag] filing issues failed: ${(e as Error).message}`);
+      return { error: (e as Error).message };
+    });
+    return diag ? { ...result, diag } : result;
   }),
 );
 

@@ -1,0 +1,120 @@
+# A diagnostics report sent from the app (Settings > Diagnostics) becomes an issue labelled "diag" within about a
+# minute (server/diagIssues.ts). This reads the report privately, lets Claude fix what it shows on a diag/<n> branch
+# and open a pull request, then puts that branch on staging (https://preview-noxz--investingview.amplify.app) for
+# testing on the phone. Merging the pull request deploys production; nothing here touches main.
+#
+# Repository secrets: CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`) and DIAG_SECRET (production NOTIFY_SECRET).
+# The repository is public, and so are these logs: the report's text and screenshots never go into them.
+name: Diagnostics report
+
+on:
+  issues:
+    types: [opened]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Number of the "Diagnostics report #n" issue to handle
+        required: true
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  id-token: write
+  actions: read
+
+# One report at a time, so two fixes never race for the staging branch.
+concurrency:
+  group: diag-report
+  cancel-in-progress: false
+
+jobs:
+  fix:
+    # Only issues the server filed (it files them with the owner's token), never ones a stranger opens.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.issue.labels.*.name, 'diag') && github.event.issue.user.login == github.repository_owner)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ISSUE: ${{ github.event.issue.number || inputs.issue }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Download the report
+        id: report
+        env:
+          DIAG_SECRET: ${{ secrets.DIAG_SECRET }}
+        run: |
+          title=$(gh issue view "$ISSUE" --json title -q .title)
+          id=$(printf '%s' "$title" | grep -oE '#[0-9]+' | head -1 | tr -d '#')
+          if [ -z "$id" ]; then echo "No report number in the issue title"; exit 1; fi
+          node scripts/fetch-diag.mjs --id "$id" --quiet
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - name: Commit identity
+        run: |
+          git config user.name ssinischo
+          git config user.email scott@sinischo.com
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          settings: '{"includeCoAuthoredBy": false, "attribution": {"commit": "", "pr": ""}}'
+          claude_args: >-
+            --model claude-opus-5-5
+            --max-turns 120
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(npm run build),Bash(npm ci),Bash(npx tsc *),Bash(npx vitest *),Bash(node scripts/*),Bash(git status*),Bash(git diff*),Bash(git log*),Bash(git show*),Bash(git switch *),Bash(git checkout *),Bash(git add *),Bash(git commit *),Bash(git push -u origin diag/*),Bash(gh pr create *),Bash(gh pr list *),Bash(gh issue view *),Bash(gh issue comment *),Bash(gh issue close *)"
+          prompt: |
+            You are maintaining StonksView, a stock-watching web app used mainly as an iPhone home-screen app
+            (React 19 + Vite + Tailwind in src/, an Express API in server/, deployed on AWS Amplify).
+
+            The owner just sent diagnostics report #${{ steps.report.outputs.id }} from the app; it is tracked as
+            issue #${{ env.ISSUE }}. The report is in .diag/${{ steps.report.outputs.id }}/: report.json (their note,
+            the screen and viewport sizes, recent events and errors) and image-N.jpg screenshots, which you can view
+            with Read. Look at every screenshot. The note says what they want; the screenshots show what they saw.
+
+            Decide which case this is:
+            1. Something to change in the app. Work out the cause from the code, then make a focused fix:
+               - git switch -c diag/${{ steps.report.outputs.id }}
+               - fix it in the existing style, then run `npx tsc --noEmit -p .` and `npm run build`; both must pass
+               - commit with a clear message (the git identity is already set; never add Co-Authored-By lines or
+                 any mention of Claude, AI or "Scott" to commits, the pull request or comments)
+               - git push -u origin diag/${{ steps.report.outputs.id }}
+               - gh pr create --base main --head diag/${{ steps.report.outputs.id }} with a short title and a body
+                 that explains the cause and the fix in plain words and ends with "Closes #${{ env.ISSUE }}"
+               - gh issue comment ${{ env.ISSUE }}: one or two sentences on what you changed, the pull request
+                 link, and that it will be on staging (https://preview-noxz--investingview.amplify.app) in about
+                 three minutes; merging the pull request ships it.
+            2. A question, or the app behaving as designed. Answer it with gh issue comment ${{ env.ISSUE }}
+               (plainly, as you would to the owner), then gh issue close ${{ env.ISSUE }}.
+            3. Unclear. Comment with what you looked at and the one question you need answered; leave it open.
+
+            Rules:
+            - This repository is public. Never paste the note verbatim, report.json contents, screenshots, user ids,
+              email addresses or symbols from their lists into commits, the pull request or comments: describe the
+              problem in your own words.
+            - Never push to main or staging and never merge; only the diag/${{ steps.report.outputs.id }} branch.
+            - Keep the change to what the report needs. If you notice something else, mention it in the comment.
+            - Never print or commit anything under .diag/ or .secrets/.
+
+      - name: Put the fix on staging
+        run: |
+          b="diag/${{ steps.report.outputs.id }}"
+          if git ls-remote --exit-code --heads origin "$b" > /dev/null; then
+            git fetch origin "$b"
+            git push --force origin "FETCH_HEAD:refs/heads/staging"
+            echo "Staging now runs $b"
+          else
+            echo "No fix branch; staging unchanged"
+          fi

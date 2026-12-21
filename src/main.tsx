@@ -7,6 +7,20 @@ import { installDiagLog } from './lib/diagLog';
 // Settings > Diagnostics: record viewport and keyboard events from launch, so a report covers the moment it went wrong.
 installDiagLog();
 
+// Staging (the Amplify preview environment, where fix branches are tested before they ship) names itself
+// differently, so its home-screen icon and pages can't be mistaken for the real app.
+if (/^preview-[^.]*\.amplify\.app$/.test(location.hostname)) {
+  document.title = 'Stonks β';
+  document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', 'Stonks β');
+  const tag = document.createElement('div');
+  tag.textContent = 'STAGING';
+  tag.setAttribute('aria-hidden', 'true');
+  tag.style.cssText =
+    'position:fixed;left:50%;top:calc(var(--safe-top) - 13px);transform:translateX(-50%);z-index:90;pointer-events:none;' +
+    'font:700 9px/12px system-ui;letter-spacing:.08em;padding:0 6px;border-radius:4px;background:#f59e0b;color:#000';
+  document.body.appendChild(tag);
+}
+
 // Launched from the home screen: behave like a native app rather than a web page.
 const standalone =
   matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
