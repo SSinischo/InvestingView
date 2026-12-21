@@ -3,15 +3,28 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import './index.css';
 
+// Launched from the home screen: behave like a native app rather than a web page.
+const standalone =
+  matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+
+// iOS terminates a backgrounded home-screen app freely and relaunches it at the start URL. Coming back soon after
+// leaving should land where the user was, as a native app would (App.tsx records the page as it changes).
+if (standalone && location.pathname === '/' && !location.search) {
+  try {
+    const last = JSON.parse(localStorage.getItem('sv-last-route') ?? 'null') as { path?: string; t?: number } | null;
+    if (last?.path && last.path !== '/' && last.path.startsWith('/') && !last.path.startsWith('//') && Date.now() - (last.t ?? 0) < 30 * 60_000)
+      history.replaceState(null, '', last.path);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
   </StrictMode>,
 );
 
-// Launched from the home screen: behave like a native app rather than a web page.
-const standalone =
-  matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
 const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 if (standalone) {
   document.documentElement.classList.add('standalone');

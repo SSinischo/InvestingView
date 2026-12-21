@@ -241,6 +241,30 @@ function GlobalKeys() {
   return null;
 }
 
+/** Records the current page, and when the app was last left, so main.tsx can reopen it after iOS relaunches the app. */
+function RouteMemory() {
+  const loc = useLocation();
+  const path = loc.pathname + loc.search;
+  useEffect(() => {
+    const save = () => {
+      try {
+        localStorage.setItem('sv-last-route', JSON.stringify({ path, t: Date.now() }));
+      } catch {
+        /* storage unavailable or full */
+      }
+    };
+    save();
+    const onHide = () => document.visibilityState === 'hidden' && save();
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', save);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', save);
+    };
+  }, [path]);
+  return null;
+}
+
 /** A tapped push notification (public/sw.js) opens its page in the app that's already open. */
 function NotificationTaps() {
   const nav = useNavigate();
@@ -339,6 +363,7 @@ export default function App() {
       <ThemeSync />
       <GlobalKeys />
       <NotificationTaps />
+      <RouteMemory />
       <AlertEngine />
       <PaperEngine />
       <SyncManager />
