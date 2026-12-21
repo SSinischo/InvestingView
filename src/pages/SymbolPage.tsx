@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Bell, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FlaskConical, LayoutList, Maximize2, MoreHorizontal, Plus, Settings, Share2, ShoppingCart, Star } from 'lucide-react';
 import { useQuote, useQuoteStore } from '../lib/stream';
-import { useAsync, useIsMobile } from '../hooks/common';
+import { useAsync, useIsMobile, useMediaQuery } from '../hooks/common';
 import { fetchRecommendations, fetchSpark, fetchSummary } from '../lib/api';
 import { changeClass, displaySymbol, fmtChange, fmtCompact, fmtDate, fmtNum, fmtPct, fmtPrice, fmtTime, isNum, typeLabel } from '../lib/format';
 import { SymbolLogo } from '../components/SymbolLogo';
@@ -60,6 +60,9 @@ export default function SymbolPage() {
   const symbol = decodeURIComponent(params.symbol ?? 'AAPL').toUpperCase();
   const nav = useNavigate();
   const mobile = useIsMobile();
+  // A phone turned sideways: the chart fills the screen under the header and scrolls into view.
+  const landscapePhone = useMediaQuery('(pointer: coarse) and (orientation: landscape) and (max-height: 500px)');
+  const chartBoxRef = useRef<HTMLDivElement>(null);
   const q = useQuote(symbol);
   const detail = useCharts((st) => st.detail);
   const updateDetail = useCharts((st) => st.updateDetail);
@@ -87,6 +90,26 @@ export default function SymbolPage() {
   const tradeOnTop = sections[0] === 'trade';
 
   const pageRef = useRef<HTMLDivElement>(null);
+  const rotated = useRef(false);
+  useEffect(() => {
+    const first = !rotated.current;
+    rotated.current = true;
+    if (first && !landscapePhone) return;
+    // Once the rotation has settled and the chart has its new size: the chart keeps its bar spacing when it changes
+    // width, so show the preset's span again; and in landscape line the chart up just under the sticky header.
+    const id = setTimeout(() => {
+      const preset = RANGES.find((r) => r.id === rangeId);
+      if (!first && preset) setRangeReq((p) => ({ range: preset.range, nonce: p.nonce + 1 }));
+      const page = pageRef.current,
+        box = chartBoxRef.current;
+      const header = page?.firstElementChild;
+      if (!landscapePhone || !page || !box || !header) return;
+      const top = page.scrollTop + box.getBoundingClientRect().top - page.getBoundingClientRect().top - header.getBoundingClientRect().height;
+      page.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    }, 300);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [landscapePhone]);
   useEffect(() => {
     setTab('overview');
     setCompare([]);
@@ -275,7 +298,7 @@ export default function SymbolPage() {
                             {fmtPrice(price, q.priceHint)}
                           </span>
                           <span className={`tabular min-w-0 truncate text-lg font-semibold ${changeClass(c)}`}>
-                            {fmtChange(c, q.priceHint)} ({fmtPct(cp)})
+                            {fmtChange(c, q.priceHint, price)} ({fmtPct(cp)})
                           </span>
                         </div>
                         <div className="truncate text-xs text-muted">
@@ -295,7 +318,7 @@ export default function SymbolPage() {
                     <div className="tabular mt-1 text-sm">
                       <span className="font-semibold">{fmtPrice(ext.p, q.priceHint)}</span>{' '}
                       <span className={changeClass(ext.c)}>
-                        {fmtChange(ext.c, q.priceHint)} ({fmtPct(ext.cp)})
+                        {fmtChange(ext.c, q.priceHint, ext.p)} ({fmtPct(ext.cp)})
                       </span>{' '}
                       <span className="text-xs text-muted">{ext.label}</span>
                     </div>
@@ -307,7 +330,12 @@ export default function SymbolPage() {
               )}
             </div>
 
-            <div className="overflow-hidden border-y border-line md:rounded-lg md:border" style={{ height: mobile ? 'max(340px, 52dvh)' : 480 }}>
+            <div
+              ref={chartBoxRef}
+              className="overflow-hidden border-y border-line md:rounded-lg md:border"
+              // Landscape phones: the screen minus the sticky header and the range buttons below the chart.
+              style={{ height: landscapePhone ? 'max(200px, calc(var(--dvh) * 100 - 100px))' : mobile ? 'max(340px, 52dvh)' : 480 }}
+            >
               <ChartWidget
                 chart={chart}
                 onChange={(p) => {
