@@ -40,7 +40,7 @@ import { openDynamicListDialog } from './DynamicListDialog';
 import { useSettings, type ExtFormat, type ExtLabel, type ExtMode, type NameDisplay, type WlColumnId } from '../store/settings';
 import { SymbolLogo } from './SymbolLogo';
 import { Sparkline } from './Sparkline';
-import { Menu, Modal, confirmDialog, promptText, useMenu, toast, useToasts, type MenuItem } from './ui';
+import { Menu, Modal, confirmDialog, focusOnMount, promptText, useMenu, toast, useToasts, type MenuItem } from './ui';
 import {
   COLUMNS,
   extColumn,
@@ -569,7 +569,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
       {(filterOpen || flagFilter) && (
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line bg-panel2/40 px-2.5 py-1.5">
           <input
-            autoFocus={filterOpen}
+            ref={filterOpen ? focusOnMount : undefined}
             className="h-7 min-w-[100px] flex-1 bg-transparent text-xs outline-none placeholder:text-muted"
             placeholder="Filter symbols or names…"
             value={filterText}

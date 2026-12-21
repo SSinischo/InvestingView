@@ -458,7 +458,7 @@ export function DialogHost() {
             closeP(v);
           }}
         >
-          <input autoFocus className="input h-10 w-full" value={v} onChange={(e) => setV(e.target.value)} />
+          <input ref={focusOnMount} className="input h-10 w-full" value={v} onChange={(e) => setV(e.target.value)} />
         </form>
       </Modal>
       <Modal
@@ -482,3 +482,11 @@ export function DialogHost() {
     </>
   );
 }
+
+/**
+ * Ref callback that focuses an input when it mounts without scrolling anything, in place of autoFocus. Inside a
+ * sheet that is still sliding up from below the screen, autoFocus makes iOS pan the whole page to "reveal" the
+ * input, which leaves the sheet's top cut off once it lands. Still runs synchronously with the opening tap, so the
+ * phone keyboard opens. Keep it a stable reference, so React calls it only on mount.
+ */
+export const focusOnMount = (el: HTMLElement | null) => el?.focus({ preventScroll: true });

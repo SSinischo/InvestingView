@@ -8,7 +8,7 @@ import { toHex } from '../../indicators/lang/colors';
 import { EXAMPLES, STARTER } from '../../indicators/lang/examples';
 import { useCharts, type IndicatorInstance, type PlotStyle } from '../../store/charts';
 import { downloadFile, fmtNum, uid } from '../../lib/format';
-import { Modal, Tabs, confirmDialog, promptText, toast } from '../ui';
+import { Modal, Tabs, confirmDialog, focusOnMount, promptText, toast } from '../ui';
 import { CodeEditor, type CodeEditorHandle } from './CodeEditor';
 import { DRAW_COLORS } from './drawingTools';
 import { controllers } from './chartUi';
@@ -158,7 +158,7 @@ function IndicatorPicker({ opts, onClose }: { opts: PickerOpts; onClose: () => v
         {tab !== 'scripts' && (
           <div className="flex items-center gap-2 border-b border-line px-4 py-2">
             <Search size={16} className="text-muted" />
-            <input autoFocus className="h-9 flex-1 outline-none" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input ref={focusOnMount} className="h-9 flex-1 outline-none" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
         )}
         <Tabs
@@ -347,7 +347,7 @@ function SnippetDrawer({ onInsert, onClose }: { onInsert: (code: string) => void
       <div className="flex items-center gap-2 border-b border-line px-2 py-1">
         <Sparkles size={13} className="shrink-0 text-accent" />
         <input
-          autoFocus
+          ref={focusOnMount}
           className="h-6 min-w-0 flex-1 text-xs outline-none"
           placeholder="Search TA functions, plots, inputs…"
           value={q}
