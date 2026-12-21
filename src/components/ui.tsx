@@ -92,7 +92,9 @@ export function Modal({
   return createPortal(
     <div
       className={`fixed inset-0 z-50 flex bg-black/50 ${asSheet ? 'items-end' : 'items-center justify-center p-4'}`}
-      style={asSheet && kb.inset ? { paddingBottom: kb.inset } : undefined}
+      // With the keyboard up, cover exactly the visible area (the visual viewport) so the sheet's top can't be
+      // pushed above the screen edge however iOS has panned the page.
+      style={asSheet && kb.inset ? { top: kb.top, bottom: 'auto', height: kb.height } : undefined}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
@@ -105,7 +107,7 @@ export function Modal({
         style={
           asSheet
             ? {
-                ...(kb.inset ? { maxHeight: kb.height - 12, ...(full ? { height: kb.height - 12 } : {}), paddingBottom: 0 } : {}),
+                ...(kb.inset ? { maxHeight: kb.height - 8, ...(full ? { height: kb.height - 8 } : {}), paddingBottom: 0 } : {}),
                 ...(drag.dy ? { transform: `translateY(${drag.dy}px)`, transition: 'none' } : {}),
               }
             : { maxWidth: width }
@@ -209,7 +211,7 @@ export function Popover({
   if (!open) return null;
   if (asSheet)
     return createPortal(
-      <div className="fixed inset-0 z-[60] flex items-end bg-black/50" style={kb.inset ? { paddingBottom: kb.inset } : undefined} onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="fixed inset-0 z-[60] flex items-end bg-black/50" style={kb.inset ? { top: kb.top, bottom: 'auto', height: kb.height } : undefined} onClick={(e) => e.target === e.currentTarget && onClose()}>
         <div
           ref={ref}
           style={{

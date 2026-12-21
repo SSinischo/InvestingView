@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Check, Clock, Plus, Search, X } from 'lucide-react';
 import type { SearchResult } from '../../shared/types';
 import { searchSymbols } from '../lib/api';
@@ -79,6 +79,13 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
   const addSymbol = useWatchlists((s) => s.addSymbol);
   const removeSymbol = useWatchlists((s) => s.removeSymbol);
 
+  // Focus without scrolling. autoFocus fires while the sheet is still sliding up from below the screen, and iOS
+  // then pans the whole page up to "reveal" the input, leaving the sheet's top cut off once it lands. Still
+  // synchronous with the opening tap, so the phone keyboard opens.
+  useLayoutEffect(() => {
+    inputRef.current?.focus({ preventScroll: true });
+  }, []);
+
   useEffect(() => {
     const q = query.trim();
     if (!q) {
@@ -135,7 +142,10 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
           <Search size={18} className="text-muted" />
           <input
             ref={inputRef}
-            autoFocus
+            enterKeyHint="search"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={filter === 'options' ? 'Ticker, or e.g. AAPL 300c Dec 18' : 'Search symbol, company or option (AAPL 300c)'}

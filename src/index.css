@@ -90,6 +90,18 @@ body {
 }
 
 /*
+ * No rubber-band past the top or bottom of any pane. `overscroll-contain` only stops scroll chaining; iOS still
+ * bounces the pane itself, revealing a blank band above the first row. `none` stops the bounce too, and stops a
+ * list that has hit its end from panning the visual viewport while the keyboard is up. Unlayered, so it wins over
+ * the Tailwind utilities. Only scroll containers are affected.
+ */
+*,
+*::before,
+*::after {
+  overscroll-behavior: none;
+}
+
+/*
  * iOS home-screen mode (see main.tsx): pin the shell to the full screen height, since iOS reports a viewport
  * shorter than the screen there. iOS 27 also draws a frosted band under the status bar that reaches a little
  * past the safe-area inset and cannot be removed from the page, so push headers a bit further down to keep

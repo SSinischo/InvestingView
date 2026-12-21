@@ -81,19 +81,21 @@ export function useLocalState<T>(key: string, initial: T) {
  * iOS Safari and recent Android Chrome shrink only the visual viewport when the keyboard opens, so a bottom
  * sheet pinned to the layout viewport would otherwise sit behind the keyboard.
  */
-export function useKeyboardInset(active = true): { inset: number; height: number } {
-  const [state, setState] = useState({ inset: 0, height: 0 });
+export function useKeyboardInset(active = true): { inset: number; height: number; top: number } {
+  const [state, setState] = useState({ inset: 0, height: 0, top: 0 });
   useEffect(() => {
     const vv = window.visualViewport;
     if (!active || !vv) {
-      setState((s) => (s.inset === 0 && s.height === 0 ? s : { inset: 0, height: 0 }));
+      setState((s) => (s.inset === 0 && s.height === 0 && s.top === 0 ? s : { inset: 0, height: 0, top: 0 }));
       return;
     }
     const update = () => {
       const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
       // Ignore small differences (browser toolbars collapsing); only a keyboard covers this much.
-      const next = inset > 80 ? { inset, height: Math.round(vv.height) } : { inset: 0, height: 0 };
-      setState((s) => (s.inset === next.inset && s.height === next.height ? s : next));
+      // `top` is how far iOS has panned the visual viewport down the layout viewport. Overlays position themselves
+      // from it and `height` instead of from innerHeight, which is wrong in iOS home-screen mode (see main.tsx).
+      const next = inset > 80 ? { inset, height: Math.round(vv.height), top: Math.max(0, Math.round(vv.offsetTop)) } : { inset: 0, height: 0, top: 0 };
+      setState((s) => (s.inset === next.inset && s.height === next.height && s.top === next.top ? s : next));
     };
     update();
     vv.addEventListener('resize', update);
