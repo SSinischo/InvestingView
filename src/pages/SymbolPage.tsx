@@ -230,10 +230,18 @@ export default function SymbolPage() {
                       const r = readout && (readout.hovering || readout.base === 'anchor' || (!dayView && readout.base === 'window')) ? readout : null;
                       const scrubbing = !!r?.hovering;
                       const price = scrubbing ? r!.price : q.price;
-                      const c = r ? r.change + (scrubbing ? 0 : (q.price ?? r.price) - r.price) : q.change;
-                      const cp = r && isNum(q.price) ? (c! / (r.price - r.change)) * 100 : q.changePercent;
+                      // Scrubbing reports the chart's own figures; otherwise the live price against the chart's baseline.
+                      const base = r ? r.price - r.change : 0;
+                      const c = !r ? q.change : scrubbing ? r.change : (q.price ?? r.price) - base;
+                      const cp = !r ? q.changePercent : scrubbing ? r.pct : (c! / base) * 100;
                       const since = (t?: number) => (t ? `since ${chartDate(t, detail.interval)}` : '');
-                      const label = scrubbing ? chartDate(r!.t, detail.interval, true) : r ? since(r.baseT) : dayView || !rangeId ? 'Today' : '';
+                      const label = scrubbing
+                        ? `${chartDate(r!.t, detail.interval, true)}${r!.base === 'toNow' ? ' → now' : ''}`
+                        : r
+                          ? since(r.baseT)
+                          : dayView || !rangeId
+                            ? 'Today'
+                            : '';
                       return (
                         <>
                           <span

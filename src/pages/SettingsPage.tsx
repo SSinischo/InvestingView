@@ -386,6 +386,8 @@ export default function SettingsPage() {
           <Toggle label="Indicator values in chart legend" checked={s.chartLegendIndValues} onChange={(v) => s.set({ chartLegendIndValues: v })} />
           <Toggle label="Indicator price-axis labels" checked={s.chartIndPriceLabels} onChange={(v) => s.set({ chartIndPriceLabels: v })} />
           <Toggle label="Collapse indicator list by default on mobile" checked={s.chartMobileCollapseInds} onChange={(v) => s.set({ chartMobileCollapseInds: v })} />
+          <Toggle label="1D touch: change from the touched point to now" checked={s.chartScrubToNow} onChange={(v) => s.set({ chartScrubToNow: v })} />
+          <Toggle label="Touch: snap to open, close, high, low and round times" checked={s.chartScrubSnap} onChange={(v) => s.set({ chartScrubSnap: v })} />
           <details className="group border-y border-line py-1.5">
             <summary className="flex cursor-pointer list-none items-center justify-between py-1">
               <span>

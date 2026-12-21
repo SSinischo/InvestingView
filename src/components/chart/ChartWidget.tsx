@@ -23,6 +23,7 @@ import { syncBus } from './syncBus';
 import { useIsMobile } from '../../hooks/common';
 import { localDateUtc, tzOffset } from '../../../shared/tz';
 import { dayBaselines } from './dayChange';
+import { pickSnap, snapCandidates, type SnapContext } from './scrubSnap';
 import type { Bar } from '../../indicators/registry';
 
 export interface ChartWidgetProps {
@@ -63,8 +64,11 @@ export interface ChartReadout {
   t: number;
   /** True while a finger or the mouse is reading a bar rather than showing the latest one. */
   hovering: boolean;
-  /** What the change is measured from: the window's first bar, a start point the user dropped, or the day/prior bar. */
-  base: 'window' | 'anchor' | 'day' | 'bar';
+  /**
+   * What the change is measured from: the window's first bar, a start point the user dropped, or the day/prior
+   * bar. 'toNow' is the reverse: the change from the touched bar to the latest one.
+   */
+  base: 'window' | 'anchor' | 'day' | 'bar' | 'toNow';
   /** Time of the first bar of the window, or of the start point. */
   baseT?: number;
 }
@@ -435,13 +439,27 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
       anchorIdx !== null ? bars[anchorIdx]?.c : win ? win.base : dayBase ? dayBase[i] : bars[i - 1]?.c,
     [anchorIdx, win, dayBase, bars],
   );
-  const baseC = bar ? baseFor(idx) : undefined;
-  const ch = bar && baseC ? bar.c - baseC : undefined;
+  // 1D on the symbol page: the finger reads the change from the touched bar to now.
+  const toNow = !!props.scrub && !!props.dayChange && settings.chartScrubToNow && anchorIdx === null && !replay?.active;
+  const toNowActive = toNow && hover !== null && hover < bars.length - 1;
+  const baseC = bar ? (toNowActive ? bar.c : baseFor(idx)) : undefined;
+  const ch = bar && baseC ? (toNowActive ? bars[bars.length - 1].c - bar.c : bar.c - baseC) : undefined;
   const chPct = ch !== undefined ? (ch / baseC!) * 100 : undefined;
+  const snapCtx = useMemo<SnapContext | null>(
+    () =>
+      props.scrub && settings.chartScrubSnap
+        ? {
+            intraday: data.iv.kind === 'intraday',
+            offAt: (t: number) => (data.meta.timezone ? tzOffset(t, data.meta.timezone) : data.meta.gmtOffset),
+            regular: isEq ? regular : undefined,
+          }
+        : null,
+    [props.scrub, settings.chartScrubSnap, data.iv.kind, data.meta.timezone, data.meta.gmtOffset, isEq, regular],
+  );
   // Drop the start point when the symbol, interval or requested range changes.
   useEffect(() => setAnchorT(null), [chart.symbol, chart.interval, props.rangeRequest?.nonce]);
   const onReadout = props.onReadout;
-  const readoutKey = bar && ch !== undefined ? `${bar.t}|${bar.c}|${ch}|${hover !== null}|${anchorIdx}|${win?.i}` : '';
+  const readoutKey = bar && ch !== undefined ? `${bar.t}|${bar.c}|${ch}|${hover !== null}|${anchorIdx}|${win?.i}|${toNowActive}` : '';
   useEffect(() => {
     if (!onReadout) return;
     if (!bar || ch === undefined || chPct === undefined) return onReadout(null);
@@ -451,8 +469,8 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
       pct: chPct,
       t: bar.t,
       hovering: hover !== null,
-      base: anchorIdx !== null ? 'anchor' : win ? 'window' : dayBase ? 'day' : 'bar',
-      baseT: anchorIdx !== null ? bars[anchorIdx].t : win ? bars[win.i].t : undefined,
+      base: toNowActive ? 'toNow' : anchorIdx !== null ? 'anchor' : win ? 'window' : dayBase ? 'day' : 'bar',
+      baseT: toNowActive ? bar.t : anchorIdx !== null ? bars[anchorIdx].t : win ? bars[win.i].t : undefined,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onReadout, readoutKey]);
@@ -583,6 +601,8 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
             bars={bars}
             baseFor={baseFor}
             anchor={anchorIdx}
+            toNow={toNow}
+            snap={snapCtx}
             onAnchor={(i) => setAnchorT(i === null ? null : bars[i].t)}
             hint={hint}
             fmtTime={fmtBarTime}
@@ -627,7 +647,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
                   <span className={changeClass(ch)}>
                     {ch > 0 ? '+' : ''}
                     {fmtPrice(ch, hint)} ({chPct! > 0 ? '+' : ''}
-                    {chPct!.toFixed(2)}%)
+                    {chPct!.toFixed(2)}%){toNowActive && <span className="text-muted"> → now</span>}
                   </span>
                 )}
                 {settings.showVolume && bar.v > 0 && (
@@ -808,6 +828,8 @@ function ScrubLayer({
   bars,
   baseFor,
   anchor,
+  toNow,
+  snap,
   onAnchor,
   hint,
   fmtTime,
@@ -821,6 +843,10 @@ function ScrubLayer({
   baseFor: (i: number) => number | undefined;
   /** Index of the dropped start point, if any. */
   anchor: number | null;
+  /** One finger shades from the touched bar to the latest one (the change reads "to now"). */
+  toNow?: boolean;
+  /** Snap the finger lightly to meaningful bars; null for none. */
+  snap: SnapContext | null;
   onAnchor?: (i: number | null) => void;
   hint?: number;
   fmtTime: (t: number, withDate?: boolean) => string;
@@ -836,14 +862,32 @@ function ScrubLayer({
   const gesture = useRef<Gesture | null>(null);
   const kinetic = useRef(0);
   const [xs, setXs] = useState<number[]>([]);
-  const idxAt = (x: number) => {
+  const rawIdxAt = (x: number) => {
     const l = engine.xToLogical(x);
     return l === null ? null : Math.max(0, Math.min(bars.length - 1, Math.round(l)));
   };
+  const cands = useMemo(() => (snap ? snapCandidates(bars, snap) : []), [bars, snap]);
+  /** The bar a finger at x lands on, after snapping, and the snap target's label. */
+  const pick = (x: number): { i: number; label?: string } | null => {
+    const raw = rawIdxAt(x);
+    if (raw === null || !snap) return raw === null ? null : { i: raw };
+    const r = engine.getVisibleLogicalRange();
+    if (!r) return { i: raw };
+    const from = Math.max(0, Math.ceil(r.from)),
+      to = Math.min(bars.length - 1, Math.floor(r.to));
+    return pickSnap(x, raw, cands, bars, from, to, ref.current?.clientWidth ?? 300, (i) => engine.logicalToX(i));
+  };
+  const idxAt = (x: number) => pick(x)?.i ?? null;
+  const lastSnap = useRef<number | null>(null);
   const sync = () => {
     const v = [...pts.current.values()].sort((a, b) => a - b).slice(0, 2);
     setXs(v);
-    onHover(v.length === 1 ? idxAt(v[0]) : null);
+    const p = v.length === 1 ? pick(v[0]) : null;
+    // A tiny tick when the finger catches a snap target (Android; iOS web has no vibration API).
+    const snappedTo = p && p.i !== rawIdxAt(v[0]) ? p.i : null;
+    if (snappedTo !== null && snappedTo !== lastSnap.current) navigator.vibrate?.(6);
+    lastSnap.current = snappedTo;
+    onHover(p ? p.i : null);
   };
   const local = (e: RPointerEvent) => {
     const r = ref.current!.getBoundingClientRect();
@@ -932,10 +976,15 @@ function ScrubLayer({
     return () => el.removeEventListener('touchmove', fn);
   }, []);
 
-  let idx = [...new Set(xs.map(idxAt).filter((i): i is number => i !== null))];
+  const picks = xs.map(pick).filter((p): p is { i: number; label?: string } => p !== null);
+  const labels = new Map(picks.filter((p) => p.label).map((p) => [p.i, p.label!]));
+  let idx = [...new Set(picks.map((p) => p.i))];
   // A start point pairs with the finger (or the latest bar) for a measurement; two fingers override it.
   const fromAnchor = anchor !== null && anchor < bars.length && idx.length < 2;
   if (fromAnchor) idx = [...new Set([anchor!, idx[0] ?? bars.length - 1])];
+  // 1D: one finger pairs with the latest bar, lightly shaded, with the numbers in the legend and header.
+  const toNowPair = !!toNow && !fromAnchor && idx.length === 1;
+  if (toNowPair) idx = [...new Set([idx[0], bars.length - 1])];
   idx.sort((a, b) => a - b);
   const h = engine.mainPaneHeight();
   const points = idx.map((i) => ({ i, x: engine.logicalToX(i) ?? 0, y: engine.priceToY(bars[i].c) }));
@@ -1044,7 +1093,18 @@ function ScrubLayer({
       {points.length > 0 && (
         <div className="pointer-events-none absolute inset-0 z-[4]">
           {measuring && (
-            <div className="absolute top-0" style={{ left: measuring[0].x, width: measuring[1].x - measuring[0].x, height: h, background: color(ch) + '22' }} />
+            <div className="absolute top-0" style={{ left: measuring[0].x, width: measuring[1].x - measuring[0].x, height: h, background: color(ch) + (toNowPair ? '14' : '22') }} />
+          )}
+          {points.map((p) =>
+            labels.has(p.i) ? (
+              <div
+                key={'l' + p.i}
+                className="absolute -translate-x-1/2 rounded bg-panel2 px-1 text-[10px] font-semibold leading-4 text-fg shadow"
+                style={{ left: Math.max(18, p.x), top: Math.max(0, h - 20) }}
+              >
+                {labels.get(p.i)}
+              </div>
+            ) : null,
           )}
           {points.map((p) => (
             <div key={p.i}>
@@ -1054,7 +1114,7 @@ function ScrubLayer({
               )}
             </div>
           ))}
-          {m && (
+          {m && !toNowPair && (
             <div className="tabular absolute left-0 right-0 top-0 flex flex-wrap items-center gap-x-2 bg-panel/95 px-2 py-1 text-[12.5px] leading-5">
               <span className="text-[11px] font-medium text-muted">
                 {fmtTime(m.a.t)} → {fmtTime(m.b.t, !sameDay)}

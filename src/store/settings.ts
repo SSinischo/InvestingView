@@ -120,6 +120,10 @@ export interface SettingsState {
   chartLegendIndValues: boolean;
   chartMobileCollapseInds: boolean;
   chartIndPriceLabels: boolean;
+  /** Symbol page 1D chart: scrubbing shows the change from the touched bar to now (else from the previous close). */
+  chartScrubToNow: boolean;
+  /** Scrubbing the symbol page chart snaps lightly to the open, close, high, low and round times. */
+  chartScrubSnap: boolean;
   timezone: string; // 'exchange' | 'local' | IANA name
   extendedHours: boolean;
   showSparklines: boolean;
@@ -225,6 +229,8 @@ export const useSettings = create<SettingsState>()(
       chartLegendIndValues: true,
       chartMobileCollapseInds: false,
       chartIndPriceLabels: true,
+      chartScrubToNow: true,
+      chartScrubSnap: true,
       timezone: 'exchange',
       extendedHours: true,
       ...WATCHLIST_DISPLAY_DEFAULTS,
