@@ -87,6 +87,14 @@ function sortValue(key: SortKey, s: string, q: LiveQuote | undefined, ext: RowVi
   return COLUMNS[key]?.value(q);
 }
 
+const BADGE_NAMES: Record<RowView['badge'], string> = { percent: '% change', change: 'change', marketCap: 'market cap' };
+
+/** Market cap, or net assets for a fund; indices and crypto pairs without either show a dash, never a stray %. */
+function capText(q: LiveQuote | undefined): string {
+  const cap = q?.marketCap ?? q?.netAssets;
+  return cap ? fmtCompact(cap) : '—';
+}
+
 function compareSortVal(a: number | string | undefined, b: number | string | undefined, dir: 1 | -1): number {
   const ma = a === undefined || (typeof a === 'number' && !Number.isFinite(a));
   const mb = b === undefined || (typeof b === 'number' && !Number.isFinite(b));
@@ -1127,8 +1135,10 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
 
   if (p.page) {
     const changeText =
-      v.badge === 'change' ? fmtChange(q?.change, hint, q?.price) : v.badge === 'marketCap' ? (q?.marketCap ? fmtCompact(q.marketCap) : fmtPct(q?.changePercent)) : fmtPct(q?.changePercent);
+      v.badge === 'change' ? fmtChange(q?.change, hint, q?.price) : v.badge === 'marketCap' ? capText(q) : fmtPct(q?.changePercent);
     const badge = v.badgeStyle === 'badge';
+    // Market cap isn't a move, so it never wears the up/down colours.
+    const capMode = v.badge === 'marketCap';
     return (
       <div className={`relative overflow-hidden border-b border-line ${p.dropTarget ? 'border-t-2 border-t-accent' : ''}`} {...common}>
         {swipe < 0 && (
@@ -1207,11 +1217,13 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
                 </span>
                 <button
                   className={`tabular rounded px-1.5 text-right font-semibold ${v.compact ? 'min-w-[70px] py-px text-[12px]' : 'min-w-[78px] py-0.5 text-[13px]'} ${
-                    badge ? `text-white ${!q || !q.changePercent ? 'bg-muted/60' : q.changePercent > 0 ? 'bg-up' : 'bg-down'}` : v.badge === 'marketCap' ? 'text-muted' : changeClass(q?.changePercent)
+                    capMode ? (badge ? 'bg-hover text-fg' : 'text-muted') : badge ? `text-white ${!q || !q.changePercent ? 'bg-muted/60' : q.changePercent > 0 ? 'bg-up' : 'bg-down'}` : changeClass(q?.changePercent)
                   }`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setSettings({ watchlistDisplay: v.badge === 'percent' ? 'change' : v.badge === 'change' ? 'marketCap' : 'percent' });
+                    const next = v.badge === 'percent' ? 'change' : v.badge === 'change' ? 'marketCap' : 'percent';
+                    setSettings({ watchlistDisplay: next });
+                    toast(`Showing ${BADGE_NAMES[next]}`, 'Tap the value on any row to switch', 'info', 1800);
                   }}
                   title="Tap to switch between % change, change and market cap"
                 >

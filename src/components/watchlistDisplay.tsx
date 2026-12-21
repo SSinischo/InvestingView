@@ -80,7 +80,7 @@ export const COLUMNS: Record<WlColumnId, ColumnDef> = {
       return { text: isNum(r) ? `${r.toFixed(2)}×` : '—', cls: isNum(r) && r >= 2 ? 'text-accent font-medium' : 'text-muted' };
     },
   },
-  marketCap: { label: 'Market cap', head: 'Mkt cap', min: 48, fr: 0.9, value: (q) => q.marketCap, render: (q) => ({ text: fmtCompact(q.marketCap), cls: 'text-muted' }) },
+  marketCap: { label: 'Market cap', head: 'Mkt cap', min: 48, fr: 0.9, value: (q) => q.marketCap ?? q.netAssets, render: (q) => ({ text: fmtCompact(q.marketCap ?? q.netAssets), cls: 'text-muted' }) },
   pe: { label: 'P/E (TTM)', head: 'P/E', min: 40, fr: 0.6, value: (q) => q.pe, render: (q) => ({ text: fmtNum(q.pe, 1), cls: 'text-muted' }) },
   forwardPe: { label: 'Forward P/E', head: 'Fwd P/E', min: 44, fr: 0.6, value: (q) => q.forwardPe, render: (q) => ({ text: fmtNum(q.forwardPe, 1), cls: 'text-muted' }) },
   dividendYield: {
