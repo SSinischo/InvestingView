@@ -75,6 +75,7 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
   const [loading, setLoading] = useState(false);
   const [sel, setSel] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const touchY = useRef(0);
   const list = useActiveList();
   const addSymbol = useWatchlists((s) => s.addSymbol);
   const removeSymbol = useWatchlists((s) => s.removeSymbol);
@@ -176,7 +177,14 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
             </button>
           ))}
         </div>
-        <div className="min-h-0 flex-1 overflow-auto">
+        {/* Dragging the results puts the keyboard away, like a native list, so more of them fit on screen. */}
+        <div
+          className="min-h-0 flex-1 overflow-auto"
+          onTouchStart={(e) => (touchY.current = e.touches[0].clientY)}
+          onTouchMove={(e) => {
+            if (Math.abs(e.touches[0].clientY - touchY.current) > 12 && document.activeElement === inputRef.current) inputRef.current?.blur();
+          }}
+        >
           {!query.trim() && (
             <div className="flex items-center gap-1.5 px-4 pb-1 pt-2 text-xs font-semibold uppercase text-muted">
               <Clock size={12} /> Recent & popular
