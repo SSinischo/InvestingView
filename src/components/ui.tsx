@@ -35,6 +35,7 @@ function useEscapeLayer(active: boolean, onClose: () => void) {
 /** Drag-down-to-dismiss touch handlers for mobile bottom-sheet handle bars. */
 function useSheetDragDismiss(onClose: () => void) {
   const startY = useRef<number | null>(null);
+  const content = useRef<number | null>(null);
   const [dy, setDy] = useState(0);
   return {
     dy,
@@ -60,7 +61,45 @@ function useSheetDragDismiss(onClose: () => void) {
         setDy(0);
       },
     },
+    // Pulling down on the content while it's already at the top drags the sheet too, like an iOS sheet.
+    contentProps: {
+      onTouchStart: (e: React.TouchEvent<HTMLElement>) => {
+        content.current = e.touches.length === 1 && canPullFrom(e.target as Element, e.currentTarget) ? e.touches[0].clientY : null;
+      },
+      onTouchMove: (e: React.TouchEvent<HTMLElement>) => {
+        if (content.current === null) return;
+        // An inner list that has scrolled since the touch began keeps the gesture for itself.
+        if (!canPullFrom(e.target as Element, e.currentTarget)) {
+          content.current = null;
+          setDy(0);
+          return;
+        }
+        // A little slack so a scroll that starts with a twitch downwards doesn't move the sheet.
+        const delta = e.touches[0].clientY - content.current - 10;
+        setDy(Math.max(0, delta));
+      },
+      onTouchEnd: () => {
+        if (content.current === null) return;
+        content.current = null;
+        if (dy > 110) onClose();
+        setDy(0);
+      },
+      onTouchCancel: () => {
+        content.current = null;
+        setDy(0);
+      },
+    },
   };
+}
+
+/** A pull-down from `target` may drag its sheet: not from text fields or canvases, nor inside a list scrolled down. */
+function canPullFrom(target: Element, sheet: Element) {
+  if (sheet.scrollTop > 0) return false;
+  for (let el: Element | null = target; el && el !== sheet; el = el.parentElement) {
+    if (/^(INPUT|TEXTAREA|SELECT|CANVAS)$/.test(el.tagName) || (el as HTMLElement).isContentEditable) return false;
+    if (el.scrollTop > 0) return false;
+  }
+  return true;
 }
 
 // ------------------------------------------------------------------ Modal / bottom sheet
@@ -119,14 +158,16 @@ export function Modal({
           </div>
         )}
         {title !== undefined && (
-          <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
+          <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-3" {...(asSheet ? drag.handleProps : {})}>
             <div className="text-base font-semibold">{title}</div>
             <button className="icon-btn" onClick={onClose} aria-label="Close">
               <X size={18} />
             </button>
           </div>
         )}
-        <div className="min-h-0 flex-1 overflow-auto">{children}</div>
+        <div className="min-h-0 flex-1 overflow-auto" {...(asSheet ? drag.contentProps : {})}>
+          {children}
+        </div>
         {footer && <div className="flex shrink-0 justify-end gap-2 border-t border-line px-4 py-3">{footer}</div>}
       </div>
     </div>,
@@ -218,6 +259,7 @@ export function Popover({
             ...(kb.inset ? { maxHeight: kb.height - 12, paddingBottom: 0 } : {}),
             ...(drag.dy ? { transform: `translateY(${drag.dy}px)`, transition: 'none' } : {}),
           }}
+          {...drag.contentProps}
           className={`animate-slide-up pb-safe max-h-[calc(var(--dvh)*82)] w-full overflow-y-auto overscroll-contain rounded-t-2xl bg-panel text-[15px] text-fg shadow-2xl [&>*]:!w-full ${className}`}
         >
           <div className="sticky top-0 z-[1] bg-panel pb-1 pt-2 touch-none" {...drag.handleProps}>
