@@ -901,7 +901,7 @@ function ScrubLayer({
     const p = v.length === 1 ? pick(v[0]) : null;
     // A tiny tick when the finger catches a snap target (Android; iOS web has no vibration API).
     const snappedTo = p && p.i !== rawIdxAt(v[0]) ? p.i : null;
-    if (snappedTo !== null && snappedTo !== lastSnap.current) navigator.vibrate?.(6);
+    if (snappedTo !== null && snappedTo !== lastSnap.current && useSettings.getState().haptics) navigator.vibrate?.(6);
     lastSnap.current = snappedTo;
     onHover(p ? p.i : null);
   };

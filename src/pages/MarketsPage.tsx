@@ -129,6 +129,8 @@ function EarningsToday({ onEmpty }: { onEmpty?: (empty: boolean) => void }) {
   const rows = (data.data?.rows ?? [])
     .filter((r) => String(r.startdatetime ?? '').slice(0, 10) === today && typeof r.ticker === 'string')
     .sort((a, b) => Number(b.intradaymarketcap ?? 0) - Number(a.intradaymarketcap ?? 0))
+    // The calendar can list a company twice (e.g. a call and a release); show it once.
+    .filter((r, i, all) => all.findIndex((x) => x.ticker === r.ticker) === i)
     .slice(0, 8);
   const empty = !data.loading && !rows.length;
   onEmpty?.(empty);

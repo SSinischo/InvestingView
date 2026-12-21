@@ -157,7 +157,7 @@ export function OptionChainView({ symbol, initialExp, onBuilder }: { symbol: str
         <ColumnPicker mobile={mobile} />
       </div>
       <div className="mb-2 text-[11px] text-muted">
-        Click <b>Bid</b> to sell or <b>Ask</b> to buy into the strategy builder; click any other cell for the contract menu. Shaded = in the money. Greeks use IV solved from the mid
+        {mobile ? 'Tap' : 'Click'} <b>Bid</b> to sell or <b>Ask</b> to buy into the strategy builder; {mobile ? 'tap' : 'click'} any other cell for the contract menu. Shaded = in the money. Greeks use IV solved from the mid
         price. Option quotes are delayed about 15 minutes.
       </div>
       <div className="overflow-hidden rounded-lg border border-line">
