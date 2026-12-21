@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 // Treat both narrow screens and landscape phones (coarse pointer with short viewport) as mobile so rotating a phone
 // never abruptly swaps Watchlist/MobileTabs for the desktop layout.
@@ -106,4 +106,45 @@ export function useKeyboardInset(active = true): { inset: number; height: number
     };
   }, [active]);
   return state;
+}
+
+const scrollMemory = new Map<string, number>();
+/**
+ * Remembers where a scroll pane was, per key, across unmounts, so going back from a symbol page lands on the
+ * same row of a long list instead of the top. Rows often arrive a moment after mounting, so restoring keeps
+ * trying for about a second until the pane is tall enough, and stops as soon as the user scrolls.
+ */
+export function useScrollMemory<T extends HTMLElement>(key: string) {
+  const ref = useRef<T>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const want = scrollMemory.get(key) ?? 0;
+    let raf = 0;
+    let tries = 0;
+    let restoring = want > 0;
+    const restore = () => {
+      if (!restoring) return;
+      el.scrollTop = want;
+      if (el.scrollHeight - el.clientHeight >= want || ++tries > 60) restoring = false;
+      else raf = requestAnimationFrame(restore);
+    };
+    restore();
+    const onScroll = () => {
+      if (!restoring) scrollMemory.set(key, el.scrollTop);
+    };
+    const stop = () => {
+      restoring = false;
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    el.addEventListener('touchstart', stop, { passive: true });
+    el.addEventListener('wheel', stop, { passive: true });
+    return () => {
+      cancelAnimationFrame(raf);
+      el.removeEventListener('scroll', onScroll);
+      el.removeEventListener('touchstart', stop);
+      el.removeEventListener('wheel', stop);
+    };
+  }, [key]);
+  return ref;
 }

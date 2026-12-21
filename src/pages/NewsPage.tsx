@@ -3,7 +3,7 @@ import { NEWS_FEEDS, NewsList } from '../components/NewsList';
 import { PageHeader } from '../components/PageHeader';
 import { Tabs } from '../components/ui';
 import { useActiveList, isSection } from '../store/watchlists';
-import { useAsync } from '../hooks/common';
+import { useAsync, useScrollMemory } from '../hooks/common';
 import { fetchCalendar } from '../lib/api';
 
 type Tab = 'top' | 'watchlist' | 'stocks' | 'earnings' | 'economy' | 'tech' | 'commodities' | 'crypto';
@@ -30,6 +30,7 @@ function useEarningsTickers(enabled: boolean) {
 
 export default function NewsPage() {
   const [tab, setTab] = useState<Tab>('top');
+  const scrollRef = useScrollMemory<HTMLDivElement>(`news:${tab}`);
   const list = useActiveList();
   const symbols = useMemo(() => list.items.filter((i) => !isSection(i)).slice(0, 30), [list.items]);
   const earn = useEarningsTickers(tab === 'earnings');
@@ -53,7 +54,7 @@ export default function NewsPage() {
           ]}
         />
       </PageHeader>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="mx-auto max-w-3xl px-3">
           {feed.length ? (
             <NewsList key={tab} symbols={feed} count={tab === 'watchlist' ? 10 : 20} limit={80} />

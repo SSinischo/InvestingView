@@ -54,7 +54,7 @@ import {
   symbolLines,
 } from './watchlistDisplay';
 import { openSymbolSearch } from './SymbolSearch';
-import { useIsMobile } from '../hooks/common';
+import { useIsMobile, useScrollMemory } from '../hooks/common';
 import { openAlertDialog } from './AlertDialog';
 import { openOrderTicket } from './OrderTicket';
 import { symbolName } from '../lib/symbols';
@@ -118,6 +118,7 @@ export interface WatchlistProps {
 export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenChart, topSlot, headerRight }: WatchlistProps) {
   const mobile = useIsMobile();
   const list = useActiveList();
+  const rowsRef = useScrollMemory<HTMLDivElement>(`wl:${variant}:${list.id}`);
   const wl = useWatchlists();
   const settings = useSettings();
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 } | null>(null);
@@ -669,7 +670,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
         </div>
       )}
       {/* Rows */}
-      <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain ${page ? 'overflow-x-hidden' : 'overflow-x-auto'}`} onDragOver={(e) => drag && e.preventDefault()}>
+      <div ref={rowsRef} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain ${page ? 'overflow-x-hidden' : 'overflow-x-auto'}`} onDragOver={(e) => drag && e.preventDefault()}>
         <div style={page ? undefined : { minWidth: gridMinWidth }}>
         {topSlot && <div className="border-b border-line">{topSlot}</div>}
         {/* Column headers: sticky, and scroll sideways with the rows when the columns don't fit */}

@@ -5,7 +5,7 @@ import { MarketStrip } from '../components/MarketStrip';
 import { QuoteList } from '../components/QuoteList';
 import { NEWS_FEEDS, NewsList } from '../components/NewsList';
 import { Tabs } from '../components/ui';
-import { useAsync, useIsMobile } from '../hooks/common';
+import { useAsync, useIsMobile, useScrollMemory } from '../hooks/common';
 import { fetchCalendar, fetchPredefined, fetchTrending } from '../lib/api';
 import { useQuotesMap } from '../lib/stream';
 import { changeClass, fmtCompact, fmtNum, fmtPct } from '../lib/format';
@@ -206,12 +206,13 @@ export default function MarketsPage() {
   const nav = useNavigate();
   const [region, setRegion] = useState<'us' | 'world'>('us');
   const [noEarnings, setNoEarnings] = useState(false);
+  const scrollRef = useScrollMemory<HTMLDivElement>('markets');
 
   const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   const visibleSections = noEarnings ? SECTIONS.filter(([id]) => id !== 'mk-earnings') : SECTIONS;
   return (
     <div className="flex h-full">
-      <div className="min-w-0 flex-1 overflow-y-auto overscroll-contain">
+      <div ref={scrollRef} className="min-w-0 flex-1 overflow-y-auto overscroll-contain">
         {mobile && (
           <div className="flex items-center gap-2 px-3 pb-1 pt-[max(4px,var(--safe-top))]">
             <h1 className="text-xl font-bold">Markets</h1>
