@@ -180,6 +180,16 @@ export const MOBILE_TAB_META: Record<MobileTabId, { to: MobileTabId; label: stri
   '/calendar': { to: '/calendar', label: 'Calendar', icon: CalendarDays },
 };
 
+/**
+ * Tapping the tab you're already on scrolls its page back to the top, as in iOS apps. (iOS's own tap-the-status-
+ * bar shortcut only scrolls the document, which never scrolls here.)
+ */
+function scrollMainToTop() {
+  document.querySelectorAll<HTMLElement>('main .overflow-y-auto, main .overflow-auto').forEach((el) => {
+    if (el.scrollTop > 0) el.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+}
+
 function MobileTabs() {
   const loc = useLocation();
   const rawTabs = useSettings((s) => s.mobileTabs);
@@ -202,6 +212,7 @@ function MobileTabs() {
           <NavLink
             key={t.to}
             to={t.to === '/' ? '/watchlist' : t.to}
+            onClick={() => active && scrollMainToTop()}
             className={`relative flex flex-1 flex-col items-center gap-0.5 pb-1 pt-2 text-[10px] font-medium ${active ? 'text-accent' : 'text-muted'}`}
           >
             <t.icon size={22} strokeWidth={1.75} />
