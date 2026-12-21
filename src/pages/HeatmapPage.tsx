@@ -35,14 +35,24 @@ const STOPS: [number, string][] = [
   [2, '#2f9e4f'],
   [3, '#30cc5a'],
 ];
-function heatColor(v: number | undefined, scale = 1) {
+/** Drawdown from 52-week high is <= 0%: near highs are green, deeper pullbacks grade to red. */
+const HI52_STOPS: [number, string][] = [
+  [-30, '#f63538'],
+  [-20, '#bf4045'],
+  [-12, '#8b444e'],
+  [-6, '#414554'],
+  [-3, '#35764e'],
+  [-1, '#2f9e4f'],
+  [0, '#30cc5a'],
+];
+function heatColor(v: number | undefined, scale = 1, stops = STOPS) {
   if (!isNum(v)) return '#414554';
   const x = v / scale;
-  if (x <= STOPS[0][0]) return STOPS[0][1];
-  if (x >= STOPS[STOPS.length - 1][0]) return STOPS[STOPS.length - 1][1];
-  for (let i = 0; i < STOPS.length - 1; i++) {
-    const [a, ca] = STOPS[i],
-      [b, cb] = STOPS[i + 1];
+  if (x <= stops[0][0]) return stops[0][1];
+  if (x >= stops[stops.length - 1][0]) return stops[stops.length - 1][1];
+  for (let i = 0; i < stops.length - 1; i++) {
+    const [a, ca] = stops[i],
+      [b, cb] = stops[i + 1];
     if (x >= a && x <= b) {
       const t = (x - a) / (b - a);
       const p = (c: string, k: number) => parseInt(c.slice(k, k + 2), 16);
@@ -82,7 +92,7 @@ export default function HeatmapPage() {
       return all
         .map(([g, s]) => {
           const q = m.get(s);
-          return q ? { symbol: s, name: q.shortName ?? q.name, sector: g, marketCap: q.marketCap || (q.avgVolume ?? 1) * q.price, changePercent: q.changePercent, price: q.price } : null;
+          return q ? { symbol: s, name: q.shortName ?? q.name, sector: g, marketCap: q.netAssets || q.marketCap || (q.avgVolume ?? 1) * q.price, changePercent: q.changePercent, price: q.price } : null;
         })
         .filter(Boolean) as HeatmapItem[];
     },
@@ -95,18 +105,38 @@ export default function HeatmapPage() {
   useSubscribe(items.map((i) => i.symbol));
   const quotes = useQuoteStore((s) => s.quotes);
 
+  // Regular-session day change: during overnight/pre-market rollover, most stocks haven't traded yet and rolled
+  // quotes would turn the entire heatmap gray 0.00%.
+  const regChangePct = (it: HeatmapItem) => {
+    const q = quotes[it.symbol];
+    if (!q) return it.changePercent;
+    return q.reg ? q.reg.changePercent : q.changePercent;
+  };
+  const metric = (it: HeatmapItem) => {
+    const q = quotes[it.symbol];
+    if (colorBy === 'w52') return q?.fiftyTwoWeekChangePercent;
+    if (colorBy === 'hi52') {
+      const p = q?.reg ? q.reg.price : (q?.price ?? it.price);
+      return q?.fiftyTwoWeekHigh ? ((p - q.fiftyTwoWeekHigh) / q.fiftyTwoWeekHigh) * 100 : undefined;
+    }
+    return regChangePct(it);
+  };
+  const colorScale = colorBy === 'day' ? 1 : colorBy === 'w52' ? 10 : 1;
+  const stops = colorBy === 'hi52' ? HI52_STOPS : STOPS;
+
   const breadth = useMemo(() => {
     let up = 0,
       down = 0,
       flat = 0;
     for (const it of items) {
-      const cp = quotes[it.symbol]?.changePercent ?? it.changePercent;
+      const cp = colorBy === 'hi52' ? regChangePct(it) : metric(it);
       if (!isNum(cp) || cp === 0) flat++;
       else if (cp > 0) up++;
       else down++;
     }
     return { up, down, flat, total: up + down + flat };
-  }, [items, quotes]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, quotes, colorBy]);
 
   useEffect(() => {
     const el = boxRef.current;
@@ -116,14 +146,6 @@ export default function HeatmapPage() {
     return () => ro.disconnect();
   }, []);
 
-  const metric = (it: HeatmapItem) => {
-    const q = quotes[it.symbol];
-    if (colorBy === 'w52') return q?.fiftyTwoWeekChangePercent;
-    if (colorBy === 'hi52') return q?.fiftyTwoWeekHigh ? (((q.price ?? it.price) - q.fiftyTwoWeekHigh) / q.fiftyTwoWeekHigh) * 100 : undefined;
-    return q?.changePercent ?? it.changePercent;
-  };
-  const colorScale = colorBy === 'day' ? 1 : colorBy === 'w52' ? 10 : 8;
-
   const layout = useMemo(() => {
     if (!items.length || !size.w || !size.h) return null;
     const groups = new Map<string, HeatmapItem[]>();
@@ -131,7 +153,12 @@ export default function HeatmapPage() {
       if (!groups.has(it.sector)) groups.set(it.sector, []);
       groups.get(it.sector)!.push(it);
     }
-    const weight = (it: HeatmapItem) => (sizeBy === 'equal' ? 1 : sizeBy === 'volume' ? (quotes[it.symbol]?.volume ?? 0) * (quotes[it.symbol]?.price ?? it.price) : it.marketCap);
+    const weight = (it: HeatmapItem) => {
+      const q = quotes[it.symbol];
+      const vol = q?.reg ? q.reg.volume : q?.volume;
+      const px = q?.reg ? q.reg.price : (q?.price ?? it.price);
+      return sizeBy === 'equal' ? 1 : sizeBy === 'volume' ? (vol ?? 0) * px : it.marketCap;
+    };
     type Node = { name: string; children?: Node[]; item?: HeatmapItem; value?: number };
     const root = hierarchy<Node>({ name: 'root', children: [...groups].map(([name, list]) => ({ name, children: list.map((item) => ({ name: item.symbol, item, value: Math.max(weight(item), 1) })) })) })
       .sum((d) => d.value ?? 0)
@@ -145,12 +172,13 @@ export default function HeatmapPage() {
     const m = new Map<string, { cap: number; w: number }>();
     for (const it of items) {
       const s = m.get(it.sector) ?? { cap: 0, w: 0 };
-      const cp = quotes[it.symbol]?.changePercent ?? it.changePercent;
+      const cp = regChangePct(it);
       s.cap += it.marketCap;
       s.w += it.marketCap * (cp ?? 0);
       m.set(it.sector, s);
     }
     return m;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items, quotes]);
 
   return (
@@ -208,7 +236,13 @@ export default function HeatmapPage() {
             </>
           )}
           {focusSector && (
-            <button className="chip active ml-2 shrink-0" onClick={() => setFocusSector(null)}>
+            <button
+              className="chip active ml-2 shrink-0"
+              onClick={() => {
+                setFocusSector(null);
+                setPicked(null);
+              }}
+            >
               <ArrowLeft size={12} /> All sectors ({focusSector})
             </button>
           )}
@@ -225,7 +259,10 @@ export default function HeatmapPage() {
                 className="absolute flex items-center gap-1 truncate px-1 text-left text-[11px] font-semibold uppercase text-white/90 hover:bg-white/10"
                 style={{ left: sector.x0, top: sector.y0, width: sector.x1 - sector.x0, height: 16, lineHeight: '16px' }}
                 title={focusSector ? 'Click to return to all sectors' : `Zoom into ${sector.data.name}`}
-                onClick={() => setFocusSector((cur) => (cur === sector.data.name ? null : sector.data.name))}
+                onClick={() => {
+                  setFocusSector((cur) => (cur === sector.data.name ? null : sector.data.name));
+                  setPicked(null);
+                }}
               >
                 <span className="truncate">{sector.data.name}</span>
                 {isNum(avg) && colorBy === 'day' && <span className={avg >= 0 ? 'text-[#30cc5a]' : 'text-[#f63538]'}>{fmtPct(avg)}</span>}
@@ -241,7 +278,7 @@ export default function HeatmapPage() {
                   <button
                     key={it.symbol}
                     className={`absolute flex flex-col items-center justify-center overflow-hidden text-white transition-[filter] hover:brightness-125 ${picked?.symbol === it.symbol ? 'z-[1] outline outline-2 outline-white' : ''}`}
-                    style={{ left: leaf.x0, top: leaf.y0, width: w, height: h, background: heatColor(m, colorScale) }}
+                    style={{ left: leaf.x0, top: leaf.y0, width: w, height: h, background: heatColor(m, colorScale, stops) }}
                     onClick={() => (mobile && picked?.symbol !== it.symbol ? setPicked(it) : nav(`/symbol/${encodeURIComponent(it.symbol)}`))}
                     onMouseMove={(e) => setHover({ item: it, x: e.clientX, y: e.clientY })}
                   >
@@ -271,30 +308,31 @@ export default function HeatmapPage() {
             </button>
           </div>
         )}
+        {/* Overlay the details bar over the bottom of the treemap instead of shrinking boxRef, so the first tap doesn't relayout tiles under the user's finger. */}
+        {mobile && picked && (
+          <div className="absolute inset-x-0 bottom-0 z-10 flex items-center gap-1 border-t border-line bg-panel2/95 px-2 py-2 shadow-lg backdrop-blur">
+            <button className="flex min-w-0 flex-1 items-center gap-2.5 px-1 text-left" onClick={() => nav(`/symbol/${encodeURIComponent(picked.symbol)}`)}>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline gap-1.5">
+                  <span className="font-semibold">{displaySymbol(picked.symbol)}</span>
+                  <span className="truncate text-xs text-muted">{picked.name}</span>
+                </div>
+                <div className="text-[11px] text-muted">
+                  {picked.sector} · {source === 'etfs' ? 'Assets' : 'Mkt cap'} {fmtCompact(picked.marketCap)}
+                </div>
+              </div>
+              <div className="tabular text-right leading-tight">
+                <div className="text-sm font-semibold">{fmtPrice(quotes[picked.symbol]?.price ?? picked.price)}</div>
+                <div className={`text-xs ${(metric(picked) ?? 0) >= 0 ? 'up' : 'down'}`}>{fmtPct(metric(picked))}</div>
+              </div>
+              <span className="text-sm font-semibold text-accent">Open ›</span>
+            </button>
+            <button className="icon-btn h-8 w-8 shrink-0 text-muted" aria-label="Dismiss" onClick={() => setPicked(null)}>
+              ×
+            </button>
+          </div>
+        )}
       </div>
-      {mobile && picked && (
-        <div className="flex shrink-0 items-center gap-1 border-t border-line bg-panel2 px-2 py-2">
-          <button className="flex min-w-0 flex-1 items-center gap-2.5 px-1 text-left" onClick={() => nav(`/symbol/${encodeURIComponent(picked.symbol)}`)}>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-baseline gap-1.5">
-                <span className="font-semibold">{displaySymbol(picked.symbol)}</span>
-                <span className="truncate text-xs text-muted">{picked.name}</span>
-              </div>
-              <div className="text-[11px] text-muted">
-                {picked.sector} · {source === 'etfs' ? 'Assets' : 'Mkt cap'} {fmtCompact(picked.marketCap)}
-              </div>
-            </div>
-            <div className="tabular text-right leading-tight">
-              <div className="text-sm font-semibold">{fmtPrice(quotes[picked.symbol]?.price ?? picked.price)}</div>
-              <div className={`text-xs ${(metric(picked) ?? 0) >= 0 ? 'up' : 'down'}`}>{fmtPct(metric(picked))}</div>
-            </div>
-            <span className="text-sm font-semibold text-accent">Open ›</span>
-          </button>
-          <button className="icon-btn h-8 w-8 shrink-0 text-muted" aria-label="Dismiss" onClick={() => setPicked(null)}>
-            ×
-          </button>
-        </div>
-      )}
       <div className="no-scrollbar flex shrink-0 items-center justify-start gap-2 overflow-x-auto border-t border-line px-2 py-1.5 md:justify-center md:gap-3 md:px-3">
         {breadth.total > 0 && (
           <div className="flex items-center gap-2 text-[11px]">
@@ -307,7 +345,7 @@ export default function HeatmapPage() {
           </div>
         )}
         <div className="flex items-center gap-0">
-          {STOPS.map(([v, c]) => (
+          {stops.map(([v, c]) => (
             <span key={v} className="px-1 py-0.5 text-[10px] text-white md:px-2 md:text-[11px]" style={{ background: c }}>
               {v > 0 ? '+' : ''}
               {v * colorScale}%

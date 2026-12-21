@@ -242,12 +242,12 @@ export const useWatchlists = create<WatchlistState>()(
           // Split by commas/semicolons/newlines first so multi-word section headers (###BIG TECH) stay intact.
           const rawTokens = text
             .split(/[\r\n,;]+/)
-            .map((t) => t.trim())
+            .map((t) => t.trim().replace(/^["']+|["']+$/g, '').trim())
             .filter(Boolean)
             .flatMap((t) => (isSection(t) ? [t] : t.split(/\s+/).filter(Boolean)));
-          const items = rawTokens.map((t) =>
-            (isSection(t) ? t : (fromTradingViewOption(t) ?? (t.includes(':') ? t.split(':')[1] : t))).toUpperCase().replace(/^###/, '###'),
-          );
+          const items = rawTokens
+            .map((t) => (isSection(t) ? t : (fromTradingViewOption(t) ?? (t.includes(':') ? t.split(':').slice(1).join(':') : t))).trim().toUpperCase().replace(/^###/, '###'))
+            .filter((t) => t && t !== '###');
           return get().createList(name, [...new Set(items)]);
         },
         createDynamic: (name, spec) => {

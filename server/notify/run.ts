@@ -76,14 +76,13 @@ export async function runNotifications(db: NotifyDb, opts: { subject: string; no
   summary.users = users.length;
   if (!users.length) return { ...summary, ms: Date.now() - started };
 
-  // When each slow source last ran.
+  // When each slow source last ran. Only advance a gate after its fetch succeeds so transient errors retry.
   const gates = ((await db.getRuntime('gates').catch(() => undefined)) ?? {}) as Record<string, number>;
-  const due = (name: string, everyMin: number, when = true) => {
-    if (!when || Date.now() - started > SLOW_BUDGET_MS) return false;
-    if (now - (gates[name] ?? 0) < everyMin * 60_000 - 10_000) return false;
+  const isDue = (name: string, everyMin: number, when = true) =>
+    when && Date.now() - started <= SLOW_BUDGET_MS && now - (gates[name] ?? 0) >= everyMin * 60_000 - 10_000;
+  const markDone = (name: string) => {
     gates[name] = now;
     summary.fetched.push(name);
-    return true;
   };
   const any = (pick: (u: UserData) => boolean) => users.some(pick);
   const scopeSymbols = (pick: (u: UserData) => false | Parameters<typeof symbolsInLists>[1]) => {
@@ -114,7 +113,8 @@ export async function runNotifications(db: NotifyDb, opts: { subject: string; no
 
   // Market-wide movers, every 5 minutes in the regular session.
   const marketRules = users.flatMap((u) => u.prefs.moves.filter((r) => r.enabled && r.scope === 'market'));
-  if (marketRules.length && due('movers', 5, weekdayHours(9.5, 16))) {
+  if (marketRules.length && isDue('movers', 5, weekdayHours(9.5, 16))) {
+    let ok = false;
     for (const rule of marketRules) {
       const key = moversKey(rule);
       if (data.movers.has(key)) continue;
@@ -123,50 +123,84 @@ export async function runNotifications(db: NotifyDb, opts: { subject: string; no
         fetchOr('movers', () => runScreener({ filters: [{ field: 'percentchange', op: 'gte', value: rule.threshold }, cap], sortField: 'percentchange', sortType: 'DESC', size: 25 })),
         fetchOr('movers', () => runScreener({ filters: [{ field: 'percentchange', op: 'lte', value: -rule.threshold }, cap], sortField: 'percentchange', sortType: 'ASC', size: 25 })),
       ]);
+      if (up || down) ok = true;
       data.movers.set(key, [...(up?.quotes ?? []), ...(down?.quotes ?? [])]);
     }
+    if (ok) markDone('movers');
   }
   // Earnings calendar (reported EPS, timing), every 5 minutes from 06:00 to 21:00.
-  if (any((u) => u.prefs.earnings.enabled) && due('earnings', 5, weekdayHours(6, 21)))
+  if (any((u) => u.prefs.earnings.enabled) && isDue('earnings', 5, weekdayHours(6, 21))) {
     data.earnings = await fetchOr('earnings', () => calendarRows('earnings', ymd(now - DAY), ymd(now + 2 * DAY), 4));
-  if (any((u) => u.prefs.economic.enabled) && due('economic', 5, weekdayHours(8, 17)))
+    if (data.earnings !== null) markDone('earnings');
+  }
+  if (any((u) => u.prefs.economic.enabled) && isDue('economic', 5, weekdayHours(8, 17))) {
     data.economic = await fetchOr('economic', () => calendarRows('economic', ymd(now - DAY), ymd(now + DAY), 2));
-  if (any((u) => u.prefs.splits.enabled) && due('splits', 360))
+    if (data.economic !== null) markDone('economic');
+  }
+  if (any((u) => u.prefs.splits.enabled) && isDue('splits', 360)) {
     data.splits = await fetchOr('splits', () => calendarRows('splits', ymd(now), ymd(now + 8 * DAY), 2));
-  if (any((u) => u.prefs.ipos.enabled) && due('ipos', 360, weekdayHours(8, 20)))
+    if (data.splits !== null) markDone('splits');
+  }
+  if (any((u) => u.prefs.ipos.enabled) && isDue('ipos', 360, weekdayHours(8, 20))) {
     data.ipos = await fetchOr('ipos', () => calendarRows('ipo', ymd(now - DAY), ymd(now + 2 * DAY)));
+    if (data.ipos !== null) markDone('ipos');
+  }
 
   const equities = (list: string[]) => list.filter((s) => quotes.get(s)?.type === 'EQUITY' || !quotes.has(s)).filter((s) => /^[A-Z0-9.\-]+$/.test(s));
-  if (any((u) => u.prefs.analyst.enabled) && due('analyst', 30, ny.min >= 6 * 60 && ny.min < 22 * 60)) {
+  if (any((u) => u.prefs.analyst.enabled) && isDue('analyst', 30, ny.min >= 6 * 60 && ny.min < 22 * 60)) {
     const list = equities(scopeSymbols((u) => u.prefs.analyst.enabled && u.prefs.analyst.lists)).slice(0, 300);
     const res = await mapLimit(list, (s) => getSummary(s, ['upgradeDowngradeHistory']));
-    data.analyst = new Map(list.map((s, i) => [s, ((res[i] as any)?.upgradeDowngradeHistory?.history ?? []) as AnalystRow[]]));
+    if (!list.length || res.some((x) => x !== undefined)) {
+      data.analyst = new Map(list.map((s, i) => [s, ((res[i] as any)?.upgradeDowngradeHistory?.history ?? []) as AnalystRow[]]));
+      markDone('analyst');
+    }
   }
-  if (any((u) => u.prefs.news.enabled) && due('news', 10)) {
+  if (any((u) => u.prefs.news.enabled) && isDue('news', 10)) {
     const list = scopeSymbols((u) => u.prefs.news.enabled && u.prefs.news.lists).slice(0, 150);
     data.news = await fetchOr('news', () => getNewsMulti(list, 10, 500));
+    if (data.news !== null) markDone('news');
   }
-  if (any((u) => u.prefs.dividends.enabled) && due('dividends', 720, ny.min >= 7 * 60)) {
+  if (any((u) => u.prefs.dividends.enabled) && isDue('dividends', 720, ny.min >= 7 * 60)) {
     const list = equities(scopeSymbols((u) => u.prefs.dividends.enabled && u.prefs.dividends.lists)).slice(0, 300);
     const res = await mapLimit(list, (s) => getSummary(s, ['calendarEvents', 'summaryDetail']));
-    data.dividends = new Map();
-    list.forEach((s, i) => {
-      const r = res[i] as any;
-      const ex = r?.calendarEvents?.exDividendDate;
-      if (typeof ex === 'number' && ex > 0)
-        data.dividends!.set(s, { exDate: ex * 1000, rate: r?.summaryDetail?.dividendRate, yieldPct: r?.summaryDetail?.dividendYield ? r.summaryDetail.dividendYield * 100 : undefined });
-    });
+    if (!list.length || res.some((x) => x !== undefined)) {
+      data.dividends = new Map();
+      list.forEach((s, i) => {
+        const r = res[i] as any;
+        const ex = r?.calendarEvents?.exDividendDate;
+        if (typeof ex === 'number' && ex > 0)
+          data.dividends!.set(s, { exDate: ex * 1000, rate: r?.summaryDetail?.dividendRate, yieldPct: r?.summaryDetail?.dividendYield ? r.summaryDetail.dividendYield * 100 : undefined });
+      });
+      markDone('dividends');
+    }
   }
 
   // Run the checks per user, record what's new and push it.
   for (const u of users) {
     try {
-      const events: NotifyEvent[] = [];
-      for (const check of CHECKS) events.push(...check(u, data));
-      if (u.prefs.news.enabled && data.news) events.push(...checkNews(u, data, await db.countSince(u.owner, now - DAY, { kind: 'news' })));
-      if (!events.length) continue;
-      const added = await db.insertEvents(u.owner, events);
+      const rawEvents: NotifyEvent[] = [];
+      for (const check of CHECKS) rawEvents.push(...check(u, data));
+      // Deduplicate by key within a single run before DB insert so duplicate keys never push twice.
+      const seenKeys = new Set<string>();
+      const events = rawEvents.filter((e) => !seenKeys.has(e.key) && seenKeys.add(e.key));
+      const added = events.length ? await db.insertEvents(u.owner, events) : new Set<string>();
       const fresh = events.filter((e) => added.has(e.key));
+      // News is capped after deduplication so already-seen headlines never starve newer ones.
+      if (u.prefs.news.enabled && data.news) {
+        const sentNews = await db.countSince(u.owner, now - DAY, { kind: 'news' });
+        let remaining = Math.max(0, u.prefs.news.maxPerDay - sentNews);
+        for (const ne of checkNews(u, data, sentNews)) {
+          if (remaining <= 0) break;
+          if (seenKeys.has(ne.key)) continue;
+          seenKeys.add(ne.key);
+          const got = await db.insertEvents(u.owner, [ne]);
+          if (got.has(ne.key)) {
+            fresh.push(ne);
+            remaining--;
+          }
+        }
+      }
+      if (!fresh.length) continue;
       summary.events += fresh.length;
       const subs = subsByOwner.get(u.owner) ?? [];
       if (!fresh.length || !subs.length || inQuietHours(now, u.prefs.quiet, u.prefs.timezone)) continue;
@@ -208,13 +242,16 @@ export async function runNotifications(db: NotifyDb, opts: { subject: string; no
     }
   }
 
-  // Prices for next run's crossing alerts.
+  // Prices for next run's crossing alerts (keep prior baselines for any symbol missed by a transient fetch error).
   const nextLast: Record<string, number> = {};
+  const keepSet = new Set(symbols);
+  for (const [k, v] of Object.entries(last)) {
+    if (keepSet.has(k.split('|')[0])) nextLast[k] = v;
+  }
   for (const [s, q] of quotes) {
     if (!q.price) continue;
     nextLast[s] = q.price;
-    const ext = alertPrice(q, true);
-    if (ext.ext) nextLast[`${s}|x`] = ext.px;
+    nextLast[`${s}|ext`] = alertPrice(q, true).px;
   }
   await db.setRuntime('last', nextLast).catch((e) => summary.errors.push(`runtime: ${e.message}`));
   await db.setRuntime('gates', gates).catch((e) => summary.errors.push(`runtime: ${e.message}`));

@@ -173,17 +173,17 @@ class Renderer implements ICustomSeriesPaneRenderer {
         const yH = toY(b.high),
           yL = toY(b.low);
         if (yH === null || yL === null) continue;
+        const hiTop = Math.round(Math.min(yH, yL) * vr);
+        const loBot = Math.round(Math.max(yH, yL) * vr);
         ctx.fillStyle = color;
         if (o.mode === 'equivolume') {
-          const top = Math.round(yH * vr);
-          ctx.fillRect(left, top, w, Math.max(1, Math.round(yL * vr) - top));
+          ctx.fillRect(left, hiTop, w, Math.max(1, loBot - hiTop));
           continue;
         }
         const yO = toY(b.open),
           yC = toY(b.close);
         if (yO === null || yC === null) continue;
-        const wickTop = Math.round(yH * vr);
-        ctx.fillRect(cx - Math.floor(wick / 2), wickTop, wick, Math.max(1, Math.round(yL * vr) - wickTop));
+        ctx.fillRect(cx - Math.floor(wick / 2), hiTop, wick, Math.max(1, loBot - hiTop));
         const top = Math.round(Math.min(yO, yC) * vr);
         const bottom = Math.round(Math.max(yO, yC) * vr);
         ctx.fillRect(left, top, w, Math.max(1, bottom - top));

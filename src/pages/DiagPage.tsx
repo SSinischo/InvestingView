@@ -109,26 +109,33 @@ export default function DiagPage() {
   const [note, setNote] = useState('');
   const [images, setImages] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState<string[]>(() => JSON.parse(localStorage.getItem('sv-diag-sent') ?? '[]'));
+  const [sent, setSent] = useState<string[]>(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem('sv-diag-sent') ?? '[]');
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
   const kbRef = useRef(kb);
   kbRef.current = kb;
 
-  // Live: refresh on every viewport change and a few times a second.
+  // Live: re-probe on viewport/resize events; refresh the event list on a gentle timer without mutating the DOM.
   useEffect(() => {
-    const refresh = () => {
+    const refreshSnap = () => {
       setSnap(snapshot(kbRef.current));
       setEvents(diagEvents());
     };
-    const id = setInterval(refresh, 500);
+    const id = setInterval(() => setEvents(diagEvents()), 1000);
     const vv = window.visualViewport;
-    vv?.addEventListener('resize', refresh);
-    vv?.addEventListener('scroll', refresh);
-    addEventListener('resize', refresh);
+    vv?.addEventListener('resize', refreshSnap);
+    vv?.addEventListener('scroll', refreshSnap);
+    addEventListener('resize', refreshSnap);
     return () => {
       clearInterval(id);
-      vv?.removeEventListener('resize', refresh);
-      vv?.removeEventListener('scroll', refresh);
-      removeEventListener('resize', refresh);
+      vv?.removeEventListener('resize', refreshSnap);
+      vv?.removeEventListener('scroll', refreshSnap);
+      removeEventListener('resize', refreshSnap);
     };
   }, []);
 

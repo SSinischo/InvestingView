@@ -26,7 +26,10 @@ function flushQueue() {
           }
         })
         .catch(() => {
-          for (const s of chunk) cache.set(`${s}|${range}`, { at: Date.now() - 50_000 });
+          for (const s of chunk) {
+            const prev = cache.get(`${s}|${range}`);
+            cache.set(`${s}|${range}`, { data: prev?.data, at: Date.now() - 50_000 });
+          }
         });
     }
   }
@@ -48,15 +51,16 @@ export function useSpark(symbol: string, range = '1d', enabled = true): Entry | 
     const fn = () => force((n) => n + 1);
     if (!listeners.has(key)) listeners.set(key, new Set());
     listeners.get(key)!.add(fn);
-    const check = () => {
+    const check = (forceVisible = false) => {
+      if (!forceVisible && typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       const c = cache.get(key);
       if (!c || Date.now() - c.at > 60_000) {
         cache.set(key, { data: c?.data, at: Date.now() });
         request(symbol, range);
       }
     };
-    check();
-    const id = setInterval(check, 30_000);
+    check(true);
+    const id = setInterval(() => check(false), 30_000);
     return () => {
       listeners.get(key)?.delete(fn);
       clearInterval(id);
@@ -100,8 +104,10 @@ export const Sparkline = memo(function Sparkline({
   const base = range === '1d' ? (data.prevClose ?? closes[0]) : closes[0];
   const last = closes[closes.length - 1];
   const limit = maxMove > 0 ? (Math.abs(base) * maxMove) / 100 : 0;
-  const hi = Math.max(...closes, base);
-  const lo = Math.min(...closes, base);
+  const dataHi = Math.max(...closes);
+  const dataLo = Math.min(...closes);
+  const hi = Math.max(dataHi, base);
+  const lo = Math.min(dataLo, base);
   let min = lo;
   let max = hi;
   if (limit) {
@@ -111,8 +117,9 @@ export const Sparkline = memo(function Sparkline({
     if (last > max) [min, max] = [last - limit, last];
     else if (last < min) [min, max] = [last, last + limit];
   }
-  const over = limit > 0 && hi > max;
-  const under = limit > 0 && lo < min;
+  const over = limit > 0 && dataHi > max;
+  const under = limit > 0 && dataLo < min;
+  const showBaseline = baseline && base >= min && base <= max;
   const span = max - min || 1;
   const pad = 2;
   const y = (v: number) => pad + (height - pad * 2) * (1 - (Math.min(max, Math.max(min, v)) - min) / span);
@@ -136,11 +143,11 @@ export const Sparkline = memo(function Sparkline({
           <stop offset="100%" stopColor={color} stopOpacity="0" />
         </linearGradient>
       </defs>
-      {baseline && <line x1="0" x2={width} y1={y(base)} y2={y(base)} stroke="var(--sv-muted)" strokeWidth="0.75" strokeDasharray="2 2" opacity="0.6" />}
+      {showBaseline && <line x1="0" x2={width} y1={y(base)} y2={y(base)} stroke="var(--sv-muted)" strokeWidth="0.75" strokeDasharray="2 2" opacity="0.6" />}
       {fill && <polygon points={`${xs[0]},${height} ${pts} ${xs[xs.length - 1]},${height}`} fill={`url(#${gid})`} />}
       <polyline points={pts} fill="none" stroke={color} strokeWidth="1.25" strokeLinejoin="round" />
-      {over && <EdgeMarker x={xs[closes.indexOf(hi)]} width={width} height={height} dir="up" />}
-      {under && <EdgeMarker x={xs[closes.indexOf(lo)]} width={width} height={height} dir="down" />}
+      {over && <EdgeMarker x={xs[closes.indexOf(dataHi)]} width={width} height={height} dir="up" />}
+      {under && <EdgeMarker x={xs[closes.indexOf(dataLo)]} width={width} height={height} dir="down" />}
     </svg>
   );
 });

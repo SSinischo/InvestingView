@@ -2,10 +2,10 @@
 const offsetCache = new Map<string, number>();
 const fmtCache = new Map<string, Intl.DateTimeFormat>();
 
-/** Offset (seconds) of IANA zone `tz` from UTC at UTC time `t` (seconds). DST-aware, cached per hour. */
+/** Offset (seconds) of IANA zone `tz` from UTC at UTC time `t` (seconds). DST-aware, cached per half-hour. */
 export function tzOffset(t: number, tz: string | undefined): number {
-  if (!tz || tz === 'UTC' || tz === 'Etc/UTC') return 0;
-  const key = `${tz}|${Math.floor(t / 3600)}`;
+  if (!Number.isFinite(t) || !tz || tz === 'UTC' || tz === 'Etc/UTC') return 0;
+  const key = `${tz}|${Math.floor(t / 1800)}`;
   const hit = offsetCache.get(key);
   if (hit !== undefined) return hit;
   let f = fmtCache.get(tz);

@@ -24,6 +24,14 @@ export function NotesCard({ symbol, compact }: { symbol: string; compact?: boole
     };
   }, [symbol, setNote]);
 
+  // Apply cloud-synced note updates that arrive while this card is mounted and untouched.
+  useEffect(() => {
+    if (dirty.current) return;
+    const remote = note?.text ?? '';
+    setText(remote);
+    if (remote) setOpen(true);
+  }, [note?.text]);
+
   useEffect(() => {
     if (!dirty.current) return;
     const id = setTimeout(() => {

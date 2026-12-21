@@ -3,7 +3,7 @@ import { Bell, ChevronDown, ChevronRight, ChevronsRight, Eye, EyeOff, Loader2, P
 import { ChartEngine, type CrosshairInfo, type EngineDisplay, type EngineTheme, type PriceLineSpec } from './ChartEngine';
 import { DrawingLayer } from './DrawingLayer';
 import { useChartData, useCompareData } from './useChartData';
-import { useChartUi, controllers } from './chartUi';
+import { useChartUi, controllers, type RangeSpec } from './chartUi';
 import type { ChartState, IndicatorInstance } from '../../store/charts';
 import type { DrawingType } from '../../store/drawings';
 import { useDrawings } from '../../store/drawings';
@@ -22,7 +22,7 @@ import { openOrderTicket } from '../OrderTicket';
 import { syncBus } from './syncBus';
 import { useIsMobile } from '../../hooks/common';
 import { localDateUtc, tzOffset } from '../../../shared/tz';
-import { tradingDayStartOf } from '../../lib/session';
+import { secondaryMove, tradingDay, tradingDayStartOf } from '../../lib/session';
 import { dayBaselines } from './dayChange';
 import { pickSnap, snapCandidates, type SnapContext } from './scrubSnap';
 import type { Bar } from '../../indicators/registry';
@@ -74,11 +74,7 @@ export interface ChartReadout {
   baseT?: number;
 }
 
-/**
- * Seconds back from the newest bar, year-to-date, everything, the latest trading session ("1D"), or the last
- * `sessions` trading days ("5D": a rolling 5 x 24 hours would show barely half that over a weekend).
- */
-export type RangeSpec = number | 'ytd' | 'all' | 'session' | { sessions: number };
+export type { RangeSpec };
 
 function useDark() {
   const theme = useSettings((s) => s.theme);
@@ -199,6 +195,15 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
 
   useEffect(() => {
     if (!engine) return;
+    // When the quote rolled to the next trading day (overnight/pre-market), only use the rolled prevClose if
+    // the chart actually contains bars from that new day; otherwise show the prior regular day's prevClose.
+    const lastBar = shownBars[shownBars.length - 1];
+    const barsRolled =
+      !!quote?.reg &&
+      !!lastBar &&
+      data.iv.kind === 'intraday' &&
+      tradingDay(lastBar.t, data.meta.timezone, data.meta.gmtOffset) >= tradingDay(Date.now() / 1000, data.meta.timezone, data.meta.gmtOffset);
+    const prevClose = quote?.reg && !barsRolled ? quote.reg.prevClose : quote?.prevClose;
     engine.setData({
       symbol: chart.symbol,
       bars: shownBars,
@@ -206,7 +211,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
       intraday: data.iv.kind === 'intraday',
       gmtOffset: data.meta.gmtOffset,
       priceHint: data.meta.priceHint ?? quote?.priceHint,
-      prevClose: quote?.prevClose,
+      prevClose,
       dividends: data.meta.dividends,
       splits: data.meta.splits,
       regular: quote?.type === 'EQUITY' || quote?.type === 'ETF' ? regular : undefined,
@@ -214,7 +219,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
       key: `${chart.symbol}|${chart.interval}|${settings.extendedHours}`,
       rev: data.rev,
     });
-    const key = `${chart.symbol}|${chart.interval}|${replay?.active ? 'r' : ''}`;
+    const key = `${chart.symbol}|${chart.interval}|${settings.extendedHours}|${replay?.active ? 'r' : ''}`;
     if (shownBars.length && fitKey.current !== key) {
       fitKey.current = key;
       const pr = pendingRange.current;
@@ -224,7 +229,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
     }
     setVersion((v) => v + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, shownBars, data.iv, data.meta, data.rev, quote?.prevClose, quote?.priceHint, quote?.type, regular]);
+  }, [engine, shownBars, data.iv, data.meta, data.rev, quote?.prevClose, quote?.reg?.prevClose, quote?.priceHint, quote?.type, regular, settings.extendedHours]);
 
   useEffect(() => {
     engine?.setIndicators(chart.indicators);
@@ -287,8 +292,11 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
       // A new range always refits the price axis, even after it was zoomed by hand.
       engine.autoScale();
       if (r === 'all') engine.fit();
-      else if (r === 'ytd') engine.showRange(Date.UTC(new Date().getUTCFullYear(), 0, 1) / 1000);
-      else if (r === 'session' || typeof r === 'object') {
+      else if (r === 'ytd') {
+        const lastT = sessionRef.current.bars[sessionRef.current.bars.length - 1]?.t;
+        const yr = lastT ? new Date(lastT * 1000).getUTCFullYear() : new Date().getUTCFullYear();
+        engine.showRange(Date.UTC(yr, 0, 1) / 1000);
+      } else if (r === 'session' || typeof r === 'object') {
         // TradingView-style 1D: the latest trading day (including extended hours when shown), not a rolling 24h
         // window that drags in yesterday's afternoon. Round-the-clock markets keep rolling 24-hour days.
         const { bars, tz, gmtOffset, allDay, regular } = sessionRef.current;
@@ -381,9 +389,16 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
     if (!engine) return;
     const offC = syncBus.on('crosshair', (e) => {
       if (e.from === chart.id || !props.syncCrosshair) return;
-      if (e.t === null) return engine.clearCrosshair();
+      if (e.t === null) {
+        engine.clearCrosshair();
+        setHover(null);
+        return;
+      }
       const l = Math.round(engine.timeToLogical(e.t));
-      if (l >= 0 && l < engine.barCount) engine.setCrosshair(l);
+      if (l >= 0 && l < engine.barCount) {
+        engine.setCrosshair(l);
+        setHover(l);
+      }
     });
     const offR = syncBus.on('range', (e) => {
       if (e.from === chart.id || !props.syncTime) return;
@@ -399,7 +414,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   useEffect(() => {
     const rr = props.rangeRequest;
     if (!rr) return;
-    const key = `${chart.symbol}|${chart.interval}|`;
+    const key = `${chart.symbol}|${chart.interval}|${settings.extendedHours}|`;
     if (engine && fitKey.current === key && data.bars.length && !data.loading) applyRange(rr.range);
     else pendingRange.current = rr.range;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -414,6 +429,12 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
     }, 300);
     return () => clearInterval(id);
   }, [engine]);
+
+  // Clear active replay if the symbol/interval changes or the chart unmounts.
+  useEffect(() => {
+    if (useChartUi.getState().replay[chart.id]) setReplay(chart.id, null);
+  }, [chart.id, chart.symbol, chart.interval, setReplay]);
+  useEffect(() => () => setReplay(chart.id, null), [chart.id, setReplay]);
 
   // Replay playback
   useEffect(() => {
@@ -484,8 +505,10 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   // 1D on the symbol page: the finger reads the change from the touched bar to now.
   const toNow = !!props.scrub && !!props.dayChange && settings.chartScrubToNow && anchorIdx === null && !replay?.active;
   const toNowActive = toNow && hover !== null && hover < bars.length - 1;
-  const baseC = bar ? (toNowActive ? bar.c : baseFor(idx)) : undefined;
-  const ch = bar && baseC ? (toNowActive ? bars[bars.length - 1].c - bar.c : bar.c - baseC) : undefined;
+  // When scrubbing left of a dropped anchor, report chronological earlier -> later change to match ScrubLayer's banner.
+  const anchorReversed = anchorIdx !== null && hover !== null && idx < anchorIdx;
+  const baseC = bar ? (toNowActive || anchorReversed ? bar.c : baseFor(idx)) : undefined;
+  const ch = bar && baseC ? (toNowActive ? bars[bars.length - 1].c - bar.c : anchorReversed ? bars[anchorIdx!].c - bar.c : bar.c - baseC) : undefined;
   const chPct = ch !== undefined ? (ch / baseC!) * 100 : undefined;
   const snapCtx = useMemo<SnapContext | null>(
     () =>
@@ -597,14 +620,10 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
     downC = settings.downColor;
   const barColor = bar && bar.c >= bar.o ? upC : downC;
   const limitNote = data.noOlder ? providerLimitNote(data.iv.base) : null;
-  const extQuote =
-    quote && (quote.type === 'EQUITY' || quote.type === 'ETF') && quote.marketState !== 'REGULAR'
-      ? quote.marketState?.startsWith('PRE') && isNum(quote.preMarketPrice)
-        ? { label: 'Pre', price: quote.preMarketPrice, pct: quote.preMarketChangePercent }
-        : isNum(quote.postMarketPrice)
-          ? { label: quote.marketState === 'POST' ? 'Post' : 'Overnight', price: quote.postMarketPrice, pct: quote.postMarketChangePercent }
-          : null
-      : null;
+  const sec = quote && (quote.type === 'EQUITY' || quote.type === 'ETF') ? secondaryMove(quote) : null;
+  const extQuote = sec
+    ? { label: sec.label === 'Pre-market' ? 'Pre' : sec.label === 'After hours' ? 'Post' : sec.label, price: sec.p, pct: sec.cp }
+    : null;
 
   return (
     <div
@@ -625,18 +644,6 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
             ctxMenu.show({ x: e.clientX, y: e.clientY }, { price: price ?? undefined, index: hover });
           }}
         />
-        <DrawingLayer
-          engine={engine}
-          symbol={chart.symbol}
-          tool={props.active === false ? null : tool}
-          setTool={setTool}
-          magnet={settings.magnet}
-          hidden={!!props.hideDrawings}
-          keepDrawing={!!props.keepDrawing}
-          priceHint={hint}
-          version={version}
-          touch={mobile}
-        />
         {props.scrub && engine && !tool && bars.length > 0 && (
           <ScrubLayer
             engine={engine}
@@ -653,6 +660,18 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
             onHover={setHover}
           />
         )}
+        <DrawingLayer
+          engine={engine}
+          symbol={chart.symbol}
+          tool={props.active === false ? null : tool}
+          setTool={setTool}
+          magnet={settings.magnet}
+          hidden={!!props.hideDrawings}
+          keepDrawing={!!props.keepDrawing}
+          priceHint={hint}
+          version={version}
+          touch={mobile}
+        />
         {/* Main legend */}
         <div className="pointer-events-none absolute left-2 top-1.5 z-[3] max-w-[calc(100%-80px)] select-none">
           <div className="flex flex-wrap items-center gap-x-2 text-[12.5px] leading-5">
@@ -773,7 +792,10 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
               setReplay(chart.id, null);
               fitKey.current = '';
             }}
-            onEnd={() => setReplay(chart.id, { index: data.bars.length - 1, playing: false })}
+            onEnd={() => {
+              setReplay(chart.id, { index: data.bars.length - 1, playing: false });
+              requestAnimationFrame(() => engine?.scrollToRealtime());
+            }}
           />
         )}
         {replay?.selecting && (
@@ -814,7 +836,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
           onToggleExt={() => settings.set({ extendedHours: !settings.extendedHours })}
           onRange={(p) => {
             const preset = RANGE_PRESETS.find((x) => x.id === p)!;
-            const r: RangeSpec = preset.all ? 'all' : preset.ytd ? 'ytd' : preset.id === '1D' ? 'session' : preset.seconds!;
+            const r: RangeSpec = preset.all ? 'all' : preset.ytd ? 'ytd' : preset.id === '1D' ? 'session' : preset.id === '5D' ? { sessions: 5 } : preset.seconds!;
             if (preset.interval !== chart.interval) {
               pendingRange.current = r;
               onChange({ interval: preset.interval });
@@ -902,17 +924,18 @@ function ScrubLayer({
   const gesture = useRef<Gesture | null>(null);
   const kinetic = useRef(0);
   const [xs, setXs] = useState<number[]>([]);
+  const [, setViewTick] = useState(0);
   const rawIdxAt = (x: number) => {
     const l = engine.xToLogical(x);
     return l === null ? null : Math.max(0, Math.min(bars.length - 1, Math.round(l)));
   };
   const cands = useMemo(() => (snap ? snapCandidates(bars, snap) : []), [bars, snap]);
   /** The bar a finger at x lands on, after snapping, and the snap target's label. */
-  const pick = (x: number): { i: number; label?: string } | null => {
+  const pick = (x: number): { i: number; label?: string; snapped: boolean } | null => {
     const raw = rawIdxAt(x);
-    if (raw === null || !snap) return raw === null ? null : { i: raw };
+    if (raw === null || !snap) return raw === null ? null : { i: raw, snapped: false };
     const r = engine.getVisibleLogicalRange();
-    if (!r) return { i: raw };
+    if (!r) return { i: raw, snapped: false };
     const from = Math.max(0, Math.ceil(r.from)),
       to = Math.min(bars.length - 1, Math.floor(r.to));
     return pickSnap(x, raw, cands, bars, from, to, ref.current?.clientWidth ?? 300, (i) => engine.logicalToX(i));
@@ -924,11 +947,19 @@ function ScrubLayer({
     setXs(v);
     const p = v.length === 1 ? pick(v[0]) : null;
     // A tiny tick when the finger catches a snap target (Android; iOS web has no vibration API).
-    const snappedTo = p && p.i !== rawIdxAt(v[0]) ? p.i : null;
+    const snappedTo = p?.snapped ? p.i : null;
     if (snappedTo !== null && snappedTo !== lastSnap.current && useSettings.getState().haptics) navigator.vibrate?.(6);
     lastSnap.current = snappedTo;
     onHover(p ? p.i : null);
   };
+  // Re-project dropped anchor coordinates whenever the user pans or zooms.
+  useEffect(() => {
+    if (anchor === null) return;
+    const ts = engine.chart.timeScale();
+    const fn = () => setViewTick((n) => n + 1);
+    ts.subscribeVisibleLogicalRangeChange(fn);
+    return () => ts.unsubscribeVisibleLogicalRangeChange(fn);
+  }, [engine, anchor]);
   const local = (e: RPointerEvent) => {
     const r = ref.current!.getBoundingClientRect();
     return { x: Math.max(0, Math.min(r.width - 1, e.clientX - r.left)), y: e.clientY - r.top };
@@ -1016,7 +1047,7 @@ function ScrubLayer({
     return () => el.removeEventListener('touchmove', fn);
   }, []);
 
-  const picks = xs.map(pick).filter((p): p is { i: number; label?: string } => p !== null);
+  const picks = xs.map(pick).filter((p): p is { i: number; label?: string; snapped: boolean } => p !== null);
   const labels = new Map(picks.filter((p) => p.label).map((p) => [p.i, p.label!]));
   let idx = [...new Set(picks.map((p) => p.i))];
   // A start point pairs with the finger (or the latest bar) for a measurement; two fingers override it.
@@ -1027,7 +1058,11 @@ function ScrubLayer({
   if (toNowPair) idx = [...new Set([idx[0], bars.length - 1])];
   idx.sort((a, b) => a - b);
   const h = engine.mainPaneHeight();
-  const points = idx.map((i) => ({ i, x: engine.logicalToX(i) ?? 0, y: engine.priceToY(bars[i].c) }));
+  const plotW = ref.current?.clientWidth ?? 0;
+  const visRange = engine.getVisibleLogicalRange();
+  const points = idx.map((i) => ({ i, x: engine.logicalToX(i), y: engine.priceToY(bars[i].c) }));
+  const clampX = (pt: { i: number; x: number | null }) =>
+    pt.x !== null ? pt.x : visRange && pt.i < visRange.from ? 0 : plotW;
   const measuring = points.length === 2 ? points : null;
   const m = measuring && { a: bars[measuring[0].i], b: bars[measuring[1].i] };
   const ch = m ? m.b.c - m.a.c : 0;
@@ -1035,6 +1070,8 @@ function ScrubLayer({
   const base0 = points[0] ? baseFor(points[0].i) : undefined;
   const lineColor = m ? color(ch) : points[0] && base0 ? color(bars[points[0].i].c - base0) : 'var(--color-accent, #2962ff)';
   const sameDay = m && fmtTime(m.a.t).split(',')[0] === fmtTime(m.b.t).split(',')[0];
+  const shadeL = measuring ? Math.max(0, Math.min(plotW, clampX(measuring[0]))) : 0;
+  const shadeR = measuring ? Math.max(0, Math.min(plotW, clampX(measuring[1]))) : 0;
 
   return (
     <>
@@ -1131,29 +1168,34 @@ function ScrubLayer({
         }}
       />
       {points.length > 0 && (
-        <div className="pointer-events-none absolute inset-0 z-[4]">
-          {measuring && (
-            <div className="absolute top-0" style={{ left: measuring[0].x, width: measuring[1].x - measuring[0].x, height: h, background: color(ch) + (toNowPair ? '14' : '22') }} />
+        <div
+          className="pointer-events-none absolute left-0 top-0 z-[4] overflow-hidden"
+          style={{ right: engine.priceScaleWidth(), bottom: engine.timeAxisHeight() }}
+        >
+          {measuring && shadeR > shadeL && (
+            <div className="absolute top-0" style={{ left: shadeL, width: shadeR - shadeL, height: h, background: color(ch) + (toNowPair ? '14' : '22') }} />
           )}
           {points.map((p) =>
-            labels.has(p.i) ? (
+            p.x !== null && labels.has(p.i) ? (
               <div
                 key={'l' + p.i}
                 className="absolute -translate-x-1/2 rounded bg-panel2 px-1 text-[10px] font-semibold leading-4 text-fg shadow"
-                style={{ left: Math.max(18, p.x), top: Math.max(0, h - 20) }}
+                style={{ left: Math.max(18, Math.min(plotW - 18, p.x)), top: Math.max(0, h - 20) }}
               >
                 {labels.get(p.i)}
               </div>
             ) : null,
           )}
-          {points.map((p) => (
-            <div key={p.i}>
-              <div className="absolute top-0 w-px" style={{ left: p.x, height: h, background: lineColor }} />
-              {p.y !== null && (
-                <div className="absolute h-2.5 w-2.5 rounded-full border-2 border-panel" style={{ left: p.x - 5, top: p.y - 5, background: lineColor }} />
-              )}
-            </div>
-          ))}
+          {points.map((p) =>
+            p.x !== null ? (
+              <div key={p.i}>
+                <div className="absolute top-0 w-px" style={{ left: p.x, height: h, background: lineColor }} />
+                {p.y !== null && (
+                  <div className="absolute h-2.5 w-2.5 rounded-full border-2 border-panel" style={{ left: p.x - 5, top: p.y - 5, background: lineColor }} />
+                )}
+              </div>
+            ) : null,
+          )}
           {m && !toNowPair && (
             <div className="tabular absolute left-0 right-0 top-0 flex flex-wrap items-center gap-x-2 bg-panel/95 px-2 py-1 text-[12.5px] leading-5">
               <span className="text-[11px] font-medium text-muted">

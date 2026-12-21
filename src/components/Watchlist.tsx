@@ -79,12 +79,19 @@ interface RowView {
   grid?: CSSProperties;
 }
 
-/** Sort value for a symbol under a sort key. */
-function sortValue(key: SortKey, s: string, q: LiveQuote | undefined, ext: RowView['ext']): number | string {
+/** Sort value for a symbol under a sort key; undefined means missing (always sorts last). */
+function sortValue(key: SortKey, s: string, q: LiveQuote | undefined, ext: RowView['ext']): number | string | undefined {
   if (key === 'symbol') return s;
-  if (!q) return -Infinity;
-  if (key === 'ext') return extInfo(q, ext.mode === 'off' ? 'column' : ext.mode, ext.afterClose)?.pct ?? -Infinity;
-  return COLUMNS[key]?.value(q) ?? -Infinity;
+  if (!q) return undefined;
+  if (key === 'ext') return extInfo(q, ext.mode === 'off' ? 'column' : ext.mode, ext.afterClose)?.pct;
+  return COLUMNS[key]?.value(q);
+}
+
+function compareSortVal(a: number | string | undefined, b: number | string | undefined, dir: 1 | -1): number {
+  const ma = a === undefined || (typeof a === 'number' && !Number.isFinite(a));
+  const mb = b === undefined || (typeof b === 'number' && !Number.isFinite(b));
+  if (ma || mb) return ma === mb ? 0 : ma ? 1 : -1;
+  return (a! > b! ? 1 : a! < b! ? -1 : 0) * dir;
 }
 
 /** Desktop grid tracks: symbol, preview, then each column; with the minimum width before it scrolls sideways. */
@@ -209,12 +216,20 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
       if (flagFilter && wl.flags[sym] !== flagFilter) return false;
       if (!qText) return true;
       const q = quotes?.[sym];
-      return sym.toLowerCase().includes(qText) || (q?.name?.toLowerCase().includes(qText) ?? false) || (q?.shortName?.toLowerCase().includes(qText) ?? false);
+      const disp = displaySymbol(sym).toLowerCase();
+      const known = symbolName(sym)?.toLowerCase() ?? '';
+      return (
+        sym.toLowerCase().includes(qText) ||
+        disp.includes(qText) ||
+        known.includes(qText) ||
+        (q?.name?.toLowerCase().includes(qText) ?? false) ||
+        (q?.shortName?.toLowerCase().includes(qText) ?? false)
+      );
     };
     const val = (s: string) => (sort ? sortValue(sort.key, s, quotes?.[s], extCfg) : 0);
     const flush = () => {
       if (qText || flagFilter) chunk = chunk.filter((x) => matches(x.item));
-      if (sort) chunk.sort((a, b) => (val(a.item) > val(b.item) ? 1 : val(a.item) < val(b.item) ? -1 : 0) * sort.dir);
+      if (sort) chunk.sort((a, b) => compareSortVal(val(a.item), val(b.item), sort.dir));
       if (!currentSection || !collapsed.has(currentSection) || qText || flagFilter) out.push(...chunk);
       chunk = [];
     };
@@ -261,7 +276,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
     if (!sort) return;
     const qs = useQuoteStore.getState().quotes;
     const v = (s: string) => sortValue(sort.key, s, qs[s], extCfg);
-    wl.sortList((a, b) => (v(a) > v(b) ? 1 : v(a) < v(b) ? -1 : 0) * sort.dir);
+    wl.sortList((a, b) => compareSortVal(v(a), v(b), sort.dir));
     setSort(null);
   };
 
@@ -306,8 +321,8 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
       onClick: () => settings.set({ extMode: settings.extMode === 'off' ? 'inline' : settings.extMode === 'inline' ? 'column' : 'off' }),
     },
     { divider: true },
-    ...(sort ? [{ label: 'Apply current sort to list', icon: <ArrowDownUp size={16} />, onClick: applySortPermanently }] : []),
-    { label: 'Sort A→Z', icon: <ArrowDownUp size={16} />, onClick: () => wl.sortList((a, b) => a.localeCompare(b)) },
+    ...(sort && !dyn ? [{ label: 'Apply current sort to list', icon: <ArrowDownUp size={16} />, onClick: applySortPermanently }] : []),
+    ...(!dyn ? [{ label: 'Sort A→Z', icon: <ArrowDownUp size={16} />, onClick: () => wl.sortList((a, b) => a.localeCompare(b)) }] : []),
     { label: 'Import list…', icon: <Upload size={16} />, onClick: () => fileRef.current?.click() },
     { label: 'Export list', icon: <Download size={16} />, onClick: () => downloadFile(`${list.name}.txt`, exportListText(list)) },
     dyn
@@ -447,23 +462,42 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
   const reorderable = !sort && !filterText.trim() && !flagFilter;
 
   // Pointer-driven reorder for edit-mode handles.
+  const activeHandleDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => activeHandleDrag.current?.(), []);
   const startHandleDrag = (e: React.PointerEvent, from: number) => {
     e.preventDefault();
+    activeHandleDrag.current?.();
     const target = e.currentTarget as HTMLElement;
     const row = target.closest<HTMLElement>('[data-wl-index]');
     const r = row && beginReorder(row, from, e.clientY);
     if (!r) return;
-    target.setPointerCapture(e.pointerId);
-    const move = (ev: PointerEvent) => r.move(ev.clientY);
-    const up = () => {
+    const pid = e.pointerId;
+    try {
+      target.setPointerCapture(pid);
+    } catch {
+      /* synthetic/cancelled pointer */
+    }
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId === pid) r.move(ev.clientY);
+    };
+    const cleanup = (commit: boolean) => {
       target.removeEventListener('pointermove', move);
       target.removeEventListener('pointerup', up);
-      target.removeEventListener('pointercancel', up);
-      r.end(true);
+      target.removeEventListener('pointercancel', cancel);
+      if (activeHandleDrag.current === cancelCleanup) activeHandleDrag.current = null;
+      r.end(commit);
     };
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId === pid) cleanup(true);
+    };
+    const cancel = (ev: PointerEvent) => {
+      if (ev.pointerId === pid) cleanup(false);
+    };
+    const cancelCleanup = () => cleanup(false);
+    activeHandleDrag.current = cancelCleanup;
     target.addEventListener('pointermove', move);
     target.addEventListener('pointerup', up);
-    target.addEventListener('pointercancel', up);
+    target.addEventListener('pointercancel', cancel);
   };
 
   const SortHead = ({ k, children, className = '' }: { k: SortKey; children: React.ReactNode; className?: string }) => (
@@ -491,27 +525,29 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
       />
       {/* Header */}
       {compactHeader ? (
-        <div className={`flex shrink-0 items-center gap-0.5 border-b border-line px-1.5 py-1 ${headerRight ? 'pt-safe' : ''}`}>
-          <button className="flex min-w-0 items-center gap-1 rounded px-1.5 py-1 font-bold active:bg-hover" onClick={(e) => listMenu.show(e.currentTarget)}>
-            <span className="truncate text-[19px]">{list.name}</span>
-            <ChevronDown size={17} className="shrink-0" />
-          </button>
-          <div className="flex-1" />
-          {editing ? (
-            <button className="btn h-9 px-3 font-semibold text-accent" onClick={() => setEditing(false)}>
-              Done
+        <div className={`shrink-0 border-b border-line bg-panel ${headerRight ? 'pt-safe' : ''}`}>
+          <div className="flex min-h-[44px] items-center gap-0.5 px-1.5 py-1">
+            <button className="flex min-w-0 items-center gap-1 rounded px-1.5 py-1 font-bold active:bg-hover" onClick={(e) => listMenu.show(e.currentTarget)}>
+              <span className="truncate text-[19px]">{list.name}</span>
+              <ChevronDown size={17} className="shrink-0" />
             </button>
-          ) : (
-            <>
-              {headerRight}
-              <button className="icon-btn h-9 w-9" onClick={addSymbols} title="Add symbol" aria-label="Add symbol">
-                <Plus size={21} />
+            <div className="flex-1" />
+            {editing ? (
+              <button className="btn h-9 px-3 font-semibold text-accent" onClick={() => setEditing(false)}>
+                Done
               </button>
-              <button className="icon-btn h-9 w-9" onClick={(e) => listMenu.show(e.currentTarget)} title="More" aria-label="Watchlist menu">
-                <MoreHorizontal size={20} />
-              </button>
-            </>
-          )}
+            ) : (
+              <>
+                {headerRight}
+                <button className="icon-btn h-9 w-9" onClick={addSymbols} title="Add symbol" aria-label="Add symbol">
+                  <Plus size={21} />
+                </button>
+                <button className="icon-btn h-9 w-9" onClick={(e) => listMenu.show(e.currentTarget)} title="More" aria-label="Watchlist menu">
+                  <MoreHorizontal size={20} />
+                </button>
+              </>
+            )}
+          </div>
         </div>
       ) : (
       <div className={`flex shrink-0 items-center gap-1 ${page ? 'px-3 py-2' : 'px-2 py-1.5'} border-b border-line`}>
@@ -637,7 +673,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
               {sort?.key === k && (sort.dir === 1 ? ' ↑' : ' ↓')}
             </button>
           ))}
-          {sort && (
+          {sort && !dyn && (
             <button className="chip" onClick={applySortPermanently}>
               Save order
             </button>
@@ -750,12 +786,18 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
               }}
               onMenu={(anchor) => rowMenu.show(anchor, { symbol: item, index })}
               onRemove={() => {
+                const wasHiddenMatch = !!dyn && !dyn.pinned.includes(item);
                 wl.removeItem(index);
                 useToasts.getState().push(
                   {
-                    title: `Removed ${displaySymbol(item)}`,
+                    title: `${wasHiddenMatch ? 'Hidden' : 'Removed'} ${displaySymbol(item)}`,
                     body: 'Tap to undo',
-                    onClick: () => wl.addSymbol(item, list.id, index),
+                    onClick: () => {
+                      if (wasHiddenMatch) {
+                        const cur = useWatchlists.getState().lists.find((l) => l.id === list.id)?.dynamic;
+                        if (cur) wl.updateDynamic(list.id, { hidden: cur.hidden.filter((h) => h !== item) });
+                      } else wl.addSymbol(item, list.id, index);
+                    },
                   },
                   4500,
                 );
@@ -923,6 +965,17 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
   const touch = useRef<{ x: number; y: number; dx: number; startSwipe: number; locked?: 'h' | 'v'; timer?: ReturnType<typeof setTimeout>; long?: boolean; reorder?: Reorder | null } | null>(null);
   const lastLongPress = useRef(0);
   const swipeEl = useRef<HTMLDivElement>(null);
+  // Ensure an in-progress reorder or long-press timer cleans up if the row unmounts mid-gesture.
+  useEffect(
+    () => () => {
+      const s = touch.current;
+      if (!s) return;
+      clearTimeout(s.timer);
+      s.reorder?.end(false);
+      touch.current = null;
+    },
+    [],
+  );
   // React's touch listeners are passive, so a native one stops the list scrolling during a sideways swipe or a reorder.
   useEffect(() => {
     const el = swipeEl.current;
@@ -969,6 +1022,16 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
   // long-press for the context menu.
   const onTouchStart = (e: React.TouchEvent) => {
     if (p.editing) return;
+    if (e.touches.length !== 1) {
+      // A second finger / palm during a gesture cancels cleanly rather than stranding reorder scroll lock.
+      onTouchCancel();
+      return;
+    }
+    const prev = touch.current;
+    if (prev) {
+      clearTimeout(prev.timer);
+      prev.reorder?.end(false);
+    }
     const t = e.touches[0];
     const x = t.clientX,
       y = t.clientY;
@@ -1017,17 +1080,21 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
       return;
     }
     if (s.long) {
-      // The menu opened under the finger: stop the release from "tapping" whichever item is now there.
+      // The menu opened under the finger: stop the release from tapping whichever item popped up at the same spot.
       e.preventDefault();
-      const swallow = (ev: Event) => {
-        ev.stopPropagation();
-        ev.preventDefault();
+      const lx = s.x,
+        ly = s.y;
+      const swallow = (ev: MouseEvent) => {
+        if (Math.hypot(ev.clientX - lx, ev.clientY - ly) < 28) {
+          ev.stopPropagation();
+          ev.preventDefault();
+        }
       };
       window.addEventListener('click', swallow, true);
-      setTimeout(() => window.removeEventListener('click', swallow, true), 450);
+      setTimeout(() => window.removeEventListener('click', swallow, true), 350);
     }
     if (s.locked === 'h') {
-      if (s.dx < -120) {
+      if (s.dx < -132) {
         setSwipe(0);
         p.onRemove();
       } else setSwipe(s.dx < -44 ? -88 : 0);
@@ -1053,7 +1120,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
       fill={v.spark.fill}
       baseline={v.spark.baseline}
       maxMove={v.spark.maxMove}
-      livePrice={v.spark.range === '1d' ? q?.price : undefined}
+      livePrice={v.spark.range === '1d' && !q?.reg ? q?.price : undefined}
       className="shrink-0"
     />
   );
@@ -1065,7 +1132,13 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
     return (
       <div className={`relative overflow-hidden border-b border-line ${p.dropTarget ? 'border-t-2 border-t-accent' : ''}`} {...common}>
         {swipe < 0 && (
-          <button className="absolute inset-y-0 right-0 flex w-[140px] items-center justify-end bg-down pr-6 font-semibold text-white" onClick={p.onRemove}>
+          <button
+            className="absolute inset-y-0 right-0 flex w-[140px] items-center justify-end bg-down pr-6 font-semibold text-white"
+            onClick={() => {
+              setSwipe(0);
+              p.onRemove();
+            }}
+          >
             Remove
           </button>
         )}
@@ -1107,21 +1180,24 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
                 fill={v.spark.fill}
                 baseline={v.spark.baseline}
                 maxMove={v.spark.maxMove}
-                livePrice={v.spark.range === '1d' ? q?.price : undefined}
+                livePrice={v.spark.range === '1d' && !q?.reg ? q?.price : undefined}
                 className="block !w-full"
               />
             </div>
           )}
-          {!p.editing &&
-            v.cols.map((c) =>
-              c === 'ext' ? (
-                <div key={c} className="flex shrink-0 justify-end text-[11px]" style={{ width: extColumn(v.ext.format, v.ext.lines).page }}>
-                  {ext ? <ExtValue e={ext} format={v.ext.format} label={v.ext.label} hint={hint} layout={v.ext.lines === 'one' ? 'inline' : 'stack'} /> : <span className="text-muted">—</span>}
-                </div>
-              ) : (
-                <StatCell key={c} col={c} q={q} hint={hint} compact={v.compact} />
-              ),
-            )}
+          {!p.editing && v.cols.length > 0 && (
+            <div className="flex min-w-0 shrink items-center gap-2 overflow-hidden">
+              {v.cols.map((c) =>
+                c === 'ext' ? (
+                  <div key={c} className="flex shrink-0 justify-end text-[11px]" style={{ width: extColumn(v.ext.format, v.ext.lines).page }}>
+                    {ext ? <ExtValue e={ext} format={v.ext.format} label={v.ext.label} hint={hint} layout={v.ext.lines === 'one' ? 'inline' : 'stack'} /> : <span className="text-muted">—</span>}
+                  </div>
+                ) : (
+                  <StatCell key={c} col={c} q={q} hint={hint} compact={v.compact} />
+                ),
+              )}
+            </div>
+          )}
           {!p.editing ? (
             <div className={`flex shrink-0 flex-col items-end ${v.compact ? '' : 'min-w-[90px] gap-0.5'}`}>
               {/* Compact rows put price and change side by side to save a line. */}

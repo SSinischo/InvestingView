@@ -105,10 +105,14 @@ function BasketCard({ basket: b, prices, positions, onEdit, onTrade }: { basket:
   const invested = value > 0;
   // The basket's own move today, like an ETF's daily change: holdings weighted by value. (A dollar figure would
   // count the whole day's move on shares bought minutes ago.)
-  const dayPct = value > 0 ? Object.keys(b.holdings).reduce((a, s) => a + heldQty(b, s, positions) * (prices[s] ?? 0) * (quotes[s]?.changePercent ?? 0), 0) / value : 0;
+  const rowPrice = (s: string) => {
+    const h = b.holdings[s];
+    return prices[s] ?? (h?.qty ? h.cost / h.qty : 0);
+  };
+  const dayPct = value > 0 ? Object.keys(b.holdings).reduce((a, s) => a + heldQty(b, s, positions) * rowPrice(s) * (quotes[s]?.changePercent ?? 0), 0) / value : 0;
   const rows = [...new Set([...b.items.map((i) => i.symbol), ...Object.keys(b.holdings)])];
   const target = new Map(b.items.map((i) => [i.symbol, i.weight]));
-  const drift = invested ? Math.max(...rows.map((s) => Math.abs(((heldQty(b, s, positions) * (prices[s] ?? 0)) / value) * 100 - (target.get(s) ?? 0)))) : 0;
+  const drift = invested ? Math.max(...rows.map((s) => Math.abs(((heldQty(b, s, positions) * rowPrice(s)) / value) * 100 - (target.get(s) ?? 0)))) : 0;
 
   return (
     <div className="rounded-lg border border-line">
@@ -175,7 +179,7 @@ function BasketCard({ basket: b, prices, positions, onEdit, onTrade }: { basket:
           </div>
           {rows.map((s) => {
             const q = heldQty(b, s, positions);
-            const v = q * (prices[s] ?? 0);
+            const v = q * rowPrice(s);
             const t = target.get(s);
             const actual = value ? (v / value) * 100 : 0;
             const h = b.holdings[s];
@@ -256,9 +260,11 @@ function BasketEditor({ basket, onClose, onSaved }: { basket?: Basket; onClose: 
     if (!basket) setName(l.name);
   };
   const byCap = async () => {
-    const qs = await fetchQuotes(items.map((i) => i.symbol)).catch(() => []);
+    const syms = items.map((i) => i.symbol);
+    const qs = await fetchQuotes(syms).catch(() => []);
     const cap = Object.fromEntries(qs.map((q) => [q.symbol, q.marketCap ?? q.netAssets]));
-    setAll(weightsBy(items.map((i) => i.symbol), (s) => cap[s]));
+    setText({});
+    setItems((cur) => weightsBy(cur.map((i) => i.symbol), (s) => cap[s] ?? quotes[s]?.marketCap ?? quotes[s]?.netAssets));
   };
 
   return (
@@ -415,8 +421,10 @@ function BasketTrade({ id, initialMode, onClose }: { id: string; initialMode: Tr
       : { legs: mode === 'sell' ? planSell(b, fraction, prices, positions, fractional) : planRebalance(b, prices, positions, fractional), skipped: [] };
   const buys = plan.legs.filter((l) => l.side === 'buy').reduce((a, l) => a + l.value, 0);
   const sells = plan.legs.filter((l) => l.side === 'sell').reduce((a, l) => a + l.value, 0);
+  const estComm = paper.commission * plan.legs.length;
+  const cashAfter = paper.cash - buys + sells - estComm;
   const bp = buyingPower(paper);
-  const short = buys - sells > bp + 0.01;
+  const short = buys - sells + estComm > bp + 0.01;
   const missing = symbols.filter((s) => !prices[s]);
   const loadingPrices = missing.length > 0 && missing.length === symbols.length;
 
@@ -441,7 +449,8 @@ function BasketTrade({ id, initialMode, onClose }: { id: string; initialMode: Tr
     const r = curPaper.tradeBasket(id, freshLegs);
     setBusy(false);
     const verb = mode === 'buy' ? 'bought' : mode === 'sell' ? 'sold' : 'rebalanced';
-    if (!r.rejected.length) toast(`${b.name} ${verb}`, `${r.filled} order${r.filled === 1 ? '' : 's'} filled${r.spent ? ` · spent ${money(r.spent)}` : ''}${r.received ? ` · received ${money(r.received)}` : ''}`, 'success', 6000);
+    if (!r.filled && !r.rejected.length) toast('No orders placed', 'Nothing met the trade rules at current prices.');
+    else if (!r.rejected.length) toast(`${b.name} ${verb}`, `${r.filled} order${r.filled === 1 ? '' : 's'} filled${r.spent ? ` · spent ${money(r.spent)}` : ''}${r.received ? ` · received ${money(r.received)}` : ''}`, 'success', 6000);
     else
       toast(
         r.filled ? `${b.name} partly ${verb}` : `${b.name} not ${verb}`,
@@ -573,16 +582,22 @@ function BasketTrade({ id, initialMode, onClose }: { id: string; initialMode: Tr
               <span>{money(sells)}</span>
             </div>
           )}
+          {estComm > 0 && (
+            <div className="flex justify-between">
+              <span className="text-muted">Commission ({plan.legs.length} orders)</span>
+              <span>{money(estComm)}</span>
+            </div>
+          )}
           <div className="flex justify-between">
             <span className="text-muted">Cash after (est.)</span>
-            <span className={paper.cash - buys + sells < 0 ? 'text-amber-500' : ''}>{money(paper.cash - buys + sells)}</span>
+            <span className={cashAfter < 0 ? 'text-amber-500' : ''}>{money(cashAfter)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-muted">Buying power</span>
             <span>{money(bp)}</span>
           </div>
           {short && <div className="text-down">Not enough buying power for this order.</div>}
-          {!short && paper.cash - buys + sells < 0 && <div className="text-xs text-amber-500">This uses margin: your cash goes below zero.</div>}
+          {!short && cashAfter < 0 && <div className="text-xs text-amber-500">This uses margin: your cash goes below zero.</div>}
           <p className="pt-1 text-xs text-muted">Each symbol is a separate market order at the live price. Fills can differ a little from these estimates.</p>
         </div>
       </div>

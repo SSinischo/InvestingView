@@ -85,6 +85,7 @@ export function defaultNotifyPrefs(timezone = 'America/New_York'): NotifyPrefs {
 }
 
 const num = (v: unknown, d: number, min: number, max: number) => {
+  if (v === null || v === '' || typeof v === 'boolean') return d;
   const n = Number(v);
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d;
 };

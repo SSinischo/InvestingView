@@ -32,10 +32,13 @@ describe('OCC symbols', () => {
   it('maps index roots to their Yahoo tickers', () => {
     expect(parseOcc('SPXW261218P05800000')!.underlying).toBe('^SPX');
   });
-  it('rejects ordinary tickers', () => {
+  it('rejects ordinary tickers and impossible calendar dates', () => {
     expect(parseOcc('AAPL')).toBeNull();
     expect(parseOcc('BTC-USD')).toBeNull();
     expect(parseOcc('ES=F')).toBeNull();
+    expect(parseOcc('AAPL260231C00100000')).toBeNull();
+    expect(parseOcc('AAPL260431P00100000')).toBeNull();
+    expect(fromTradingViewOption('AAPL260231C100')).toBeNull();
   });
   it('reads TradingView option symbols', () => {
     expect(fromTradingViewOption('OPRA:AAPL261218C300.0')).toBe('AAPL261218C00300000');
@@ -58,9 +61,17 @@ describe('dates', () => {
     expect(daysTo(DEC18, Date.UTC(2026, 11, 18, 15))).toBe(0);
     expect(daysTo(DEC18, Date.UTC(2026, 11, 10, 15))).toBe(8);
   });
-  it('detects monthly expirations', () => {
+  it('detects monthly expirations including Good Friday and Juneteenth holidays', () => {
     expect(isMonthly(DEC18)).toBe(true);
     expect(isMonthly(Date.UTC(2026, 11, 11) / 1000)).toBe(false);
+    // April 18, 2025 was Good Friday (3rd Friday) -> Thursday April 17, 2025 IS monthly
+    expect(isMonthly(Date.UTC(2025, 3, 17) / 1000)).toBe(true);
+    // March 20, 2026 is NOT Good Friday -> Thursday March 19, 2026 is NOT monthly
+    expect(isMonthly(Date.UTC(2026, 2, 19) / 1000)).toBe(false);
+    // April 17, 2026 is NOT Good Friday (Easter 2026 is April 5) -> Thursday April 16 is NOT monthly
+    expect(isMonthly(Date.UTC(2026, 3, 16) / 1000)).toBe(false);
+    // June 19, 2026 is Juneteenth (3rd Friday) -> Thursday June 18, 2026 IS monthly
+    expect(isMonthly(Date.UTC(2026, 5, 18) / 1000)).toBe(true);
   });
 });
 
@@ -171,5 +182,11 @@ describe('TradingView spelling edge cases', () => {
   it('keeps OCC symbols intact', () => {
     expect(fromTradingViewOption('AAPL261218C00300000')).toBe('AAPL261218C00300000');
     expect(fromTradingViewOption('OPRA:AAPL261218C00300000')).toBe('AAPL261218C00300000');
+  });
+
+  it('handles zero-spot analyzeStrategy safely without NaN bounds', () => {
+    const a = analyzeStrategy([], 0, { r: 0.04, q: 0, vol: 0.3, nowMs: Date.UTC(2026, 10, 18) });
+    expect(a.cost).toBe(0);
+    expect(a.breakevens).toEqual([]);
   });
 });

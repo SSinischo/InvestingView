@@ -32,7 +32,7 @@ export function OpenInterestTab({ symbol, ov, env }: { symbol: string; ov?: Opti
     if (sel === 'next90') return ds.filter((d) => daysTo(d) <= 90).slice(0, 25);
     return [Number(sel)];
   }, [exps, sel]);
-  const data = useChains(symbol, dates.length ? dates : undefined);
+  const data = useChains(symbol, dates);
   const chains = useEnrichedChains(data.data?.chains, env);
 
   const agg = useMemo(() => {
@@ -58,8 +58,8 @@ export function OpenInterestTab({ symbol, ov, env }: { symbol: string; ov?: Opti
     };
     const cOi = oiBy(calls),
       pOi = oiBy(puts);
-    const callWall = [...cOi.entries()].filter(([k]) => k >= env.spot).sort((a, b) => b[1] - a[1])[0]?.[0];
-    const putWall = [...pOi.entries()].filter(([k]) => k <= env.spot).sort((a, b) => b[1] - a[1])[0]?.[0];
+    const callWall = [...cOi.entries()].filter(([k, v]) => k >= env.spot && v > 0).sort((a, b) => b[1] - a[1])[0]?.[0];
+    const putWall = [...pOi.entries()].filter(([k, v]) => k <= env.spot && v > 0).sort((a, b) => b[1] - a[1])[0]?.[0];
     const netGex = [...calls, ...puts].reduce((a, c) => a + gex(c, env.spot), 0);
     const active = [...calls, ...puts].filter((c) => (c.volume ?? 0) > 0).sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0)).slice(0, 12);
     return {
@@ -109,7 +109,9 @@ export function OpenInterestTab({ symbol, ov, env }: { symbol: string; ov?: Opti
         </select>
       </div>
 
-      {data.loading && !agg ? (
+      {dates.length === 0 ? (
+        <Empty>No expirations in the next {sel === 'next30' ? 30 : 90} days. Choose a wider range or a single expiration above.</Empty>
+      ) : data.loading && !agg ? (
         <Spinner className="m-6" />
       ) : !agg || !env ? (
         <Empty>{data.error ?? 'No data.'}</Empty>

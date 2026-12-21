@@ -17,7 +17,32 @@ export interface OptionQuery {
   exact?: string;
 }
 
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const MONTH_MAP: Record<string, number> = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12,
+};
 
 /** Parse an option query, or null when the text doesn't look like one. `force` treats a bare ticker as one. */
 export function parseOptionQuery(text: string, force = false): OptionQuery | null {
@@ -54,17 +79,23 @@ export function parseOptionQuery(text: string, force = false): OptionQuery | nul
       q.month = +m[2];
       q.day = +m[3];
       intent = true;
-    } else if (MONTHS.includes(w.slice(0, 3)) && /^[a-z]+$/.test(w)) {
-      q.month = MONTHS.indexOf(w.slice(0, 3)) + 1;
+    } else if (MONTH_MAP[w] !== undefined) {
+      q.month = MONTH_MAP[w];
       const next = tokens[i + 1];
-      if (next && /^\d{1,2}$/.test(next) && +next <= 31) {
+      if (next && /^\d{1,2}$/.test(next) && +next >= 1 && +next <= 31) {
         q.day = +next;
         i++;
       }
       const yr = tokens[i + 1];
-      if (yr && /^(\d{2}|\d{4})$/.test(yr) && (yr.length === 4 || +yr >= 24)) {
-        q.year = yr.length === 2 ? 2000 + +yr : +yr;
-        i++;
+      if (yr) {
+        const curYY = new Date().getUTCFullYear() % 100;
+        const is4DigitYear = /^\d{4}$/.test(yr) && +yr >= 2020 && +yr <= 2040;
+        const hasLaterStrike = tokens.slice(i + 2).some((tok) => /^\$?\d+(?:\.\d+)?[cp]?$/i.test(tok));
+        const is2DigitYear = /^\d{2}$/.test(yr) && +yr >= curYY - 1 && +yr <= curYY + 5 && (q.strike !== undefined || hasLaterStrike);
+        if (is4DigitYear || is2DigitYear) {
+          q.year = yr.length === 2 ? 2000 + +yr : +yr;
+          i++;
+        }
       }
       intent = true;
     } else if ((m = /^\$?(\d+(?:\.\d+)?)$/.exec(w))) {
@@ -103,8 +134,9 @@ export async function resolveOptionQuery(q: OptionQuery, limit = 24): Promise<Se
   res.chains.forEach((ch, ei) => {
     for (const c of [...(q.type !== 'put' ? ch.calls : []), ...(q.type !== 'call' ? ch.puts : [])]) {
       const target = q.strike ?? spot;
-      const dist = Math.abs(c.strike - target) / (target || 1);
-      if (q.strike !== undefined && dist > 0.05) continue;
+      const absDist = Math.abs(c.strike - target);
+      const dist = absDist / (target || 1);
+      if (q.strike !== undefined && absDist > Math.max(target * 0.05, 1)) continue;
       out.push({ sym: c.symbol, score: ei * 0.02 + dist + (c.type === 'put' ? 0.0001 : 0) });
     }
   });

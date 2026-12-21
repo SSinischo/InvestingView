@@ -1,18 +1,24 @@
 import { LRUCache } from 'lru-cache';
 
-const store = new LRUCache<string, { value: unknown; expires: number }>({ max: 5000 });
+interface CacheEntry {
+  value: unknown;
+  expires: number;
+  staleUntil: number;
+}
+
+const store = new LRUCache<string, CacheEntry>({ max: 5000 });
 const inflight = new Map<string, Promise<unknown>>();
 
 /**
  * Memoize an async producer by key for `ttlMs`, de-duplicating concurrent calls.
- * If a refresh fails and a stale value exists, the stale value is served.
+ * If a refresh fails and a recent stale value exists, the stale value is served until `staleUntil`.
  */
 export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>, staleMs = 0): Promise<T> {
   const now = Date.now();
   const hit = store.get(key);
   if (hit && hit.expires > now) return hit.value as T;
   const pending = inflight.get(key);
-  const canServeStale = !!hit && staleMs > 0 && hit.expires + staleMs > now;
+  const canServeStale = !!hit && staleMs > 0 && hit.staleUntil > now;
   // Stale-while-revalidate: serve a recently expired value at once and refresh it in the background,
   // so slow upstream calls (screeners, heatmaps, calendars) never block a page load once warmed.
   if (canServeStale) {
@@ -20,26 +26,29 @@ export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>
     return hit.value as T;
   }
   if (pending) return pending as Promise<T>;
-  return refresh(key, ttlMs, fn, canServeStale ? hit : undefined, staleMs);
+  return refresh(key, ttlMs, fn, hit && hit.staleUntil > now ? hit : undefined, staleMs);
 }
 
 function refresh<T>(
   key: string,
   ttlMs: number,
   fn: () => Promise<T>,
-  hit: { value: unknown; expires: number } | undefined,
+  hit: CacheEntry | undefined,
   staleMs: number,
 ): Promise<T> {
   const p = fn()
     .then((value) => {
-      store.set(key, { value, expires: Date.now() + ttlMs });
+      const now = Date.now();
+      const maxStale = staleMs > 0 ? staleMs : Math.min(300_000, Math.max(60_000, ttlMs * 3));
+      store.set(key, { value, expires: now + ttlMs, staleUntil: now + ttlMs + maxStale });
       return value;
     })
     .catch((err) => {
-      if (hit) {
-        // Back off briefly before retrying a failing upstream so we don't hammer it on every request.
+      const now = Date.now();
+      if (hit && hit.staleUntil > now) {
+        // Back off briefly before retrying a failing upstream, capped by staleUntil so stale data never lives forever.
         const backoff = Math.min(30_000, Math.max(5_000, Math.floor(staleMs / 10)));
-        store.set(key, { value: hit.value, expires: Date.now() + backoff });
+        store.set(key, { value: hit.value, expires: Math.min(hit.staleUntil, now + backoff), staleUntil: hit.staleUntil });
         return hit.value as T;
       }
       throw err;

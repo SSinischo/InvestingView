@@ -119,9 +119,10 @@ export function planSell(b: Basket, fraction: number, prices: Prices, positions:
   for (const s of Object.keys(b.holdings)) {
     const held = heldQty(b, s, positions);
     if (!held) continue;
+    const px = prices[s];
+    if (!px || !(px > 0)) continue;
     const qty = all ? held : Math.min(held, roundQty(held * fraction, fractional || held % 1 !== 0));
     if (qty <= 0) continue;
-    const px = prices[s] ?? 0;
     legs.push({ symbol: s, side: 'sell', qty: cleanQty(qty), price: px, value: qty * px });
   }
   return legs;

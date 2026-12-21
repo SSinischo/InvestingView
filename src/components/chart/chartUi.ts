@@ -1,6 +1,12 @@
 import { create } from 'zustand';
 import type { ChartEngine } from './ChartEngine';
 
+/**
+ * Seconds back from the newest bar, year-to-date, everything, the latest trading session ("1D"), or the last
+ * `sessions` trading days ("5D": a rolling 5 x 24 hours would show barely half that over a weekend).
+ */
+export type RangeSpec = number | 'ytd' | 'all' | 'session' | { sessions: number };
+
 export interface ReplayState {
   active: boolean;
   selecting: boolean;
@@ -31,7 +37,7 @@ export interface ChartController {
   copyScreenshot: () => Promise<void>;
   fit: () => void;
   goToDate: (t: number) => void;
-  showRange: (seconds: number | 'ytd' | 'all') => void;
+  showRange: (range: RangeSpec) => void;
 }
 
 export const controllers = new Map<string, ChartController>();

@@ -204,7 +204,8 @@ export function computeTechnicals(bars: Bar[]): TechnicalsResult {
   });
 
   // 7. MACD Level (12, 26)
-  const macdLine = ema(c, 12).map((x, k) => x - ema(c, 26)[k]);
+  const e26 = ema(c, 26);
+  const macdLine = ema(c, 12).map((x, k) => x - e26[k]);
   const macdSig = ema(macdLine, 9);
   const ml = macdLine[i],
     ms = macdSig[i];

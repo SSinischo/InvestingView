@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { useEffect, useRef, useState } from 'react';
 import { CONDITION_LABELS, evaluateAlert, useAlerts, type AlertCondition, type PriceAlert } from '../store/alerts';
 import { useQuoteStore, useSubscribe, useQuote } from '../lib/stream';
-import { displaySymbol, fmtPrice } from '../lib/format';
+import { displaySymbol, fmtPrice, priceDecimals } from '../lib/format';
 import { Modal, toast, useToasts } from './ui';
 import { useSettings } from '../store/settings';
 import { pushOnHere, useNotifyPrefs } from '../store/notify';
@@ -29,7 +29,7 @@ function AlertDialog({ opts, onClose }: { opts: DialogOpts; onClose: () => void 
   const [symbol, setSymbol] = useState(existing?.symbol ?? opts.symbol);
   const q = useQuote(symbol);
   const [condition, setCondition] = useState<AlertCondition>(existing?.condition ?? 'crossing');
-  const [value, setValue] = useState<string>(existing ? String(existing.value) : opts.price !== undefined ? opts.price.toFixed(2) : '');
+  const [value, setValue] = useState<string>(existing ? String(existing.value) : opts.price !== undefined ? opts.price.toFixed(priceDecimals(opts.price)) : '');
   const [value2, setValue2] = useState<string>(existing?.value2 !== undefined ? String(existing.value2) : '');
   const [trigger, setTrigger] = useState<'once' | 'every'>(existing?.trigger ?? 'once');
   const [message, setMessage] = useState(existing?.message ?? '');
@@ -41,24 +41,25 @@ function AlertDialog({ opts, onClose }: { opts: DialogOpts; onClose: () => void 
   });
   const add = useAlerts((s) => s.add);
   const update = useAlerts((s) => s.update);
-  const valueTouched = useRef(existing !== undefined || opts.price !== undefined);
+  const valueTouched = useRef(existing !== undefined);
+  const isPriceCond = (c: AlertCondition) => !c.startsWith('pct') && c !== 'volume_above';
 
   useEffect(() => {
-    if (!valueTouched.current && !value && q?.price) {
-      valueTouched.current = true;
-      setValue(q.price.toFixed(q.price < 1 ? 4 : 2));
+    if (!valueTouched.current && !value && q?.price && isPriceCond(condition)) {
+      setValue(q.price.toFixed(priceDecimals(q.price, q.priceHint)));
     }
-  }, [q?.price, value]);
+  }, [q?.price, q?.priceHint, value, condition]);
 
   const save = () => {
     const trimmed = value.trim();
-    const v = Number(trimmed);
+    let v = Number(trimmed);
     if (!trimmed || !Number.isFinite(v)) return toast('Enter a valid value', undefined, 'error');
     let v2: number | undefined;
     if (condition.includes('channel')) {
       const trimmed2 = value2.trim();
       v2 = Number(trimmed2);
       if (!trimmed2 || !Number.isFinite(v2)) return toast('Enter a valid upper bound', undefined, 'error');
+      if (v > v2) [v, v2] = [v2, v];
     }
     const data = {
       symbol,
@@ -69,7 +70,7 @@ function AlertDialog({ opts, onClose }: { opts: DialogOpts; onClose: () => void 
       message: message || undefined,
       expiresAt: expiry ? new Date(expiry).getTime() : undefined,
     };
-    if (existing) update(existing.id, { ...data, active: true });
+    if (existing) update(existing.id, { ...data, active: true, triggeredAt: undefined });
     else add(data);
     if (useSettings.getState().notifications && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
     toast(existing ? 'Alert updated' : 'Alert created', `${displaySymbol(symbol)} ${CONDITION_LABELS[condition]} ${trimmed}`, 'success');
@@ -113,7 +114,17 @@ function AlertDialog({ opts, onClose }: { opts: DialogOpts; onClose: () => void 
           </button>
         </Field>
         <Field label="Condition">
-          <select className="input h-10 w-full" value={condition} onChange={(e) => setCondition(e.target.value as AlertCondition)}>
+          <select
+            className="input h-10 w-full"
+            value={condition}
+            onChange={(e) => {
+              const next = e.target.value as AlertCondition;
+              if (!valueTouched.current && isPriceCond(condition) !== isPriceCond(next)) {
+                setValue(isPriceCond(next) && q?.price ? q.price.toFixed(priceDecimals(q.price, q.priceHint)) : '');
+              }
+              setCondition(next);
+            }}
+          >
             {Object.entries(CONDITION_LABELS).map(([k, l]) => (
               <option key={k} value={k}>
                 {k.startsWith('pct') || k === 'volume_above' ? l : `Price ${l}`}
@@ -161,10 +172,10 @@ function AlertDialog({ opts, onClose }: { opts: DialogOpts; onClose: () => void 
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <label className="block flex-1">
+    <div className="flex-1">
       <div className="mb-1 text-xs font-medium text-muted">{label}</div>
       {children}
-    </label>
+    </div>
   );
 }
 
@@ -208,6 +219,28 @@ export function AlertEngine() {
   const active = alerts.filter((a) => a.active);
   useSubscribe([...new Set(active.map((a) => a.symbol))], 'background');
   const last = useRef<Map<string, LastRec>>(loadLast());
+
+  // Seed initial baseline for newly active crossing alerts so the very first tick can trigger them accurately.
+  useEffect(() => {
+    const quotes = useQuoteStore.getState().quotes;
+    const ext = useSettings.getState().extendedHours;
+    for (const a of active) {
+      const cur = last.current.get(a.id);
+      if (cur && cur.sym === a.symbol) continue;
+      const q = quotes[a.symbol];
+      if (!q?.price || q.stale) continue;
+      const px = q.reg
+        ? ext
+          ? q.price
+          : q.reg.price
+        : ext && q.marketState === 'PRE' && q.preMarketPrice
+          ? q.preMarketPrice
+          : ext && (q.marketState === 'POST' || q.marketState === 'POSTPOST') && q.postMarketPrice
+            ? q.postMarketPrice
+            : q.price;
+      last.current.set(a.id, { sym: a.symbol, price: px });
+    }
+  }, [active]);
 
   useEffect(() => {
     // Expire overdue alerts periodically even if no ticks arrive for their symbol.
@@ -264,7 +297,17 @@ export function AlertEngine() {
         persistLast();
         // Rate-limit repeating alerts (60s for level conditions, 30s for crossings to prevent bid/ask bounce storms).
         if (a.triggeredAt && now - a.triggeredAt < (level ? 60_000 : 30_000)) continue;
-        if (evaluateAlert(a, prev, px, q.changePercent, q.volume)) fire(a, px, record);
+        const pct = q.reg
+          ? ext
+            ? q.changePercent
+            : q.reg.changePercent
+          : ext && q.marketState === 'PRE' && q.preMarketChangePercent !== undefined
+            ? q.preMarketChangePercent
+            : ext && (q.marketState === 'POST' || q.marketState === 'POSTPOST') && q.postMarketChangePercent !== undefined
+              ? q.postMarketChangePercent
+              : q.changePercent;
+        const vol = q.reg && !ext ? q.reg.volume : q.volume;
+        if (evaluateAlert(a, prev, px, pct, vol)) fire(a, px, record);
       }
       // Prune deleted/inactive alert baselines so re-activating later doesn't falsely cross stale prices.
       for (const id of [...last.current.keys()]) {

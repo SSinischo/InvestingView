@@ -152,8 +152,10 @@ export default function ScreenerPage() {
   const [logic, setLogic] = useState<FilterLogic>('AND');
   const [predef, setPredef] = useState('day_gainers');
   const [sort, setSort] = useState<{ col: string; dir: 'ASC' | 'DESC' }>({ col: 'mcap', dir: 'DESC' });
+  const [userSorted, setUserSorted] = useState(false);
   const [rows, setRows] = useState<Quote[]>([]);
   const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [scanLimit, setScanLimit] = useState<number>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
@@ -204,7 +206,11 @@ export default function ScreenerPage() {
         if (id !== reqId.current) return;
         setTotal(res.total);
         setScanLimit(res.scanLimit);
-        setRows((prev) => (offset === 0 ? res.quotes : [...prev, ...res.quotes.filter((q) => !prev.some((p) => p.symbol === q.symbol))]));
+        setRows((prev) => {
+          const next = offset === 0 ? res.quotes : [...prev, ...res.quotes.filter((q) => !prev.some((p) => p.symbol === q.symbol))];
+          setHasMore(res.quotes.length >= PAGE && next.length < res.total && (offset === 0 || next.length > prev.length));
+          return next;
+        });
       } catch (e) {
         if (id !== reqId.current) return;
         setError((e as Error).message);
@@ -226,10 +232,13 @@ export default function ScreenerPage() {
   const display = useMemo(() => {
     const merged = rows.map((r) => {
       const live = quotes[r.symbol];
-      return live ? { ...r, price: live.price, change: live.change, changePercent: live.changePercent, volume: live.volume ?? r.volume } : r;
+      if (!live) return r;
+      // Use regular-session figures when rolled overnight so Day Losers / filters don't collapse to 0.00%.
+      const reg = live.reg ?? live;
+      return { ...r, price: reg.price, change: reg.change, changePercent: reg.changePercent, volume: reg.volume ?? r.volume };
     });
-    // Columns without a server sort field are sorted client-side.
-    if (!serverSort || asset === 'PREDEFINED' || asset === 'CRYPTO') {
+    // Preserve Yahoo's server order for Pre-built screens (e.g. Day losers, Most active) until the user picks a sort.
+    if ((!serverSort && asset !== 'PREDEFINED') || (asset === 'PREDEFINED' && userSorted) || asset === 'CRYPTO') {
       const get = sortCol.get;
       const dir = sort.dir === 'ASC' ? 1 : -1;
       merged.sort((a, b) => {
@@ -244,7 +253,7 @@ export default function ScreenerPage() {
       });
     }
     return merged;
-  }, [rows, quotes, serverSort, sortCol, sort.dir, asset]);
+  }, [rows, quotes, serverSort, sortCol, sort.dir, asset, userSorted]);
 
   const cols = columns.map((c) => COLS[c]);
   const activeFields = FIELDS.filter((f) => f.assets.includes(asset));
@@ -298,8 +307,14 @@ export default function ScreenerPage() {
         <div className="flex items-center gap-1 px-3 pt-1.5">
           <h1 className="text-lg font-bold">Screener</h1>
           <button className="flex min-w-0 items-center gap-1 rounded px-2 py-1 text-sm text-muted hover:bg-hover" onClick={(e) => savedMenu.show(e.currentTarget)}>
-            {screens.screens.find((s) => s.id === savedId)?.name ?? 'Unsaved screen'} <ChevronDown size={14} />
+            <span className="truncate">{screens.screens.find((s) => s.id === savedId)?.name ?? 'Unsaved screen'}</span> <ChevronDown size={14} className="shrink-0" />
           </button>
+          {mobile && (
+            <span className="shrink-0 whitespace-nowrap text-xs text-muted">
+              {loading && <Loader2 size={12} className="mr-1 inline animate-spin" />}
+              {fmtNum(total, 0)}
+            </span>
+          )}
           <div className="flex-1" />
           <button className="icon-btn" title="Save screen" onClick={saveScreen}>
             <Save size={17} />
@@ -320,6 +335,10 @@ export default function ScreenerPage() {
                 toast('The active watchlist is dynamic', 'Switch to a regular list to add these symbols, or save this screen as a dynamic list.', 'error');
                 return;
               }
+              if (!display.length) {
+                toast('No results to add', undefined, 'info');
+                return;
+              }
               addSymbols(display.map((q) => q.symbol));
               toast(`Added ${display.length} symbols to watchlist`, undefined, 'success');
             }}
@@ -332,6 +351,7 @@ export default function ScreenerPage() {
           value={asset}
           onChange={(a) => {
             setAsset(a);
+            setUserSorted(false);
             setSort({ col: a === 'PREDEFINED' ? 'chg' : 'mcap', dir: 'DESC' });
           }}
           tabs={[
@@ -344,7 +364,14 @@ export default function ScreenerPage() {
         <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-3 py-1.5">
           {asset === 'PREDEFINED' ? (
             PREDEFINED.map(([id, label]) => (
-              <button key={id} className={`chip shrink-0 ${predef === id ? 'active' : ''}`} onClick={() => setPredef(id)}>
+              <button
+                key={id}
+                className={`chip shrink-0 ${predef === id ? 'active' : ''}`}
+                onClick={() => {
+                  setPredef(id);
+                  setUserSorted(false);
+                }}
+              >
                 {label}
               </button>
             ))
@@ -377,11 +404,11 @@ export default function ScreenerPage() {
                         {logic === 'AND' ? 'and' : 'or'}
                       </button>
                     )}
-                    <span className="chip active shrink-0">
+                    <span className="chip active shrink-0 !pr-1">
                       <button onClick={(e) => setEditing({ id: f.id, el: e.currentTarget.parentElement as HTMLElement })}>
                         {f.label}: {describe(f, filters[f.id])}
                       </button>
-                      <button onClick={() => setFilter(f.id, null)}>
+                      <button className="inline-flex h-5 w-5 items-center justify-center rounded-full hover:bg-accent/20" aria-label={`Remove ${f.label}`} onClick={() => setFilter(f.id, null)}>
                         <X size={12} />
                       </button>
                     </span>
@@ -390,7 +417,7 @@ export default function ScreenerPage() {
               <button className="chip shrink-0" onClick={(e) => addMenu.show(e.currentTarget)}>
                 <Plus size={13} /> Filter
               </button>
-              {Object.keys(filters).length > 0 && (
+              {activeFilterCount > 0 && (
                 <button className="chip" onClick={() => setFilters({})}>
                   Reset
                 </button>
@@ -401,16 +428,26 @@ export default function ScreenerPage() {
         <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-3 pb-1.5">
           {mobile && <span className="shrink-0 text-xs text-muted">Sort</span>}
           {mobile &&
-            MOBILE_SORTS.filter((c) => !(asset === 'CRYPTO' && ['pe', 'fpe', 'dy', 'eps', 'sma200'].includes(c))).map((c) => (
-              <button
-                key={c}
-                className={`shrink-0 whitespace-nowrap rounded px-2 py-1 text-xs font-medium ${sort.col === c ? 'bg-accent/15 text-accent' : 'text-muted'}`}
-                onClick={() => setSort((st) => ({ col: c, dir: st.col === c && st.dir === 'DESC' ? 'ASC' : 'DESC' }))}
-              >
-                {asset === 'ETF' && c === 'mcap' ? 'Net assets' : COLS[c].label}
-                {sort.col === c ? (sort.dir === 'DESC' ? ' ↓' : ' ↑') : ''}
-              </button>
-            ))}
+            MOBILE_SORTS.filter(
+              (c) =>
+                !(asset === 'CRYPTO' && ['pe', 'fpe', 'dy', 'eps', 'sma200'].includes(c)) &&
+                !(asset === 'ETF' && ['pe', 'fpe', 'eps'].includes(c)),
+            ).map((c) => {
+              const active = !(asset === 'PREDEFINED' && !userSorted) && sort.col === c;
+              return (
+                <button
+                  key={c}
+                  className={`shrink-0 whitespace-nowrap rounded px-2 py-1 text-xs font-medium ${active ? 'bg-accent/15 text-accent' : 'text-muted'}`}
+                  onClick={() => {
+                    setUserSorted(true);
+                    setSort((st) => ({ col: c, dir: active && st.dir === 'DESC' ? 'ASC' : 'DESC' }));
+                  }}
+                >
+                  {asset === 'ETF' && c === 'mcap' ? 'Net assets' : COLS[c].label}
+                  {active ? (sort.dir === 'DESC' ? ' ↓' : ' ↑') : ''}
+                </button>
+              );
+            })}
           {!mobile && (
             <>
               {Object.keys(COLUMN_SETS).map((k) => (
@@ -435,15 +472,19 @@ export default function ScreenerPage() {
               </button>
             </>
           )}
-          <span className="flex-1" />
-          <span
-            className="shrink-0 whitespace-nowrap pl-2 text-xs text-muted"
-            title={scanLimit ? `Forward P/E isn't screenable at the source, so it is checked across the ${fmtNum(scanLimit, 0)} largest matches by market cap` : undefined}
-          >
-            {loading && <Loader2 size={12} className="mr-1 inline animate-spin" />}
-            {fmtNum(total, 0)} {mobile ? '' : 'matches'}
-            {scanLimit ? ` ${mobile ? 'in' : 'in the'} top ${fmtCompact(scanLimit)}` : ''}
-          </span>
+          {!mobile && (
+            <>
+              <span className="flex-1" />
+              <span
+                className="shrink-0 whitespace-nowrap pl-2 text-xs text-muted"
+                title={scanLimit ? `Forward P/E isn't screenable at the source, so it is checked across the ${fmtNum(scanLimit, 0)} largest matches by market cap` : undefined}
+              >
+                {loading && <Loader2 size={12} className="mr-1 inline animate-spin" />}
+                {fmtNum(total, 0)} matches
+                {scanLimit ? ` in the top ${fmtCompact(scanLimit)}` : ''}
+              </span>
+            </>
+          )}
         </div>
       </div>
 
@@ -546,7 +587,7 @@ export default function ScreenerPage() {
             </tbody>
           </table>
         )}
-        {rows.length < total && (
+        {hasMore && (
           <div className="flex justify-center p-4">
             <button className="btn-outline" disabled={loading} onClick={() => load(rows.length)}>
               {loading ? <Loader2 size={14} className="animate-spin" /> : null} Load more ({fmtNum(total - rows.length, 0)} remaining)
@@ -577,7 +618,21 @@ export default function ScreenerPage() {
           ...screens.screens.map((s) => ({
             label: s.name,
             checked: s.id === savedId,
-            right: <Trash2 size={13} onClick={(e) => { e.stopPropagation(); screens.remove(s.id); }} />,
+            right: (
+              <span
+                role="button"
+                tabIndex={0}
+                aria-label={`Delete ${s.name}`}
+                className="inline-flex h-8 w-8 items-center justify-center rounded hover:bg-hover hover:text-down"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  screens.remove(s.id);
+                  if (savedId === s.id) setSavedId(null);
+                }}
+              >
+                <Trash2 size={15} />
+              </span>
+            ),
             onClick: () => {
               setSavedId(s.id);
               setAsset(s.asset as Asset);

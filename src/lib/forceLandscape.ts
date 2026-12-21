@@ -83,6 +83,16 @@ function installPatches() {
       const r = orig.call(this);
       return frame ? rectToLocal(frame, r) : r;
     };
+    const origRects = proto.getClientRects;
+    if (origRects) {
+      // lightweight-charts' fancy-canvas sizes bitmaps via getClientRects()[0] on Safari (no devicePixelContentBoxSize).
+      proto.getClientRects = function (this: Element & Range) {
+        const list = origRects.call(this);
+        if (!frame || !list.length) return list;
+        const mapped = Array.from(list, (r) => rectToLocal(frame!, r));
+        return Object.assign(mapped, { item: (i: number) => mapped[i] ?? null }) as unknown as DOMRectList;
+      };
+    }
   }
 
   const pairs: [string, string][] = [
@@ -192,6 +202,14 @@ async function tryLock() {
   if (!o?.lock) return;
   try {
     await o.lock('landscape');
+    if (!wanted) {
+      try {
+        screen.orientation.unlock();
+      } catch {
+        /* nothing to undo */
+      }
+      return;
+    }
     locked = true;
   } catch {
     // iOS, and Android browser tabs outside fullscreen: the CSS rotation covers these.

@@ -90,8 +90,12 @@ export function useKeyboardInset(active = true): { inset: number; height: number
       return;
     }
     const update = () => {
-      const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
-      // Ignore small differences (browser toolbars collapsing); only a keyboard covers this much.
+      // Compare visual viewport against the un-panned layout height: on iOS 26/27 standalone, panning window.scrollY
+      // shrinks window.innerHeight while documentElement.clientHeight stays at the layout height, and subtracting
+      // vv.offsetTop would drop inset to 0 whenever iOS pans down for a lower input.
+      const layoutH = Math.max(window.innerHeight, document.documentElement.clientHeight);
+      const inset = Math.max(0, Math.round(layoutH - vv.height * vv.scale));
+      // Ignore small differences (browser toolbars collapsing) or pinch-zoom; only a keyboard covers this much.
       // `top` is how far iOS has panned the visual viewport down the layout viewport. Overlays position themselves
       // from it and `height` instead of from innerHeight, which is wrong in iOS home-screen mode (see main.tsx).
       const next = inset > 80 ? { inset, height: Math.round(vv.height), top: Math.max(0, Math.round(vv.offsetTop)) } : { inset: 0, height: 0, top: 0 };
@@ -123,6 +127,8 @@ export function useScrollMemory<T extends HTMLElement>(key: string) {
     let raf = 0;
     let tries = 0;
     let restoring = want > 0;
+    // Switching to an unvisited tab/list reusing the same scroll element starts at the top.
+    if (want === 0) el.scrollTop = 0;
     const restore = () => {
       if (!restoring) return;
       el.scrollTop = want;

@@ -35,11 +35,18 @@ export function EdgeSwipeBack() {
   useEffect(() => {
     if (!document.documentElement.classList.contains('standalone')) return;
     let native = localStorage.getItem(NATIVE_KEY) === '1';
+    let backTimer: number | null = null;
+    const clearBackTimer = () => {
+      if (backTimer !== null) {
+        window.clearTimeout(backTimer);
+        backTimer = null;
+      }
+    };
     const histIdx = () => (window.history.state as { idx?: number } | null)?.idx ?? 0;
-    // Newer iOS versions give home-screen apps their own edge swipe back. If the history moves while a swipe of
+    // Newer iOS versions give home-screen apps their own edge swipe back. If the history moves back while a swipe of
     // ours is under way, that was iOS: going back as well would skip a page, so stand down for good.
     const pop = () => {
-      if (!g.current) return;
+      if (!g.current || histIdx() >= g.current.idx) return;
       native = true;
       localStorage.setItem(NATIVE_KEY, '1');
       logDiag('native-swipe-back');
@@ -58,6 +65,7 @@ export function EdgeSwipeBack() {
       const t = e.touches[0];
       if (native) return;
       if (e.touches.length !== 1 || t.clientX > EDGE || !eligibleRef.current || !canGoBack() || !inMain(e.target)) return;
+      clearBackTimer();
       g.current = { id: t.identifier, x0: t.clientX, y0: t.clientY, dx: 0, locked: false, idx: histIdx() };
     };
     const move = (e: TouchEvent) => {
@@ -83,18 +91,21 @@ export function EdgeSwipeBack() {
       setDx(0);
       if (!s?.locked || s.dx < TRIGGER) return;
       // The system may finish its own back navigation just after the finger lifts: give it a moment, and only go
-      // back if it didn't.
-      window.setTimeout(() => {
-        if (histIdx() !== s.idx) {
+      // back if it didn't. Check strictly `< s.idx` so a forward tap during the delay doesn't falsely disable us.
+      clearBackTimer();
+      backTimer = window.setTimeout(() => {
+        backTimer = null;
+        if (histIdx() < s.idx) {
           native = true;
           localStorage.setItem(NATIVE_KEY, '1');
           logDiag('native-swipe-back');
           return;
         }
-        navRef.current(-1);
-      }, 350);
+        if (histIdx() === s.idx && eligibleRef.current) navRef.current(-1);
+      }, 300);
     };
     const cancel = () => {
+      clearBackTimer();
       g.current = null;
       setDx(0);
     };
@@ -105,6 +116,7 @@ export function EdgeSwipeBack() {
     window.addEventListener('touchend', end, true);
     window.addEventListener('touchcancel', cancel, true);
     return () => {
+      clearBackTimer();
       window.removeEventListener('popstate', pop);
       window.removeEventListener('pointerdown', down, true);
       window.removeEventListener('touchstart', start, true);

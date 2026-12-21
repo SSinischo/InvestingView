@@ -42,7 +42,9 @@ abstract class Feed {
   protected subscribed = new Set<string>();
   private backoff = 1000;
   private retry: number | null = null;
+  private stableTimer: number | null = null;
   private failures = 0;
+  private fatalError: string | null = null;
   status: FeedStatus = { state: 'idle', symbols: 0 };
 
   constructor(
@@ -110,9 +112,27 @@ abstract class Feed {
   }
 
   protected tick(t: Tick) {
+    this.failures = 0;
+    this.backoff = 1000;
     this.status.lastTick = Date.now();
     if (this.status.state !== 'live') this.setStatus({ state: 'live', error: undefined }, true);
     this.emit(t);
+  }
+
+  /** Immediately fail this feed (e.g. invalid API key error frame) so symbols fail over to the next feed. */
+  protected failNow(message: string) {
+    this.fatalError = message;
+    this.failures = Math.max(this.failures, 1);
+    const ws = this.ws;
+    if (ws) {
+      try {
+        ws.close();
+      } catch {
+        /* ignore */
+      }
+    } else {
+      this.fail(message);
+    }
   }
 
   protected setStatus(patch: Partial<FeedStatus>, reassign: boolean) {
@@ -123,6 +143,9 @@ abstract class Feed {
   protected close() {
     if (this.retry !== null) clearTimeout(this.retry);
     this.retry = null;
+    if (this.stableTimer !== null) clearTimeout(this.stableTimer);
+    this.stableTimer = null;
+    this.fatalError = null;
     const ws = this.ws;
     this.ws = null;
     this.subscribed.clear();
@@ -149,11 +172,20 @@ abstract class Feed {
     // Keep failed feeds in 'error' until onopen succeeds so reassign() doesn't steal symbols prematurely.
     if (this.status.state !== 'live' && this.status.state !== 'error') this.setStatus({ state: 'connecting' }, false);
     let opened = false;
+    this.fatalError = null;
     ws.onopen = () => {
       opened = true;
-      this.backoff = 1000;
-      this.failures = 0;
       this.subscribed.clear();
+      // Only clear the failure count once the socket stays healthy for 15s (or delivers a tick), so an auth/plan
+      // error that opens and immediately disconnects still triggers failover.
+      if (this.stableTimer !== null) clearTimeout(this.stableTimer);
+      this.stableTimer = window.setTimeout(() => {
+        this.stableTimer = null;
+        if (this.ws === ws) {
+          this.failures = 0;
+          this.backoff = 1000;
+        }
+      }, 15_000);
       // Connected counts as live even before the first price: markets can be quiet.
       this.setStatus({ state: 'live', error: undefined }, true);
       this.onOpen();
@@ -168,9 +200,13 @@ abstract class Feed {
     ws.onerror = () => ws.close();
     ws.onclose = () => {
       if (this.ws !== ws) return;
+      if (this.stableTimer !== null) clearTimeout(this.stableTimer);
+      this.stableTimer = null;
       this.ws = null;
       this.subscribed.clear();
-      this.fail(opened ? 'Disconnected, reconnecting…' : this.connectError());
+      const err = this.fatalError;
+      this.fatalError = null;
+      this.fail(err ?? (opened ? 'Disconnected, reconnecting…' : this.connectError()));
     };
   }
 
@@ -344,6 +380,10 @@ class FinnhubFeed extends Feed {
   }
   protected handle(data: string) {
     const m = JSON.parse(data);
+    if (m.type === 'error') {
+      this.failNow(typeof m.msg === 'string' && m.msg ? m.msg : 'Finnhub error: check the API key');
+      return;
+    }
     if (m.type !== 'trade') return;
     // Trades carry only price and size; change is filled in from the quote's previous close.
     for (const d of m.data ?? []) if (this.want.has(d.s) && num(d.p)) this.tick({ s: d.s, p: d.p, t: d.t || Date.now(), ls: num(d.v) });

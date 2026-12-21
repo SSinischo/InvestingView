@@ -280,6 +280,38 @@ background(fade(red, 0.2) if r < 30 else None)
     expect(fRes.meta.logs[0]).toContain('+1.25');
     expect(fRes.meta.logs[1]).toContain('[1]');
   });
+
+  it('handles string indexing, conditional Hist gap padding, bar-0 None color, psar in if, and offset clamping', () => {
+    // String indexing (positive and negative)
+    const strRes = run('if is_last:\n    s = "AAPL"\n    print(s[0] + s[-1])\nplot(close)');
+    expect(strRes.meta.logs[0]).toContain('AL');
+
+    // Bar-0 None color followed by a real color later updates plot color and emits per-bar colors
+    const colRes = run('c = green if bar_index > 5 else None\nplot(close, color=c)');
+    expect(colRes.meta.plots[0].color).toBe('#089981');
+    expect(Object.keys(colRes.output.colors ?? {})).toHaveLength(1);
+
+    // Huge plot offset is clamped to [-500, 500] instead of allocating millions of bars
+    const offRes = run('plot(close, offset=10000000)');
+    expect(Object.values(offRes.output.plots)[0].length).toBe(closes.length + 500);
+
+    // Short-circuit `and` / conditional skips bars: Hist pads skipped bars with NaN so no phantom crossover fires
+    const crossRes = run(`
+hit = 0
+if bar_index == 5 or bar_index == 10:
+    a = 1 if bar_index == 5 else 10
+    if crossover(a, 5):
+        hit = 1
+plot(hit)
+`);
+    expect(Object.values(crossRes.output.plots)[0][10]).toBe(0);
+
+    // psar() called inside a conditional starting past bar 0 still initializes and yields finite values
+    const psarCond = run('v = na\nif bar_index >= 10:\n    v = psar()\nplot(v)');
+    const pVals = Object.values(psarCond.output.plots)[0];
+    expect(Number.isNaN(pVals[10])).toBe(true);
+    expect(Number.isFinite(pVals[15])).toBe(true);
+  });
 });
 
 describe('StonksScript: friendly errors', () => {

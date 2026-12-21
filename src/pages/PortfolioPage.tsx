@@ -6,7 +6,7 @@ import { usePaper, equityOf, contractMultiplier } from '../store/paper';
 import { useQuote, useQuoteStore } from '../lib/stream';
 import { changeClass, displaySymbol, fmtNum, fmtPct, fmtPrice, timeAgo } from '../lib/format';
 import { SymbolLogo } from '../components/SymbolLogo';
-import { Tabs, Empty, confirmDialog, promptText } from '../components/ui';
+import { Tabs, Empty, confirmDialog, promptText, toast } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { useIsMobile } from '../hooks/common';
 import { openOrderTicket } from '../components/OrderTicket';
@@ -58,6 +58,8 @@ export default function PortfolioPage() {
   const nav = useNavigate();
   const mobile = useIsMobile();
   const [tab, setTab] = useState<'positions' | 'baskets' | 'working' | 'history'>('positions');
+  const [commStr, setCommStr] = useState(String(paper.commission));
+  useEffect(() => setCommStr(String(paper.commission)), [paper.commission]);
   useQuoteStore((s) => s.quotes); // re-render on price changes for live P&L
   const equity = equityOf(paper);
   const positions = Object.values(paper.positions);
@@ -69,7 +71,13 @@ export default function PortfolioPage() {
 
   const resetAccount = async () => {
     const v = await promptText('Reset account — starting balance ($)', String(paper.startingCash));
-    if (v && Number(v) > 0 && (await confirmDialog('Reset the paper account? All positions and orders will be cleared.'))) paper.reset(Number(v));
+    if (v === null) return;
+    const n = Number(v.replace(/[$,\s]/g, ''));
+    if (!Number.isFinite(n) || n <= 0) {
+      toast('Enter a positive starting balance', undefined, 'error');
+      return;
+    }
+    if (await confirmDialog('Reset the paper account? All positions and orders will be cleared.')) paper.reset(n);
   };
   return (
     <div className="flex h-full flex-col">
@@ -95,8 +103,8 @@ export default function PortfolioPage() {
             ['Equity', `$${fmtNum(equity)}`, ''],
             ['Cash', `$${fmtNum(paper.cash)}`, ''],
             ['Buying power', `$${fmtNum(Math.max(0, equity * paper.leverage - gross))}`, ''],
-            ['Unrealized P&L', `${unrealized >= 0 ? '+' : ''}${fmtNum(unrealized)}`, changeClass(unrealized)],
-            ['Realized P&L', `${paper.realized >= 0 ? '+' : ''}${fmtNum(paper.realized)}`, changeClass(paper.realized)],
+            ['Unrealized P&L', `${unrealized > 0 ? '+' : ''}${fmtNum(Math.abs(unrealized) < 0.005 ? 0 : unrealized)}`, changeClass(Math.abs(unrealized) < 0.005 ? 0 : unrealized)],
+            ['Realized P&L', `${paper.realized > 0 ? '+' : ''}${fmtNum(Math.abs(paper.realized) < 0.005 ? 0 : paper.realized)}`, changeClass(Math.abs(paper.realized) < 0.005 ? 0 : paper.realized)],
             ['Total return', `${fmtPct((total / paper.startingCash) * 100)}`, changeClass(total)],
           ].map(([k, v, c]) => (
             <div key={k} className="min-w-0 rounded-lg border border-line px-2 py-1.5 md:p-3">
@@ -113,14 +121,19 @@ export default function PortfolioPage() {
             Commission $
             <input
               className="input h-7 w-16"
-              type="number"
+              type="text"
               inputMode="decimal"
-              min={0}
-              step={0.01}
-              value={paper.commission}
+              value={commStr}
               onChange={(e) => {
-                const n = Number(e.target.value);
-                paper.setConfig({ commission: Number.isFinite(n) && n >= 0 ? n : 0 });
+                const v = e.target.value;
+                setCommStr(v);
+                const n = Number(v);
+                if (v.trim() && Number.isFinite(n) && n >= 0 && !v.endsWith('.')) paper.setConfig({ commission: n });
+              }}
+              onBlur={() => {
+                const n = Number(commStr);
+                if (commStr.trim() && Number.isFinite(n) && n >= 0) paper.setConfig({ commission: n });
+                else setCommStr(String(paper.commission));
               }}
             />
           </label>
@@ -181,14 +194,23 @@ export default function PortfolioPage() {
                 </thead>
                 <tbody>
                   {positions.map((p) => (
-                    <PositionRow key={p.symbol} symbol={p.symbol} qty={p.qty} avg={p.avgPrice} onOpen={() => nav(`/symbol/${encodeURIComponent(p.symbol)}`)} onClose={() => paper.closePosition(p.symbol)} />
+                    <PositionRow
+                      key={p.symbol}
+                      symbol={p.symbol}
+                      qty={p.qty}
+                      avg={p.avgPrice}
+                      onOpen={() => nav(`/symbol/${encodeURIComponent(p.symbol)}`)}
+                      onClose={async () => {
+                        if (await confirmDialog(`Close ${fmtNum(Math.abs(p.qty), Math.abs(p.qty) % 1 ? 4 : 0)} ${displaySymbol(p.symbol)} at market?`)) paper.closePosition(p.symbol);
+                      }}
+                    />
                   ))}
                 </tbody>
               </table>
             </div>
             )
           ) : (
-            <Empty>No open positions. Place an order from any chart, symbol page or with “New order”.</Empty>
+            <Empty>No open positions. Place an order from any chart, symbol page or with “+ Order”.</Empty>
           ))}
         {tab === 'baskets' && <BasketsPanel />}
         {tab === 'working' &&

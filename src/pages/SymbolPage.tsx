@@ -36,11 +36,11 @@ import { fmtEarnings, nextEarnings, NextEarningsLine, openSummaryCustomizer, Sum
 const COMPARE_COLORS = ['#ff9800', '#9c27b0', '#00bcd4', '#e91e63', '#4caf50', '#795548', '#3f51b5'];
 
 /** Bar date for the header: time of day for intraday bars, the date otherwise. */
-function chartDate(t: number, interval: string, withTime = false) {
+function chartDate(t: number, interval: string, withTime = false, tz?: string) {
   const intraday = parseInterval(interval).kind === 'intraday';
   const d = new Date(t * 1000);
-  if (intraday && withTime) return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(intraday ? {} : { year: 'numeric', timeZone: 'UTC' }) });
+  if (intraday && withTime) return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz });
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(intraday ? { timeZone: tz } : { year: 'numeric', timeZone: 'UTC' }) });
 }
 
 const RANGES: { id: string; interval: string; range: RangeSpec }[] = [
@@ -124,10 +124,16 @@ export default function SymbolPage() {
       const page = pageRef.current,
         box = chartBoxRef.current;
       const header = page?.firstElementChild;
-      if (!landscapePhone || !page || !box || !header) return;
+      if (!page) return;
+      if (!landscapePhone) {
+        // Rotating back to portrait: reveal the live price header again.
+        if (!first) page.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      if (!box || !header) return;
       const top = page.scrollTop + box.getBoundingClientRect().top - page.getBoundingClientRect().top - header.getBoundingClientRect().height;
       page.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
-    }, 300);
+    }, 380);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [landscapePhone]);
@@ -233,7 +239,7 @@ export default function SymbolPage() {
           <button className="icon-btn h-9 w-9" title="Create alert" onClick={() => openAlertDialog({ symbol, price: q?.price })}>
             <Bell size={19} />
           </button>
-          <button className="icon-btn h-9 w-9" onClick={(e) => moreMenu.show(e.currentTarget)}>
+          <button className="icon-btn h-9 w-9" title="More options" aria-label="More options" onClick={(e) => moreMenu.show(e.currentTarget)}>
             <MoreHorizontal size={19} />
           </button>
           <Menu
@@ -272,10 +278,15 @@ export default function SymbolPage() {
                     // Scrubbing reports the chart's own figures; otherwise the live price against the chart's baseline.
                     const base = r ? r.price - r.change : 0;
                     const c = !r ? q.change : scrubbing ? r.change : (q.price ?? r.price) - base;
-                    const cp = !r ? q.changePercent : scrubbing ? r.pct : (c! / base) * 100;
-                    const since = (t?: number) => (t ? `since ${chartDate(t, detail.interval)}` : '');
+                    const cp = !r ? q.changePercent : scrubbing ? r.pct : base ? (c! / base) * 100 : undefined;
+                    const dispTz = settings.timezone === 'exchange' ? q.timezone : settings.timezone === 'local' ? undefined : settings.timezone;
+                    const since = (t?: number) => (t ? `since ${chartDate(t, detail.interval, false, dispTz)}` : '');
                     const label = scrubbing
-                      ? `${chartDate(r!.t, detail.interval, true)}${r!.base === 'toNow' ? ' → now' : ''}`
+                      ? r!.base === 'anchor' && r!.baseT
+                        ? r!.t < r!.baseT
+                          ? `${chartDate(r!.t, detail.interval, true, dispTz)} → ${chartDate(r!.baseT, detail.interval, true, dispTz)}`
+                          : `${chartDate(r!.baseT, detail.interval, true, dispTz)} → ${chartDate(r!.t, detail.interval, true, dispTz)}`
+                        : `${chartDate(r!.t, detail.interval, true, dispTz)}${r!.base === 'toNow' ? ' → now' : ''}`
                       : r
                         ? since(r.baseT)
                         : dayView || !rangeId
@@ -292,7 +303,7 @@ export default function SymbolPage() {
                               {q.rolled === 'none'
                                 ? ' · no trades yet'
                                 : t
-                                  ? ` · ${fmtDate(t, { month: 'short', day: 'numeric' })} ${fmtTime(t, q.timezone)} ${q.timezoneShort ?? ''}`
+                                  ? ` · ${fmtDate(t, { month: 'short', day: 'numeric', timeZone: q.timezone })} ${fmtTime(t, q.timezone)} ${q.timezoneShort ?? ''}`
                                   : ''}
                             </>
                           );
@@ -538,8 +549,10 @@ export default function SymbolPage() {
 }
 
 function TradeButtons({ symbol, className = '' }: { symbol: string; className?: string }) {
+  const mobile = useIsMobile();
+  if (!mobile) return null;
   return (
-    <div className={`flex gap-2 md:hidden ${className}`}>
+    <div className={`flex gap-2 ${className}`}>
       <button className="h-10 flex-1 rounded-lg bg-accent font-semibold text-white" onClick={() => openOrderTicket({ symbol, side: 'buy' })}>
         Buy
       </button>
@@ -579,7 +592,7 @@ function WatchStar({ symbol }: { symbol: string }) {
         <Star size={19} fill={inAny ? 'currentColor' : 'none'} />
       </button>
       {lists.length > 1 && (
-        <button className="-ml-2 h-9 w-4 text-muted" onClick={(e) => menu.show(e.currentTarget)} title="Choose watchlists">
+        <button className="-ml-1.5 flex h-9 w-7 items-center justify-center rounded text-muted hover:bg-hover" onClick={(e) => menu.show(e.currentTarget)} title="Choose watchlists" aria-label="Choose watchlists">
           ▾
         </button>
       )}

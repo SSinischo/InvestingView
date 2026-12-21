@@ -50,7 +50,7 @@ export function SummaryCustomizer() {
       title="Customize summary"
       width={440}
       footer={
-        <div className="flex justify-between gap-2">
+        <div className="flex w-full justify-between gap-2">
           <button className="btn-outline" onClick={() => set({ summaryOrder: [...SUMMARY_SECTION_IDS], summaryHidden: [] })}>
             Reset
           </button>
@@ -60,15 +60,18 @@ export function SummaryCustomizer() {
         </div>
       }
     >
+      <div className="p-4">
       <div className="mb-2 text-xs text-muted">Choose which sections appear on a symbol's overview, and in what order. The earnings date under the price is always shown for stocks.</div>
       <div className="overflow-hidden rounded-md border border-line">
         {order.map((id, i) => (
           <div key={id} className={`flex items-center gap-2 border-b border-line px-2.5 py-1 last:border-b-0 ${hidden.has(id) ? 'text-muted' : ''}`}>
-            <input type="checkbox" className="accent-[var(--sv-accent)]" checked={!hidden.has(id)} onChange={() => toggle(id)} aria-label={`Show ${SUMMARY_SECTIONS[id].label}`} />
-            <span className="min-w-0 flex-1 truncate">
-              {SUMMARY_SECTIONS[id].label}
-              {SUMMARY_SECTIONS[id].hint && <span className="ml-1.5 text-xs text-muted">{SUMMARY_SECTIONS[id].hint}</span>}
-            </span>
+            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-0.5">
+              <input type="checkbox" className="accent-[var(--sv-accent)]" checked={!hidden.has(id)} onChange={() => toggle(id)} aria-label={`Show ${SUMMARY_SECTIONS[id].label}`} />
+              <span className="min-w-0 flex-1 truncate">
+                {SUMMARY_SECTIONS[id].label}
+                {SUMMARY_SECTIONS[id].hint && <span className="ml-1.5 text-xs text-muted">{SUMMARY_SECTIONS[id].hint}</span>}
+              </span>
+            </label>
             <button className="icon-btn h-7 min-w-7 text-muted disabled:opacity-30" disabled={i === 0} title="Move up" onClick={() => move(i, -1)}>
               <ArrowUp size={14} />
             </button>
@@ -77,6 +80,7 @@ export function SummaryCustomizer() {
             </button>
           </div>
         ))}
+      </div>
       </div>
     </Modal>
   );
@@ -109,20 +113,37 @@ export function nextEarnings(q: LiveQuote | undefined, sum: any): NextEarnings |
     const last = dates[dates.length - 1];
     return { start: dates[0], end: last > dates[0] + DAY / 2 ? last : undefined, estimate: ce?.isEarningsDateEstimate === true };
   }
-  if (q?.earningsTimestamp && q.earningsTimestamp >= cutoff) return { start: q.earningsTimestamp, end: q.earningsTimestampEnd, estimate: !!q.earningsEstimate };
+  if (q?.earningsTimestamp && q.earningsTimestamp >= cutoff) {
+    const end = q.earningsTimestampEnd && q.earningsTimestampEnd > q.earningsTimestamp + DAY / 2 ? q.earningsTimestampEnd : undefined;
+    return { start: q.earningsTimestamp, end, estimate: !!q.earningsEstimate };
+  }
   return null;
 }
 
 export function fmtEarnings(e: NextEarnings, tz?: string) {
-  const o: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric', timeZone: tz };
+  let zone = tz;
+  if (zone) {
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: zone });
+    } catch {
+      zone = undefined;
+    }
+  }
+  const o: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric', timeZone: zone };
   return e.end ? `${fmtDate(e.start, { ...o, year: undefined })} – ${fmtDate(e.end, o)}` : fmtDate(e.start, o);
 }
 
 function daysUntil(ms: number, tz?: string) {
   // Compare calendar days in the exchange's time zone.
-  const day = (t: number) => new Date(new Date(t).toLocaleDateString('en-CA', { timeZone: tz })).getTime();
+  const day = (t: number) => {
+    try {
+      return new Date(new Date(t).toLocaleDateString('en-CA', { timeZone: tz || undefined })).getTime();
+    } catch {
+      return new Date(new Date(t).toLocaleDateString('en-CA')).getTime();
+    }
+  };
   const n = Math.round((day(ms) - day(Date.now())) / DAY);
-  return n <= 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
+  return n < 0 ? 'yesterday' : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
 }
 
 /** One-line "Next earnings" note under the price; shown on every stock's page. */

@@ -120,9 +120,14 @@ export function typeLabel(type: string | undefined): string {
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
 export function downloadFile(name: string, content: string, type = 'text/plain') {
+  const url = URL.createObjectURL(new Blob([content], { type }));
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([content], { type }));
-  a.download = name;
+  a.href = url;
+  a.download = name.replace(/[\\/:*?"<>|]+/g, '_');
+  a.style.display = 'none';
+  document.body.appendChild(a);
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  a.remove();
+  // iOS Safari / home-screen PWA prompts "Do you want to download?" and reads the blob only after the user confirms.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

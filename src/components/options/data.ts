@@ -5,10 +5,15 @@ import { fetchOptions, fetchOptionsOverview } from '../../lib/api';
 import { useAsync } from '../../hooks/common';
 import { useQuote } from '../../lib/stream';
 
-/** Chains for `dates` ('all', a list, or undefined for the nearest), refreshed every 30 s. */
+/** Chains for `dates` ('all', a list, [] for none, or undefined for the nearest), refreshed every 30 s. */
 export function useChains(symbol: string, dates?: number[] | 'all') {
-  const key = dates === 'all' ? 'all' : dates ? [...dates].sort().join(',') : '';
-  return useAsync<OptionsResponse>(() => fetchOptions(symbol, dates), [symbol, key], 30_000);
+  const empty = Array.isArray(dates) && dates.length === 0;
+  const key = empty ? 'none' : dates === 'all' ? 'all' : dates ? [...dates].sort((a, b) => a - b).join(',') : '';
+  return useAsync<OptionsResponse | undefined>(
+    () => (empty ? Promise.resolve(undefined) : fetchOptions(symbol, dates)),
+    [symbol, key],
+    empty ? undefined : 30_000,
+  );
 }
 
 export function useOverview(symbol: string) {

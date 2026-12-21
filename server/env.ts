@@ -1,5 +1,5 @@
 // Loaded first so every module sees variables from an optional .env file.
-import { existsSync, mkdirSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -14,6 +14,7 @@ export const DATA_DIR = (() => {
   const wanted = path.resolve(process.env.DATA_DIR ?? 'data');
   try {
     mkdirSync(wanted, { recursive: true });
+    accessSync(wanted, constants.W_OK);
     return wanted;
   } catch (e) {
     const fallback = path.join(tmpdir(), 'stockview');

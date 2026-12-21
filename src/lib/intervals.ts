@@ -14,10 +14,10 @@ export interface IntervalDef {
 const MIN_BASES = [60, 30, 15, 5, 2, 1];
 
 export function parseInterval(id: string): IntervalDef {
-  const m = /^(\d+)?\s*([mhDWM])$/.exec(id.trim()) ?? /^(\d+)?\s*(min|hour|day|week|month)s?$/i.exec(id.trim());
+  const m = /^(\d+)?\s*([mMhHdDwW])$/.exec(id.trim()) ?? /^(\d+)?\s*(min|hour|day|week|month)s?$/i.exec(id.trim());
   let count = Math.max(1, Number(m?.[1] ?? 1));
   let unit = (m?.[2] ?? 'D') as IntervalDef['unit'] | string;
-  unit = ({ min: 'm', hour: 'h', day: 'D', week: 'W', month: 'M' } as Record<string, string>)[unit.toLowerCase()] ?? unit;
+  unit = ({ min: 'm', hour: 'h', day: 'D', week: 'W', month: 'M', H: 'h', d: 'D', w: 'W' } as Record<string, string>)[unit] ?? ({ min: 'm', hour: 'h', day: 'D', week: 'W', month: 'M' } as Record<string, string>)[unit.toLowerCase()] ?? unit;
   if (unit === 'm' && count >= 60 && count % 60 === 0) {
     count = count / 60;
     unit = 'h';

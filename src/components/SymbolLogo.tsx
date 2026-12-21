@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type ReactNode } from 'react';
+import { memo, useEffect, useId, useState, type ReactNode } from 'react';
 import { logoUrl } from '../lib/api';
 import { displaySymbol } from '../lib/format';
 import { symbolIcon, type IconShape, type IconSpec } from '../lib/symbols';
@@ -74,8 +74,7 @@ const SHAPES: Record<IconShape, (fg: string) => ReactNode> = {
 
 /** Built-in badge for indices, futures and yields, drawn locally so it needs no logo lookup. */
 function SpecialIcon({ spec, size, className }: { spec: IconSpec; size: number; className: string }) {
-  // Same colours → same definition, so a shared id is safe wherever several copies are on the page.
-  const id = `sv-metal-${(spec.bg + (spec.bg2 ?? '')).replace(/[^a-zA-Z0-9]/g, '')}`;
+  const id = useId();
   const fg = spec.fg ?? '#ffffff';
   const text = spec.text ?? '';
   const fontSize = text.length <= 2 ? 10.5 : text.length === 3 ? 8.6 : 7;

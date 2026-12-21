@@ -47,7 +47,15 @@ export function NewsList({ symbols, count = 20, query, limit, compact }: { symbo
           </div>
           {n.thumbnail && (
             <a href={n.link} target="_blank" rel="noreferrer" className="shrink-0" tabIndex={-1}>
-              <img src={n.thumbnail} alt="" loading="lazy" className={`rounded-lg object-cover ${compact ? 'h-14 w-14' : 'h-16 w-16'}`} />
+              <img
+                src={n.thumbnail}
+                alt=""
+                loading="lazy"
+                className={`rounded-lg object-cover ${compact ? 'h-14 w-14' : 'h-16 w-16'}`}
+                onError={(e) => {
+                  (e.currentTarget.parentElement as HTMLElement).style.display = 'none';
+                }}
+              />
             </a>
           )}
         </div>

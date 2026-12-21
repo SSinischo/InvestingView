@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { MarketStrip } from '../components/MarketStrip';
@@ -67,9 +67,9 @@ const NAMES: Record<string, string> = {
   'LTC-USD': 'Litecoin',
 };
 
-function Card({ id, title, children, right, className = '' }: { id?: string; title: string; children: ReactNode; right?: ReactNode; className?: string }) {
+function Card({ id, title, children, right, className = '', mobile }: { id?: string; title: string; children: ReactNode; right?: ReactNode; className?: string; mobile?: boolean }) {
   return (
-    <section id={id} className={`scroll-mt-[calc(var(--safe-top)+46px)] overflow-hidden border-line bg-panel md:scroll-mt-2 md:rounded-lg md:border ${className}`}>
+    <section id={id} className={`overflow-hidden border-line bg-panel ${mobile ? 'scroll-mt-[44px]' : 'scroll-mt-2 rounded-lg border'} ${className}`}>
       <div className="flex items-center justify-between px-3 pb-1 pt-3">
         <h2 className="text-[15px] font-semibold">{title}</h2>
         {right}
@@ -79,7 +79,7 @@ function Card({ id, title, children, right, className = '' }: { id?: string; tit
   );
 }
 
-function Movers() {
+function Movers({ mobile }: { mobile: boolean }) {
   const [tab, setTab] = useState<'day_gainers' | 'day_losers' | 'most_actives' | 'trending'>('day_gainers');
   const data = useAsync(
     () => (tab === 'trending' ? fetchTrending().then((syms) => syms.filter((s) => !s.includes('.')).slice(0, 15)) : fetchPredefined(tab, 15).then((r) => r.quotes.map((q) => q.symbol))),
@@ -88,7 +88,7 @@ function Movers() {
   );
   const nav = useNavigate();
   return (
-    <Card id="mk-movers" title="Market movers" right={<button className="text-xs text-accent" onClick={() => nav('/screener')}>Screener →</button>}>
+    <Card id="mk-movers" title="Market movers" mobile={mobile} right={<button className="text-xs text-accent" onClick={() => nav('/screener')}>Screener →</button>}>
       <Tabs
         className="px-1"
         value={tab}
@@ -101,7 +101,7 @@ function Movers() {
         ]}
       />
       {data.data ? (
-        <QuoteList symbols={data.data} showVolume />
+        <QuoteList symbols={data.data} showVolume regularSession={tab !== 'trending'} />
       ) : data.error ? (
         <div className="flex flex-col items-center gap-2 py-8 text-sm text-muted">
           <span>Could not load movers</span>
@@ -121,7 +121,7 @@ function localIso(d: Date) {
 }
 
 /** Today's biggest reporters (TradingView's markets overview shows the same widget). */
-function EarningsToday({ onEmpty }: { onEmpty?: (empty: boolean) => void }) {
+function EarningsToday({ onEmpty, mobile }: { onEmpty?: (empty: boolean) => void; mobile: boolean }) {
   const nav = useNavigate();
   const today = localIso(new Date());
   const tomorrow = localIso(new Date(Date.now() + 86400_000));
@@ -133,10 +133,12 @@ function EarningsToday({ onEmpty }: { onEmpty?: (empty: boolean) => void }) {
     .filter((r, i, all) => all.findIndex((x) => x.ticker === r.ticker) === i)
     .slice(0, 8);
   const empty = !data.loading && !rows.length;
-  onEmpty?.(empty);
+  useEffect(() => {
+    onEmpty?.(empty);
+  }, [empty, onEmpty]);
   if (empty) return null;
   return (
-    <Card id="mk-earnings" title="Earnings today" right={<button className="text-xs text-accent" onClick={() => nav('/calendar')}>Calendar →</button>}>
+    <Card id="mk-earnings" title="Earnings today" mobile={mobile} right={<button className="text-xs text-accent" onClick={() => nav('/calendar')}>Calendar →</button>}>
       {!rows.length && <div className="h-32 animate-pulse" />}
       {rows.map((r) => (
         <button key={String(r.ticker)} className="flex w-full items-center gap-3 border-b border-line px-3 py-2 text-left last:border-0 hover:bg-hover" onClick={() => nav(`/symbol/${encodeURIComponent(String(r.ticker))}`)}>
@@ -177,13 +179,13 @@ const SECTIONS: [string, string][] = [
   ['mk-news', 'News'],
 ];
 
-function SectorPerformance() {
+function SectorPerformance({ mobile }: { mobile: boolean }) {
   const quotes = useQuotesMap(SECTORS.map((s) => s[0]));
   const nav = useNavigate();
-  const rows = SECTORS.map(([s, n]) => ({ s, n, v: quotes[s]?.changePercent })).sort((a, b) => (b.v ?? -99) - (a.v ?? -99));
+  const rows = SECTORS.map(([s, n]) => ({ s, n, v: quotes[s]?.reg ? quotes[s].reg!.changePercent : quotes[s]?.changePercent })).sort((a, b) => (b.v ?? -99) - (a.v ?? -99));
   const max = Math.max(0.5, ...rows.map((r) => Math.abs(r.v ?? 0)));
   return (
-    <Card id="mk-sectors" title="Sector performance">
+    <Card id="mk-sectors" title="Sector performance" mobile={mobile}>
       <div className="px-3 pb-3">
         {rows.map((r) => (
           <button key={r.s} className="flex w-full items-center gap-2 py-1.5 text-[13px] hover:bg-hover" onClick={() => nav(`/symbol/${r.s}`)}>
@@ -214,63 +216,68 @@ export default function MarketsPage() {
   const visibleSections = noEarnings ? SECTIONS.filter(([id]) => id !== 'mk-earnings') : SECTIONS;
   return (
     <div className="flex h-full">
-      <div ref={scrollRef} className="min-w-0 flex-1 overflow-y-auto overscroll-contain">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {mobile && (
-          <div className="flex items-center gap-2 px-3 pb-1 pt-[max(4px,var(--safe-top))]">
-            <h1 className="text-xl font-bold">Markets</h1>
-            <div className="flex-1" />
-            <button className="icon-btn h-9 w-9" aria-label="Search symbols" onClick={() => openSymbolSearch({ onSelect: (s) => nav(`/symbol/${encodeURIComponent(s)}`) })}>
-              <Search size={20} />
-            </button>
-          </div>
-        )}
-        <MarketStrip compact={mobile} />
-        {mobile && (
-          <div className="no-scrollbar sticky top-0 z-10 flex gap-1.5 overflow-x-auto border-y border-line bg-panel/95 px-3 pb-1.5 pt-[max(6px,var(--safe-top))] backdrop-blur">
-            {visibleSections.map(([id, label]) => (
-              <button key={id} className="chip shrink-0" onClick={() => jump(id)}>
-                {label}
+          <div className="pt-safe shrink-0 border-b border-line bg-panel">
+            <div className="flex min-h-[44px] items-center gap-2 px-3">
+              <h1 className="text-xl font-bold">Markets</h1>
+              <div className="flex-1" />
+              <button className="icon-btn h-9 w-9" aria-label="Search symbols" onClick={() => openSymbolSearch({ onSelect: (s) => nav(`/symbol/${encodeURIComponent(s)}`) })}>
+                <Search size={20} />
               </button>
-            ))}
+            </div>
           </div>
         )}
-        <div className="grid gap-0 pb-6 md:gap-4 md:p-4 md:pt-2 xl:grid-cols-2">
-          <Card
-            id="mk-indices"
-            title="Indices"
-            right={
-              <div className="flex gap-1">
-                <button className={`chip ${region === 'us' ? 'active' : ''}`} onClick={() => setRegion('us')}>
-                  US
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <MarketStrip compact={mobile} />
+          {mobile && (
+            <div className="no-scrollbar sticky top-0 z-10 flex gap-1.5 overflow-x-auto border-y border-line bg-panel/95 px-3 py-1.5 backdrop-blur">
+              {visibleSections.map(([id, label]) => (
+                <button key={id} className="chip shrink-0" onClick={() => jump(id)}>
+                  {label}
                 </button>
-                <button className={`chip ${region === 'world' ? 'active' : ''}`} onClick={() => setRegion('world')}>
-                  World
-                </button>
-              </div>
-            }
-          >
-            <QuoteList symbols={region === 'us' ? US_INDICES : WORLD} names={NAMES} />
-          </Card>
-          <Movers />
-          <EarningsToday onEmpty={(e) => { if (e !== noEarnings) setTimeout(() => setNoEarnings(e), 0); }} />
-          <SectorPerformance />
-          <Card id="mk-futures" title="Futures & commodities">
-            <QuoteList symbols={FUTURES} names={NAMES} />
-          </Card>
-          <Card id="mk-crypto" title="Crypto">
-            <QuoteList symbols={CRYPTO} names={NAMES} showCap />
-          </Card>
-          <Card id="mk-fx" title="Currencies">
-            <QuoteList symbols={FX} names={NAMES} />
-          </Card>
-          <Card id="mk-bonds" title="US Treasury yields">
-            <QuoteList symbols={BONDS} names={NAMES} />
-          </Card>
-          <Card id="mk-news" title="Top stories" className="xl:col-span-2" right={<button className="text-xs text-accent" onClick={() => nav('/news')}>All news →</button>}>
-            <div className="px-3">
-              <NewsList symbols={[...NEWS_FEEDS.top]} count={10} limit={12} compact />
+              ))}
             </div>
-          </Card>
+          )}
+          <div className={`grid pb-6 ${mobile ? 'gap-0' : 'gap-4 p-4 pt-2 xl:grid-cols-2'}`}>
+            <Card
+              id="mk-indices"
+              title="Indices"
+              mobile={mobile}
+              right={
+                <div className="flex gap-1">
+                  <button className={`chip ${region === 'us' ? 'active' : ''}`} onClick={() => setRegion('us')}>
+                    US
+                  </button>
+                  <button className={`chip ${region === 'world' ? 'active' : ''}`} onClick={() => setRegion('world')}>
+                    World
+                  </button>
+                </div>
+              }
+            >
+              <QuoteList symbols={region === 'us' ? US_INDICES : WORLD} names={NAMES} />
+            </Card>
+            <Movers mobile={mobile} />
+            <EarningsToday mobile={mobile} onEmpty={setNoEarnings} />
+            <SectorPerformance mobile={mobile} />
+            <Card id="mk-futures" title="Futures & commodities" mobile={mobile}>
+              <QuoteList symbols={FUTURES} names={NAMES} />
+            </Card>
+            <Card id="mk-crypto" title="Crypto" mobile={mobile}>
+              <QuoteList symbols={CRYPTO} names={NAMES} showCap />
+            </Card>
+            <Card id="mk-fx" title="Currencies" mobile={mobile}>
+              <QuoteList symbols={FX} names={NAMES} />
+            </Card>
+            <Card id="mk-bonds" title="US Treasury yields" mobile={mobile}>
+              <QuoteList symbols={BONDS} names={NAMES} />
+            </Card>
+            <Card id="mk-news" title="Top stories" mobile={mobile} className={mobile ? '' : 'xl:col-span-2'} right={<button className="text-xs text-accent" onClick={() => nav('/news')}>All news →</button>}>
+              <div className="px-3">
+                <NewsList symbols={[...NEWS_FEEDS.top]} count={10} limit={12} compact />
+              </div>
+            </Card>
+          </div>
         </div>
       </div>
       {!mobile && (

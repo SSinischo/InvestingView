@@ -81,12 +81,12 @@ export const useInbox = create<InboxState>()(
  * it names the trigger count it fired at.
  */
 export function applyServerAlerts(items: NotifyLogEntry[]) {
-  const { alerts, record } = useAlerts.getState();
   for (const e of [...items].reverse()) {
     if (e.kind !== 'alert') continue;
     const d = e.data as { alertId?: string; triggerCount?: number; price?: number; message?: string } | undefined;
+    const { alerts, record } = useAlerts.getState();
     const a = d?.alertId ? alerts.find((x) => x.id === d.alertId) : undefined;
     if (!a || a.triggerCount !== d?.triggerCount || typeof d.price !== 'number') continue;
-    record(a, d.price, d.message ?? e.body);
+    record(a, d.price, d.message ?? e.body, e.createdAt);
   }
 }

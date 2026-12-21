@@ -186,10 +186,7 @@ export function ExtTag({ session, label }: { session: 'pre' | 'post'; label: Ext
 /** The values for one extended-hours move: [first, second?] by format. */
 function extParts(e: ExtInfo, format: ExtFormat, hint?: number): { text: string; cls: string }[] {
   const pct = { text: fmtPct(e.pct), cls: changeClass(e.pct) };
-  // A change keeps the price's decimals (fmtChange would give a small move like -0.63 four of them).
-  const d = priceDecimals(e.price, hint);
-  const chgText = isNum(e.change) ? (e.change > 0 ? '+' : '') + e.change.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '—';
-  const chg = { text: chgText, cls: changeClass(e.change ?? e.pct) };
+  const chg = { text: fmtChange(e.change, hint, e.price), cls: changeClass(e.change ?? e.pct) };
   const price = { text: fmtPrice(e.price, hint), cls: '' };
   switch (format) {
     case 'pct':
@@ -460,11 +457,13 @@ export function WatchlistDisplayOptions({ scope }: { scope: 'page' | 'sidebar' |
         <div className="overflow-hidden rounded-md border border-line">
           {cols.map((c, i) => (
             <div key={c} className="flex items-center gap-2 border-b border-line px-2.5 py-1 last:border-b-0">
-              <input type="checkbox" className="accent-[var(--sv-accent)]" checked onChange={() => setCols(cols.filter((x) => x !== c))} aria-label={`Hide ${COLUMNS[c].label}`} />
-              <span className="flex-1" title={COLUMNS[c].hint}>
-                {COLUMNS[c].label}
-                {scope === 'page' && PAGE_FIXED.includes(c) && <span className="ml-1.5 text-xs text-muted">(always shown here)</span>}
-              </span>
+              <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-0.5">
+                <input type="checkbox" className="accent-[var(--sv-accent)]" checked onChange={() => setCols(cols.filter((x) => x !== c))} aria-label={`Hide ${COLUMNS[c].label}`} />
+                <span className="min-w-0 flex-1 truncate" title={COLUMNS[c].hint}>
+                  {COLUMNS[c].label}
+                  {scope === 'page' && PAGE_FIXED.includes(c) && <span className="ml-1.5 text-xs text-muted">(always shown here)</span>}
+                </span>
+              </label>
               <button
                 className="icon-btn h-7 min-w-7 text-muted disabled:opacity-30"
                 disabled={i === 0}

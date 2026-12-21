@@ -111,7 +111,14 @@ export function buildPushRequest(sub: PushSubscriptionRecord, payload: PushPaylo
  */
 export async function sendPush(sub: PushSubscriptionRecord, payload: PushPayload, subject: string): Promise<'sent' | 'gone'> {
   if (!isPushEndpoint(sub.endpoint)) return 'gone';
-  const req = buildPushRequest(sub, payload, subject);
+  let req: ReturnType<typeof buildPushRequest>;
+  try {
+    req = buildPushRequest(sub, payload, subject);
+  } catch (e) {
+    // Missing VAPID config is a server error; invalid subscription key/EC point means the stored row is corrupt.
+    if (e instanceof PushError) throw e;
+    return 'gone';
+  }
   const res = await fetch(req.endpoint, {
     method: req.method,
     headers: req.headers as Record<string, string>,

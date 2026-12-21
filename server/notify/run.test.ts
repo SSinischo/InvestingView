@@ -4,12 +4,19 @@ import type { Quote } from '../../shared/types.ts';
 import type { NotifyDb, NotifyUserRow } from './store.ts';
 
 const quotes = new Map<string, Partial<Quote>>();
+let failQuotes = false;
+let failCalendar = false;
+let newsItems: { id: string; title: string; publisher: string; link: string; time: number; symbols: string[] }[] = [];
 vi.mock('../market.ts', () => ({
-  getQuotes: vi.fn(async (symbols: string[]) =>
-    symbols.filter((s) => quotes.has(s)).map((s) => ({ symbol: s, name: s, type: 'EQUITY', currency: 'USD', price: 100, changePercent: 0, marketState: 'REGULAR', time: T - 60_000, ...quotes.get(s) })),
-  ),
-  getCalendar: vi.fn(async () => ({ columns: [], rows: [], total: 0 })),
-  getNewsMulti: vi.fn(async () => []),
+  getQuotes: vi.fn(async (symbols: string[]) => {
+    if (failQuotes) throw new Error('yahoo down');
+    return symbols.filter((s) => quotes.has(s)).map((s) => ({ symbol: s, name: s, type: 'EQUITY', currency: 'USD', price: 100, changePercent: 0, marketState: 'REGULAR', time: T - 60_000, ...quotes.get(s) }));
+  }),
+  getCalendar: vi.fn(async () => {
+    if (failCalendar) throw new Error('calendar down');
+    return { columns: [], rows: [], total: 0 };
+  }),
+  getNewsMulti: vi.fn(async () => newsItems),
   getSummary: vi.fn(async () => ({})),
   runScreener: vi.fn(async () => ({ total: 0, quotes: [] })),
 }));
@@ -62,6 +69,9 @@ const quietPrefs = { earnings: { ...defaultNotifyPrefs().earnings, enabled: fals
 
 beforeEach(() => {
   quotes.clear();
+  failQuotes = false;
+  failCalendar = false;
+  newsItems = [];
   sent.length = 0;
   gone = new Set();
 });
@@ -122,14 +132,40 @@ describe('runNotifications', () => {
     expect(await runNotifications(db, { subject: 's', now: T })).toMatchObject({ users: 0, events: 0 });
   });
 
-  it('fires a price alert on the run after it crosses', async () => {
+  it('fires a price alert on the run after it crosses, even across a transient quote outage', async () => {
     const db = memoryDb({ ...quietPrefs, moves: [] }, []);
     db.row.state.alerts = { alerts: [{ id: 'a1', symbol: 'AAPL', condition: 'crossing_up', value: 200, active: true, trigger: 'once', triggerCount: 0 }] };
     quotes.set('AAPL', { price: 199 });
     await runNotifications(db, { subject: 's', now: T });
     expect(sent).toHaveLength(0);
-    quotes.set('AAPL', { price: 201 });
+    // Transient outage must not wipe the saved baseline of 199
+    failQuotes = true;
     await runNotifications(db, { subject: 's', now: T + 60_000 });
+    failQuotes = false;
+    quotes.set('AAPL', { price: 201 });
+    await runNotifications(db, { subject: 's', now: T + 120_000 });
     expect(sent.map((s) => s.title)).toEqual(['Alert: AAPL']);
+  });
+
+  it('does not starve fresh news headlines behind already-sent duplicates and retries failed slow gates', async () => {
+    newsItems = [
+      { id: 'n1', title: 'Old headline', publisher: 'Pub', link: 'https://example.com/1', time: T - 60_000, symbols: ['AAPL'] },
+      { id: 'n2', title: 'Fresh headline', publisher: 'Pub', link: 'https://example.com/2', time: T - 30_000, symbols: ['AAPL'] },
+      { id: 'n3', title: 'Extra headline', publisher: 'Pub', link: 'https://example.com/3', time: T - 10_000, symbols: ['AAPL'] },
+    ];
+    const db = memoryDb({ ...quietPrefs, moves: [], news: { enabled: true, lists: 'all', maxPerDay: 2 }, splits: { enabled: true, lists: 'all' } }, ['AAPL']);
+    // Pre-populate n1 as already sent
+    await db.insertEvents('u1', [{ key: 'news:n1', kind: 'news', title: 'AAPL · Pub', body: 'Old headline', url: '/symbol/AAPL', symbol: 'AAPL' }]);
+    failCalendar = true;
+    const r1 = await runNotifications(db, { subject: 's', now: T });
+    // n1 was a duplicate so n2 must still be sent (bringing daily total to maxPerDay=2), and n3 stays capped
+    expect(r1.events).toBe(1);
+    expect(sent.map((s) => s.title)).toEqual(['AAPL · Pub']);
+    expect(db.log.map((x) => x.key)).toEqual(['news:n1', 'news:n2']);
+    // Failed splits fetch must NOT have locked the splits gate
+    expect(r1.fetched).not.toContain('splits');
+    failCalendar = false;
+    const r2 = await runNotifications(db, { subject: 's', now: T + 60_000 });
+    expect(r2.fetched).toContain('splits');
   });
 });

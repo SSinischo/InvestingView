@@ -56,6 +56,14 @@ export default function CalendarPage() {
   });
   const from = iso(week);
   const to = iso(new Date(week.getTime() + 7 * 86400000));
+  const weekLabel = (() => {
+    const a = days[0],
+      b = days[6];
+    const ma = a.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+    const mb = b.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+    return ma === mb ? `${ma} ${b.getUTCFullYear()}` : `${ma} – ${mb} ${b.getUTCFullYear()}`;
+  })();
+  const thisWeek = iso(weekStart(new Date()));
 
   const data = useAsync(
     async () => {
@@ -71,7 +79,17 @@ export default function CalendarPage() {
 
   const filtered = useMemo(() => {
     let r = data.data?.rows ?? [];
-    if (mine && (cal === 'earnings' || cal === 'splits' || cal === 'ipo')) r = r.filter((x) => watch.has(String(x.ticker)));
+    if (cal === 'earnings') {
+      // Yahoo can list both a call and a release for the same company on the same day; show each once per date.
+      const seen = new Set<string>();
+      r = r.filter((x) => {
+        const k = `${String(x.ticker ?? '')}|${String(x.startdatetime ?? '').slice(0, 10)}`;
+        if (!x.ticker || seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+    }
+    if (mine && (cal === 'earnings' || cal === 'splits')) r = r.filter((x) => watch.has(String(x.ticker)));
     if (cal === 'economic' && country !== 'ALL') r = r.filter((x) => x.country_code === country);
     return r;
   }, [data.data, mine, watch, cal, country]);
@@ -97,7 +115,27 @@ export default function CalendarPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <PageHeader title="Calendars" back right={data.loading ? <Loader2 size={15} className="mr-2 animate-spin text-muted" /> : undefined}>
+      <PageHeader
+        title="Calendars"
+        sub={weekLabel}
+        back
+        right={
+          <div className="flex items-center gap-1.5">
+            {data.loading && <Loader2 size={15} className="animate-spin text-muted" />}
+            {(from !== thisWeek || day !== todayIso) && (
+              <button
+                className="btn-outline h-7 px-2 text-xs"
+                onClick={() => {
+                  setWeek(weekStart(new Date()));
+                  setDay(todayIso);
+                }}
+              >
+                Today
+              </button>
+            )}
+          </div>
+        }
+      >
         <Tabs
           className="px-1"
           value={cal}
@@ -110,7 +148,7 @@ export default function CalendarPage() {
           ]}
         />
         <div className="flex items-center gap-1 px-1 py-1.5">
-          <button className="icon-btn" onClick={() => shiftWeek(-7)}>
+          <button className="icon-btn" title="Previous week" aria-label="Previous week" onClick={() => shiftWeek(-7)}>
             <ChevronLeft size={18} />
           </button>
           <div className="no-scrollbar flex flex-1 gap-1 overflow-x-auto">
@@ -128,7 +166,7 @@ export default function CalendarPage() {
               );
             })}
           </div>
-          <button className="icon-btn" onClick={() => shiftWeek(7)}>
+          <button className="icon-btn" title="Next week" aria-label="Next week" onClick={() => shiftWeek(7)}>
             <ChevronRight size={18} />
           </button>
         </div>
@@ -142,6 +180,8 @@ export default function CalendarPage() {
                 </option>
               ))}
             </select>
+          ) : cal === 'ipo' ? (
+            <span className="text-xs text-muted">Upcoming & recent IPOs</span>
           ) : (
             <div className="w-56">
               <Toggle label="My watchlists only" checked={mine} onChange={setMine} />
@@ -349,14 +389,14 @@ export default function CalendarPage() {
             </thead>
             <tbody>
               {rows.map((r, i) => (
-                <tr key={i} className="cursor-pointer border-b border-line hover:bg-hover" onClick={() => nav(`/symbol/${encodeURIComponent(String(r.ticker))}`)}>
+                <tr key={i} className="cursor-pointer border-b border-line hover:bg-hover" onClick={() => r.ticker && nav(`/symbol/${encodeURIComponent(String(r.ticker))}`)}>
                   <td className="px-3 py-2">
-                    <div className="font-semibold">{r.ticker}</div>
+                    <div className="font-semibold">{r.ticker ?? '—'}</div>
                     <div className="max-w-[240px] truncate text-xs text-muted">{r.companyshortname}</div>
                   </td>
                   <td className="px-2 text-xs">{String(r.startdatetime ?? '').slice(0, 10)}</td>
                   <td className="tabular px-3 text-right">
-                    {r.share_worth}:{r.old_share_worth}
+                    {r.share_worth != null && r.old_share_worth != null ? `${r.share_worth}:${r.old_share_worth}` : '—'}
                   </td>
                 </tr>
               ))}

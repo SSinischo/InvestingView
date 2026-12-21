@@ -130,8 +130,11 @@ export function ChartToolbar({ chart, onChange, getChart, compact, right, fullsc
             {iv}
           </button>
         ))}
-      <button className={`flex h-8 shrink-0 items-center gap-0.5 rounded px-2 text-[13px] font-medium hover:bg-hover ${compact ? '' : 'md:px-1'}`} onClick={(e) => ivMenu.show(e.currentTarget)}>
-        <span className={compact ? '' : 'md:hidden'}>{chart.interval}</span>
+      <button
+        className={`flex h-8 shrink-0 items-center gap-0.5 rounded px-2 text-[13px] font-medium hover:bg-hover ${compact || !favs.includes(chart.interval) ? 'text-accent' : 'md:px-1'}`}
+        onClick={(e) => ivMenu.show(e.currentTarget)}
+      >
+        <span className={compact || !favs.includes(chart.interval) ? '' : 'md:hidden'}>{chart.interval}</span>
         <ChevronDown size={14} />
       </button>
       <Popover anchor={ivMenu.anchor} open={ivMenu.open} onClose={ivMenu.close}>

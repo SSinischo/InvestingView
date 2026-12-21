@@ -76,6 +76,7 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
     setBaseKey('');
     setRev((r) => r + 1);
     setLoading(true);
+    loadingOlderRef.current = false;
     setLoadingOlder(false);
     setError(undefined);
     setNoOlder(false);
@@ -190,7 +191,9 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
           if (gen !== reqId.current) return; // dataset changed while the request was in flight
           const fresh = toBars(h);
           if (!fresh.length) return;
-          const merged = mergeBars(baseRef.current, fresh);
+          // Replace the refreshed tail rather than merging, so misaligned provisional tick bars are pruned.
+          const cutoff = fresh[0].t;
+          const merged = baseRef.current.filter((b) => b.t < cutoff).concat(fresh);
           baseRef.current = merged;
           setBase(merged);
           setRev((r) => r + 1);
@@ -231,10 +234,12 @@ export function useChartData(symbol: string, interval: string, extendedHours: bo
           setRev((r) => r + 1);
         }
       })
-      .catch(() => gen === reqId.current && setNoOlder(true))
+      .catch(() => {})
       .finally(() => {
-        loadingOlderRef.current = false;
-        if (gen === reqId.current) setLoadingOlder(false);
+        if (gen === reqId.current) {
+          loadingOlderRef.current = false;
+          setLoadingOlder(false);
+        }
       });
   }, [symbol, iv.base, prepost, noOlder]);
 

@@ -150,7 +150,7 @@ class YahooClient {
               json?.finance?.error?.description ??
               json?.quoteSummary?.error?.description ??
               `Yahoo request failed (${res.status})`;
-            throw new YahooError(msg, res.status === 404 ? 404 : 502);
+            throw new YahooError(msg, res.status === 404 ? 404 : res.status === 400 ? 400 : 502);
           }
           return json as T;
         } catch (e) {
@@ -158,6 +158,10 @@ class YahooClient {
           if (e instanceof YahooError && (e.status === 404 || e.status === 400)) throw e;
           if (attempt < 2) await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
         }
+      }
+      // Never leak upstream 401/403 as HTTP 401 to the browser (client treats 401 as signed-out).
+      if (lastErr instanceof YahooError && (lastErr.status === 401 || lastErr.status === 403)) {
+        throw new YahooError(lastErr.message, 502);
       }
       throw lastErr instanceof Error ? lastErr : new YahooError(String(lastErr));
     });

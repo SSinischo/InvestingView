@@ -63,7 +63,8 @@ function candidates(symbol: string): string[] {
 const safe = (s: string) => s.replace(/[^A-Za-z0-9._=^-]/g, '_');
 
 export async function getLogo(symbol: string): Promise<{ data: Buffer; type: string } | null> {
-  const s = symbol.toUpperCase();
+  const s = symbol.trim().toUpperCase();
+  if (!/^[A-Z0-9._=^-]{1,24}$/.test(s) || s.endsWith('.TYPE')) return null;
   const baseName = safe(s);
   if (!baseName || baseName === '.' || baseName === '..' || baseName.includes('..')) return null;
   return cached(`logo:${s}`, 24 * 3600_000, async () => {
@@ -101,11 +102,15 @@ export async function getLogo(symbol: string): Promise<{ data: Buffer; type: str
         /* ignore */
       }
     }
-    if (found) {
-      await writeFile(file, found.data);
-      await writeFile(file + '.type', found.type);
-    } else {
-      await writeFile(file, MISS);
+    try {
+      if (found) {
+        await writeFile(file, found.data);
+        await writeFile(file + '.type', found.type);
+      } else {
+        await writeFile(file, MISS);
+      }
+    } catch {
+      /* disk cache unavailable; still serve the fetched logo */
     }
     return found;
   });

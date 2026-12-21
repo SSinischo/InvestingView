@@ -388,9 +388,15 @@ export class ChartEngine {
     const sameKey = prev.key === data.key;
     const sameRev = sameKey && prev.rev === data.rev;
     const sameStart = pb.length > 0 && nb.length > 0 && pb[0].t === nb[0].t;
+    const metaChanged =
+      prev.prevClose !== data.prevClose ||
+      prev.priceHint !== data.priceHint ||
+      prev.regular?.[0] !== data.regular?.[0] ||
+      prev.regular?.[1] !== data.regular?.[1];
     const incremental =
       sameRev &&
       sameStart &&
+      !metaChanged &&
       prev.intervalSec === data.intervalSec &&
       (nb.length === pb.length || (nb.length === pb.length + 1 && nb[nb.length - 2].t === pb[pb.length - 1].t));
     if (incremental && (nb.length === pb.length ? nb[nb.length - 1].t === pb[pb.length - 1].t : true)) {
@@ -580,6 +586,7 @@ export class ChartEngine {
         hi = bars.length - 1,
         ans = -1;
       if (!this.data.intraday) {
+        if (t > bars[bars.length - 1].t + this.data.intervalSec) return -1;
         while (lo <= hi) {
           const mid = (lo + hi) >> 1;
           if (bars[mid].t <= t) {
@@ -589,6 +596,8 @@ export class ChartEngine {
         }
         return ans;
       }
+      // Don't pin historical dividends/splits from earlier days onto bar 0 of a short intraday window.
+      if (Math.floor(t / 86400) < Math.floor((bars[0].t + this.data.gmtOffset) / 86400)) return -1;
       while (lo <= hi) {
         const mid = (lo + hi) >> 1;
         if (bars[mid].t >= t) {
@@ -765,7 +774,7 @@ export class ChartEngine {
     for (const r of this.indicators) {
       if (!r.inst.visible || !r.output) continue;
       // Repainting indicators (ZigZag, LinReg Channel), negative-offset MAs, and custom scripts can alter bars before n-1.
-      const canIncremental = lastOnly && r.inst.type !== 'script' && r.def.id !== 'zigzag' && r.def.id !== 'linreg' && r.def.id !== 'ichimoku' && !(Number(r.inst.inputs?.offset) < 0);
+      const canIncremental = lastOnly && r.inst.type !== 'script' && r.def.id !== 'zigzag' && r.def.id !== 'linregch' && r.def.id !== 'ichimoku' && !(Number(r.inst.inputs?.offset) < 0);
       for (const [pid, s] of Object.entries(r.series)) {
         const vals = r.output.plots[pid];
         const colors = r.output.colors?.[pid];
@@ -1025,7 +1034,7 @@ export class ChartEngine {
   }
   showLastBars(count: number) {
     const n = this.data.bars.length;
-    this.chart.timeScale().setVisibleLogicalRange({ from: n - count, to: n + 5 });
+    this.chart.timeScale().setVisibleLogicalRange({ from: Math.max(-2, n - count), to: n + 5 });
   }
   /** True when an indicator's look-back reaches past the loaded history at the first visible bar. */
   needsHistory(): boolean {

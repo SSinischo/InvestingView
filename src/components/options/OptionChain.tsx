@@ -72,7 +72,10 @@ function ColumnPicker({ mobile }: { mobile: boolean }) {
   const cols = useOptions((s) => (mobile ? s.mobileColumns : s.columns));
   const setPrefs = useOptions((s) => s.setPrefs);
   const set = (next: ChainCol[]) => setPrefs(mobile ? { mobileColumns: next } : { columns: next });
-  const toggle = (c: ChainCol) => set(cols.includes(c) ? cols.filter((x) => x !== c) : ALL_COLS.filter((x) => x === c || cols.includes(x)));
+  const toggle = (c: ChainCol) => {
+    if (cols.includes(c) && cols.length <= 1) return;
+    set(cols.includes(c) ? cols.filter((x) => x !== c) : ALL_COLS.filter((x) => x === c || cols.includes(x)));
+  };
   return (
     <>
       <button className="chip" onClick={(e) => menu.show(e.currentTarget)} title="Choose columns">
@@ -160,30 +163,34 @@ export function OptionChainView({ symbol, initialExp, onBuilder }: { symbol: str
         {mobile ? 'Tap' : 'Click'} <b>Bid</b> to sell or <b>Ask</b> to buy into the strategy builder; {mobile ? 'tap' : 'click'} any other cell for the contract menu. Shaded = in the money. Greeks use IV solved from the mid
         price. Option quotes are delayed about 15 minutes.
       </div>
-      <div className="overflow-hidden rounded-lg border border-line">
-        {shown.map((e) => (
-          <ExpirySection
-            key={e.expiration}
-            symbol={symbol}
-            sum={e}
-            spot={spot}
-            open={open.has(e.expiration)}
-            onToggle={() =>
-              setOpen((cur) => {
-                const n = new Set(cur);
-                if (n.has(e.expiration)) n.delete(e.expiration);
-                else n.add(e.expiration);
-                return n;
-              })
-            }
-            cols={cols}
-            layout={prefs.layout}
-            strikes={prefs.strikes}
-            bars={prefs.bars}
-            onBuilder={onBuilder}
-          />
-        ))}
-      </div>
+      {shown.length === 0 ? (
+        <Empty>No {filter === 'weekly' ? 'weekly' : 'monthly'} expirations listed.</Empty>
+      ) : (
+        <div className="overflow-hidden rounded-lg border border-line">
+          {shown.map((e) => (
+            <ExpirySection
+              key={e.expiration}
+              symbol={symbol}
+              sum={e}
+              spot={spot}
+              open={open.has(e.expiration)}
+              onToggle={() =>
+                setOpen((cur) => {
+                  const n = new Set(cur);
+                  if (n.has(e.expiration)) n.delete(e.expiration);
+                  else n.add(e.expiration);
+                  return n;
+                })
+              }
+              cols={cols}
+              layout={prefs.layout}
+              strikes={prefs.strikes}
+              bars={prefs.bars}
+              onBuilder={onBuilder}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -364,6 +371,7 @@ export function ChainTable(p: {
               </Fragment>
             );
           })}
+          {atmIdx === -1 && rows.length > 0 && spotRow(span)}
         </tbody>
       </table>
     );
@@ -400,6 +408,7 @@ export function ChainTable(p: {
                 </tr>
               </Fragment>
             ))}
+            {atmIdx === -1 && rows.length > 0 && spotRow(cols.length * 2 + 1)}
           </tbody>
         </table>
       ) : layout === 'stacked' ? (

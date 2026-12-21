@@ -590,12 +590,19 @@ export const INDICATORS: IndicatorDef[] = [
         ss = ll.map((l, k) => l + a[k]);
       const dir: number[] = [];
       for (let k = 0; k < c.n; k++) {
-        const pd = dir[k - 1] ?? 1;
-        dir[k] = c.c[k] > ss[k - 1] ? 1 : c.c[k] < ls[k - 1] ? -1 : pd;
-        if (k > 0 && Number.isFinite(ls[k - 1])) {
-          if (c.c[k - 1] > ls[k - 1]) ls[k] = Math.max(ls[k], ls[k - 1]);
-          if (c.c[k - 1] < ss[k - 1]) ss[k] = Math.min(ss[k], ss[k - 1]);
+        if (k > 0) {
+          if (Number.isFinite(ls[k - 1]) && c.c[k - 1] > ls[k - 1]) ls[k] = Math.max(ls[k], ls[k - 1]);
+          if (Number.isFinite(ss[k - 1]) && c.c[k - 1] < ss[k - 1]) ss[k] = Math.min(ss[k], ss[k - 1]);
         }
+        const pd = dir[k - 1] ?? 1;
+        dir[k] =
+          pd === 1
+            ? Number.isFinite(ls[k - 1]) && c.c[k] < ls[k - 1]
+              ? -1
+              : 1
+            : Number.isFinite(ss[k - 1]) && c.c[k] > ss[k - 1]
+              ? 1
+              : -1;
       }
       return { plots: { long: ls.map((v, k) => (dir[k] === 1 ? v : NaN)), short: ss.map((v, k) => (dir[k] === -1 ? v : NaN)) } };
     },
@@ -1015,16 +1022,24 @@ export const INDICATORS: IndicatorDef[] = [
     short: 'CHOP',
     category: 'Volatility',
     overlay: false,
-    inputs: [LEN(14)],
+    inputs: [{ id: 'length', label: 'Length', type: 'int', default: 14, min: 2, max: 5000 }],
     plots: [{ id: 'chop', label: 'CHOP', color: '#2962ff' }],
     levels: [{ value: 61.8, style: 2 }, { value: 38.2, style: 2 }],
     levelFill: { from: 61.8, to: 38.2, color: 'rgba(33,150,243,0.08)' },
     calc: (c, i) => {
-      const len = n(i.length);
+      const len = Math.max(2, Math.round(n(i.length)));
       const s = ta.sum(ta.atr(c.h, c.l, c.c, 1), len);
       const hh = ta.highest(c.h, len),
         ll = ta.lowest(c.l, len);
-      return { plots: { chop: s.map((v, k) => (100 * Math.log10(v / (hh[k] - ll[k]))) / Math.log10(len)) } };
+      const denom = Math.log10(len);
+      return {
+        plots: {
+          chop: s.map((v, k) => {
+            const rng = hh[k] - ll[k];
+            return v > 0 && rng > 0 ? (100 * Math.log10(v / rng)) / denom : NaN;
+          }),
+        },
+      };
     },
   },
   {
@@ -1555,9 +1570,11 @@ export function buildCtx(bars: Bar[], intervalSec: number, intraday: boolean, gm
     }
     return (cache[name] = r);
   };
+  let localCache: Arr | undefined;
+  const local = () => (localCache ??= intraday ? t.map((x) => x + (opts.tz ? tzOffset(x, opts.tz) : gmtOffsetSec)) : t);
   const periodKey = (i: number, period: 'D' | 'W' | 'M' | 'Q' | 'Y') => {
-    const local = t[i] + (intraday ? gmtOffsetSec : 0);
-    const day = Math.floor(local / 86400);
+    const loc = local()[i];
+    const day = Math.floor(loc / 86400);
     if (period === 'D') return day;
     if (period === 'W') return Math.floor((day + 3) / 7); // weeks starting Monday
     const d = new Date(day * 86400000);
@@ -1565,8 +1582,6 @@ export function buildCtx(bars: Bar[], intervalSec: number, intraday: boolean, gm
     if (period === 'Q') return d.getUTCFullYear() * 4 + Math.floor(d.getUTCMonth() / 3);
     return d.getUTCFullYear();
   };
-  let localCache: Arr | undefined;
-  const local = () => (localCache ??= intraday ? t.map((x) => x + (opts.tz ? tzOffset(x, opts.tz) : gmtOffsetSec)) : t);
   return { n: bars.length, t, o, h, l, c, v, src, periodKey, intervalSec, intraday, local, regular: intraday ? opts.regular : undefined, symbol: opts.symbol };
 }
 

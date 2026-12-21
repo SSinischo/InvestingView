@@ -303,12 +303,16 @@ export function AnalysisTab({ sum, price }: { sum: any; price?: number }) {
               return (
                 <div key={i} className="flex h-full flex-1 flex-col items-center">
                   <div className="relative w-full flex-1">
-                    <span className="absolute left-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-muted" style={{ top: `${ey(est)}%` }} title={`Estimate ${est}`} />
-                    <span
-                      className={`absolute left-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full ${isNum(act) && isNum(est) && act >= est ? 'bg-up' : 'bg-down'}`}
-                      style={{ top: `${ey(act)}%` }}
-                      title={`Actual ${act}`}
-                    />
+                    {isNum(est) && (
+                      <span className="absolute left-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-muted" style={{ top: `${ey(est)}%` }} title={`Estimate ${est}`} />
+                    )}
+                    {isNum(act) && (
+                      <span
+                        className={`absolute left-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full ${isNum(est) && act >= est ? 'bg-up' : 'bg-down'}`}
+                        style={{ top: `${ey(act)}%` }}
+                        title={`Actual ${act}`}
+                      />
+                    )}
                   </div>
                   <div className="text-[11px] text-muted">{s(h.quarter) ?? ''}</div>
                   <div className="tabular text-[11px]">{fmtNum(act)}</div>
@@ -358,7 +362,7 @@ export function AnalysisTab({ sum, price }: { sum: any; price?: number }) {
             <div key={i} className="flex items-center justify-between gap-2 border-b border-line py-2 text-[13px]">
               <div>
                 <div className="font-medium">{u.firm}</div>
-                <div className="text-xs text-muted">{fmtDate(u.epochGradeDate * 1000)}</div>
+                <div className="text-xs text-muted">{isNum(u.epochGradeDate) ? fmtDate(u.epochGradeDate * 1000) : '—'}</div>
               </div>
               <div className="text-right">
                 <div className={u.action === 'up' ? 'up' : u.action === 'down' ? 'down' : ''}>
@@ -371,7 +375,7 @@ export function AnalysisTab({ sum, price }: { sum: any; price?: number }) {
           ))}
         </Section>
       )}
-      {!trend.length && !hist.length && !et.length && <Empty>No analyst data available.</Empty>}
+      {!trend.length && !hist.length && !et.length && !ud.length && !(isNum(lo) && isNum(hi)) && <Empty>No analyst data available.</Empty>}
     </div>
   );
 }
@@ -388,8 +392,8 @@ export function HoldersTab({ sum }: { sum: any }) {
     return (
       <div>
         <Section title="Top holdings">
-          {top.holdings.map((h: any) => (
-            <div key={h.symbol} className="flex items-center gap-3 border-b border-line py-2 text-[13px]">
+          {top.holdings.map((h: any, i: number) => (
+            <div key={`${h.symbol ?? ''}-${i}`} className="flex items-center gap-3 border-b border-line py-2 text-[13px]">
               <span className="w-16 font-medium">{h.symbol}</span>
               <span className="flex-1 truncate text-muted">{h.holdingName}</span>
               <div className="hidden h-1.5 w-32 rounded bg-line sm:block">
@@ -417,7 +421,7 @@ export function HoldersTab({ sum }: { sum: any }) {
       </div>
     );
   }
-  if (!mh && !inst.length) return <Empty>No holder data available.</Empty>;
+  if (!mh && !inst.length && !funds.length && !ins.length) return <Empty>No holder data available.</Empty>;
   const table = (list: any[]) => (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[480px] text-[13px]">
@@ -482,6 +486,16 @@ export function HoldersTab({ sum }: { sum: any }) {
   );
 }
 
+function safeHostname(url: unknown): string {
+  if (typeof url !== 'string' || !url.trim()) return '—';
+  const raw = url.trim();
+  try {
+    return new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`).hostname;
+  } catch {
+    return raw;
+  }
+}
+
 // ------------------------------------------------------------------ Profile
 export function ProfileTab({ sum }: { sum: any }) {
   const p = sum?.assetProfile ?? sum?.summaryProfile;
@@ -498,7 +512,7 @@ export function ProfileTab({ sum }: { sum: any }) {
               ['Employees', isNum(v(p.fullTimeEmployees)) ? fmtNum(v(p.fullTimeEmployees), 0) : '—'],
               ['Headquarters', [p.city, p.state, p.country].filter(Boolean).join(', ') || '—'],
               ['Phone', p.phone],
-              ['Website', p.website ? new URL(p.website).hostname : '—'],
+              ['Website', safeHostname(p.website)],
             ]}
           />
           <p className="mt-3 whitespace-pre-line text-sm leading-6 text-fg/90">{p.longBusinessSummary ?? p.description}</p>

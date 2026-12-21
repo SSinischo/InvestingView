@@ -134,6 +134,8 @@ export function useDynamicRefresh(list: Watchlist): DynamicStatus {
   const lastKey = useRef('');
 
   useEffect(() => {
+    setTotal(undefined);
+    setError(undefined);
     if (!d) return;
     const run = async () => {
       const id = ++req.current;

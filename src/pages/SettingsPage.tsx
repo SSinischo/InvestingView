@@ -68,21 +68,23 @@ function Account() {
   if (auth.user)
     return (
       <Card title="Account & sync">
-        <div className="flex items-center gap-3">
-          <Cloud className="text-accent" size={22} />
-          <div className="flex-1">
-            <div className="font-medium">Signed in as {auth.user.username}</div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Cloud className="shrink-0 text-accent" size={22} />
+          <div className="min-w-0 flex-1 basis-40">
+            <div className="truncate font-medium">Signed in as {auth.user.username}</div>
             <div className="text-xs text-muted">
               Watchlists, layouts, drawings, alerts, screens and paper trades sync across your devices.
               {auth.lastSync ? ` Last synced ${timeAgo(auth.lastSync)}.` : ''}
             </div>
           </div>
-          <button className="btn-outline" onClick={() => auth.refresh().then(() => toast('Synced', undefined, 'success'))} disabled={auth.syncing}>
-            <RefreshCw size={14} className={auth.syncing ? 'animate-spin' : ''} /> Sync
-          </button>
-          <button className="btn-ghost" onClick={() => auth.logout()}>
-            <LogOut size={14} /> Sign out
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button className="btn-outline" onClick={() => auth.refresh().then(() => toast('Synced', undefined, 'success'))} disabled={auth.syncing}>
+              <RefreshCw size={14} className={auth.syncing ? 'animate-spin' : ''} /> Sync
+            </button>
+            <button className="btn-ghost" onClick={() => auth.logout()}>
+              <LogOut size={14} /> Sign out
+            </button>
+          </div>
         </div>
       </Card>
     );
@@ -107,7 +109,7 @@ function Account() {
         }}
       >
         <input
-          className="input h-10 flex-1"
+          className="input h-10 min-w-[140px] flex-1"
           placeholder={accountIdKind === 'email' ? 'Email' : 'Username'}
           type={accountIdKind === 'email' ? 'email' : 'text'}
           autoComplete={accountIdKind === 'email' ? 'email' : 'username'}
@@ -117,7 +119,7 @@ function Account() {
           onChange={(e) => setU(e.target.value)}
         />
         <input
-          className="input h-10 flex-1"
+          className="input h-10 min-w-[140px] flex-1"
           placeholder={mode === 'register' ? `Password (${minPasswordLength}+ characters)` : 'Password'}
           type="password"
           autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
@@ -190,9 +192,29 @@ export default function SettingsPage() {
         toast('Import failed', 'Could not parse backup JSON file.', 'error');
         return;
       }
+      const entries = Object.entries(data).filter(([k, v]) => k.startsWith('sv-') && !NOT_BACKED_UP.has(k) && typeof v === 'string');
+      if (!entries.length) {
+        toast('Import failed', 'No StonksView data found in that file.', 'error');
+        return;
+      }
       if (!(await confirmDialog('Replace all local StonksView data with this backup?'))) return;
-      for (const [k, v] of Object.entries(data)) {
-        if (k.startsWith('sv-') && !NOT_BACKED_UP.has(k) && typeof v === 'string') localStorage.setItem(k, v);
+      for (const k of Object.keys(localStorage)) {
+        if (k.startsWith('sv-') && !NOT_BACKED_UP.has(k)) localStorage.removeItem(k);
+      }
+      const now = Date.now();
+      for (const [k, v] of entries) {
+        // Bump updatedAt on persisted Zustand stores so cloud sync pushes the restored backup instead of reverting it.
+        let out = v;
+        try {
+          const parsed = JSON.parse(v);
+          if (parsed && typeof parsed === 'object' && parsed.state && typeof parsed.state === 'object' && 'updatedAt' in parsed.state) {
+            parsed.state.updatedAt = now;
+            out = JSON.stringify(parsed);
+          }
+        } catch {
+          /* non-JSON string value */
+        }
+        localStorage.setItem(k, out);
       }
       location.reload();
     });
@@ -221,7 +243,7 @@ export default function SettingsPage() {
                 <button
                   key={hex}
                   title={name}
-                  className={`h-5 w-5 rounded-full border-2 ${s.accentColor.toLowerCase() === hex ? 'border-fg scale-110' : 'border-transparent'}`}
+                  className={`h-6 w-6 rounded-full border-2 ${s.accentColor.toLowerCase() === hex ? 'border-fg scale-110' : 'border-transparent'}`}
                   style={{ background: hex }}
                   onClick={() => s.set({ accentColor: hex })}
                 />
@@ -245,9 +267,9 @@ export default function SettingsPage() {
               <input type="color" value={s.downColor} onChange={(e) => s.set({ downColor: e.target.value })} />
             </span>
           </div>
-          <div className="flex items-center justify-between gap-2 py-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 py-1.5">
             <span>Text size</span>
-            <div className="flex gap-1">
+            <div className="flex flex-wrap gap-1">
               {([['sm', 'Small'], ['md', 'Default'], ['lg', 'Large'], ['xl', 'XL']] as [UiScale, string][]).map(([id, label]) => (
                 <button key={id} className={`chip h-7 ${s.uiScale === id ? 'active' : ''}`} onClick={() => s.set({ uiScale: id })}>
                   {label}
@@ -439,7 +461,16 @@ export default function SettingsPage() {
             </button>
             <label className="btn-outline cursor-pointer">
               <Upload size={15} /> Import backup
-              <input type="file" accept="application/json" hidden onChange={(e) => e.target.files?.[0] && importAll(e.target.files[0])} />
+              <input
+                type="file"
+                accept="application/json"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) importAll(f);
+                }}
+              />
             </label>
             <button
               className="btn-ghost text-down"
@@ -467,9 +498,9 @@ export default function SettingsPage() {
         </Card>
         <Card title="Keyboard shortcuts">
           {SHORTCUTS.map(([k, v]) => (
-            <div key={k} className="flex justify-between border-b border-line py-1.5 text-sm last:border-0">
-              <span className="text-muted">{v}</span>
-              <kbd className="rounded bg-panel2 px-2 text-xs">{k}</kbd>
+            <div key={k} className="flex items-center justify-between gap-3 border-b border-line py-1.5 text-sm last:border-0">
+              <span className="min-w-0 text-muted">{v}</span>
+              <kbd className="shrink-0 rounded bg-panel2 px-2 py-0.5 text-xs">{k}</kbd>
             </div>
           ))}
         </Card>

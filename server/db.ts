@@ -82,31 +82,39 @@ export function userCount(): number {
   return (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
 }
 
-export async function register(username: string, password: string) {
-  username = username?.trim();
-  if (!/^[A-Za-z0-9_.-]{3,32}$/.test(username ?? '')) throw new AuthError('Username must be 3-32 letters, digits, _ . -');
-  if (!password || password.length < 6) throw new AuthError('Password must be at least 6 characters');
+export async function register(username: unknown, password: unknown) {
+  const u = typeof username === 'string' ? username.trim() : '';
+  if (!/^[A-Za-z0-9_.-]{3,32}$/.test(u)) throw new AuthError('Username must be 3-32 letters, digits, _ . -');
+  if (typeof password !== 'string' || password.length < 6) throw new AuthError('Password must be at least 6 characters');
+  if (password.length > 1024) throw new AuthError('Password is too long');
   const allow = process.env.ALLOW_REGISTRATION ?? 'first';
-  if (allow === 'false' || (allow === 'first' && userCount() > 0))
-    throw new AuthError('Registration is disabled on this server', 403);
-  if (db.prepare('SELECT id FROM users WHERE username = ?').get(username)) throw new AuthError('Username already taken');
+  const open = allow === 'true' || (allow === 'first' && userCount() === 0);
+  if (!open) throw new AuthError('Registration is disabled on this server', 403);
+  if (db.prepare('SELECT id FROM users WHERE username = ?').get(u)) throw new AuthError('Username already taken');
   const salt = randomBytes(16).toString('hex');
   const passHash = await hash(password, salt);
   // Re-check after the async hash so two concurrent "first" registrations can't both succeed.
   if (allow === 'first' && userCount() > 0) throw new AuthError('Registration is disabled on this server', 403);
-  const r = db
-    .prepare('INSERT INTO users (username, pass_hash, salt, created) VALUES (?, ?, ?, ?)')
-    .run(username, passHash, salt, Date.now());
-  const id = Number(r.lastInsertRowid);
-  return { token: newSession(id), user: { id, username } };
+  try {
+    const r = db
+      .prepare('INSERT INTO users (username, pass_hash, salt, created) VALUES (?, ?, ?, ?)')
+      .run(u, passHash, salt, Date.now());
+    const id = Number(r.lastInsertRowid);
+    return { token: newSession(id), user: { id, username: u } };
+  } catch (e) {
+    if (/UNIQUE/i.test(String((e as Error)?.message ?? e))) throw new AuthError('Username already taken');
+    throw e;
+  }
 }
 
-export async function login(username: string, password: string) {
-  const u = db.prepare('SELECT id, username, pass_hash, salt FROM users WHERE username = ?').get(username ?? '') as
+export async function login(username: unknown, password: unknown) {
+  if (typeof username !== 'string' || typeof password !== 'string' || password.length > 1024)
+    throw new AuthError('Invalid username or password', 401);
+  const u = db.prepare('SELECT id, username, pass_hash, salt FROM users WHERE username = ?').get(username.trim()) as
     | { id: number; username: string; pass_hash: string; salt: string }
     | undefined;
   if (!u) throw new AuthError('Invalid username or password', 401);
-  const a = Buffer.from(await hash(password ?? '', u.salt), 'hex');
+  const a = Buffer.from(await hash(password, u.salt), 'hex');
   const b = Buffer.from(u.pass_hash, 'hex');
   if (a.length !== b.length || !timingSafeEqual(a, b)) throw new AuthError('Invalid username or password', 401);
   return { token: newSession(u.id), user: { id: u.id, username: u.username } };

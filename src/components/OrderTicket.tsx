@@ -4,7 +4,7 @@ import { Modal, toast } from './ui';
 import { usePaper, equityOf, contractMultiplier, type OrderType, type Side } from '../store/paper';
 import { isOptionSymbol } from '../../shared/options';
 import { useQuote } from '../lib/stream';
-import { displaySymbol, fmtPrice, fmtNum } from '../lib/format';
+import { displaySymbol, fmtPrice, fmtNum, priceDecimals } from '../lib/format';
 import { SymbolLogo } from './SymbolLogo';
 import { openSymbolSearch } from './SymbolSearch';
 
@@ -31,8 +31,9 @@ function OrderTicket({ opts, onClose }: { opts: TicketOpts; onClose: () => void 
   const [side, setSide] = useState<Side>(opts.side ?? 'buy');
   const [type, setType] = useState<OrderType>(opts.type ?? 'market');
   const [qty, setQty] = useState(String(opts.qty ?? (isOptionSymbol(opts.symbol) ? 1 : 10)));
-  const [limit, setLimit] = useState(opts.price !== undefined ? opts.price.toFixed(2) : '');
-  const [stop, setStop] = useState(opts.price !== undefined ? opts.price.toFixed(2) : '');
+  const initPx = opts.price !== undefined ? opts.price.toFixed(priceDecimals(opts.price)) : '';
+  const [limit, setLimit] = useState(initPx);
+  const [stop, setStop] = useState(initPx);
   const [tp, setTp] = useState('');
   const [sl, setSl] = useState('');
   const paper = usePaper();
@@ -43,6 +44,7 @@ function OrderTicket({ opts, onClose }: { opts: TicketOpts; onClose: () => void 
   const submit = () => {
     const qNum = Number(qty.trim());
     if (!qty.trim() || !Number.isFinite(qNum) || qNum <= 0) return toast('Enter a valid quantity', undefined, 'error');
+    if (isOptionSymbol(symbol) && !Number.isInteger(qNum)) return toast('Option quantity must be a whole number', undefined, 'error');
     const limNum = type === 'limit' || type === 'stop_limit' ? Number(limit.trim()) : undefined;
     if ((type === 'limit' || type === 'stop_limit') && (!limit.trim() || !Number.isFinite(limNum) || (limNum ?? 0) <= 0))
       return toast('Enter a valid limit price', undefined, 'error');
@@ -91,22 +93,33 @@ function OrderTicket({ opts, onClose }: { opts: TicketOpts; onClose: () => void 
           }
         >
           <SymbolLogo symbol={symbol} size={20} />
-          <span className="font-semibold">{displaySymbol(symbol)}</span>
-          <span className="ml-auto text-sm text-muted">
-            Bid {fmtPrice(q?.bid)} · Ask {fmtPrice(q?.ask)}
+          <span className="min-w-0 truncate font-semibold">{displaySymbol(symbol)}</span>
+          <span className="ml-auto shrink-0 text-sm text-muted">
+            Bid {fmtPrice(q?.bid, q?.priceHint)} · Ask {fmtPrice(q?.ask, q?.priceHint)}
           </span>
         </button>
         <div className="grid grid-cols-2 gap-2">
           <button className={`h-10 rounded font-semibold ${side === 'buy' ? 'bg-accent text-white' : 'bg-panel2'}`} onClick={() => setSide('buy')}>
-            Buy {fmtPrice(q?.ask || q?.price)}
+            Buy {fmtPrice(q?.ask || q?.price, q?.priceHint)}
           </button>
           <button className={`h-10 rounded font-semibold ${side === 'sell' ? 'bg-down text-white' : 'bg-panel2'}`} onClick={() => setSide('sell')}>
-            Sell {fmtPrice(q?.bid || q?.price)}
+            Sell {fmtPrice(q?.bid || q?.price, q?.priceHint)}
           </button>
         </div>
         <div className="grid grid-cols-4 gap-1">
           {(['market', 'limit', 'stop', 'stop_limit'] as OrderType[]).map((t) => (
-            <button key={t} className={`chip h-8 justify-center ${type === t ? 'active' : ''}`} onClick={() => setType(t)}>
+            <button
+              key={t}
+              className={`chip h-8 justify-center ${type === t ? 'active' : ''}`}
+              onClick={() => {
+                setType(t);
+                if (q?.price) {
+                  const def = q.price.toFixed(priceDecimals(q.price, q.priceHint));
+                  if ((t === 'limit' || t === 'stop_limit') && !limit) setLimit(def);
+                  if ((t === 'stop' || t === 'stop_limit') && !stop) setStop(def);
+                }
+              }}
+            >
               {t === 'stop_limit' ? 'Stop limit' : t[0].toUpperCase() + t.slice(1)}
             </button>
           ))}
@@ -152,7 +165,7 @@ function OrderTicket({ opts, onClose }: { opts: TicketOpts; onClose: () => void 
             <div className="flex justify-between">
               <span className="text-muted">Current position</span>
               <span className="tabular">
-                {fmtNum(pos.qty, pos.qty % 1 ? 4 : 0)} @ {fmtPrice(pos.avgPrice)}
+                {fmtNum(pos.qty, pos.qty % 1 ? 4 : 0)} @ {fmtPrice(pos.avgPrice, q?.priceHint)}
               </span>
             </div>
           )}

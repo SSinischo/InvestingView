@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeftRight, Copy, ExternalLink, Link2, RotateCcw, Save, ShoppingCart, Star, Trash2, X } from 'lucide-react';
 import { fetchQuotes } from '../../lib/api';
@@ -42,18 +42,89 @@ export function encodeLegs(legs: StrategyLeg[]) {
 }
 export function decodeLegs(s: string): StrategyLeg[] | null {
   try {
-    const arr = JSON.parse(atob(s.replace(/-/g, '+').replace(/_/g, '/'))) as [string, number, number, number, number, string][];
-    return arr.map(([k, qty, strike, expiry, price, symbol]) => ({
-      id: uid(),
-      kind: k === 'c' ? 'call' : k === 'p' ? 'put' : 'stock',
-      qty,
-      ...(k === 's' ? {} : { strike, expiry }),
-      price,
-      ...(symbol ? { symbol } : {}),
-    }));
+    const b64 = s.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    const arr = JSON.parse(atob(padded));
+    if (!Array.isArray(arr) || !arr.length || arr.length > 20) return null;
+    const out: StrategyLeg[] = [];
+    for (const row of arr) {
+      if (!Array.isArray(row) || row.length < 5) return null;
+      const [k, qty, strike, expiry, price, symbol] = row;
+      if (k !== 'c' && k !== 'p' && k !== 's') return null;
+      if (typeof qty !== 'number' || !Number.isFinite(qty) || qty === 0) return null;
+      if (typeof price !== 'number' || !Number.isFinite(price) || price < 0) return null;
+      if (k !== 's') {
+        if (typeof strike !== 'number' || !Number.isFinite(strike) || strike <= 0) return null;
+        if (typeof expiry !== 'number' || !Number.isFinite(expiry) || expiry <= 0) return null;
+      }
+      if (symbol !== undefined && typeof symbol !== 'string') return null;
+      out.push({
+        id: uid(),
+        kind: k === 'c' ? 'call' : k === 'p' ? 'put' : 'stock',
+        qty: Math.round(qty),
+        ...(k === 's' ? {} : { strike, expiry }),
+        price,
+        ...(symbol ? { symbol } : {}),
+      });
+    }
+    return out;
   } catch {
     return null;
   }
+}
+
+/** Numeric input that lets mobile/desktop users clear or type decimals cleanly before committing. */
+function LegNumInput({
+  value,
+  onCommit,
+  min = 0,
+  integer = false,
+  step,
+  className,
+  title,
+}: {
+  value: number;
+  onCommit: (n: number) => void;
+  min?: number;
+  integer?: boolean;
+  step?: number;
+  className: string;
+  title?: string;
+}) {
+  const [text, setText] = useState(() => String(value));
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (!focused) setText(String(value));
+  }, [value, focused]);
+  return (
+    <input
+      type="text"
+      inputMode={integer ? 'numeric' : 'decimal'}
+      step={step}
+      className={className}
+      title={title}
+      value={text}
+      onFocus={() => setFocused(true)}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setText(raw);
+        if (raw.trim() === '' || raw === '.' || raw.endsWith('.')) return;
+        const n = Number(raw);
+        if (Number.isFinite(n) && n >= min) onCommit(integer ? Math.max(min, Math.round(n)) : n);
+      }}
+      onBlur={() => {
+        setFocused(false);
+        const n = Number(text);
+        if (text.trim() !== '' && Number.isFinite(n) && n >= min) {
+          const next = integer ? Math.max(min, Math.round(n)) : n;
+          onCommit(next);
+          setText(String(next));
+        } else {
+          setText(String(value));
+        }
+      }}
+    />
+  );
 }
 
 // ------------------------------------------------------------------ preset icons
@@ -133,7 +204,11 @@ export function StrategyBuilder({ symbol }: { symbol: string }) {
     if (!expirations.length) return;
     setExp((cur) => (cur && expirations.includes(cur) ? cur : (expirations.find((e) => daysTo(e) >= 21) ?? expirations[expirations.length - 1])));
   }, [expirations]);
-  useEffect(() => setSavedId(undefined), [symbol]);
+  const pendingExpirySync = useRef(new Set<string>());
+  useEffect(() => {
+    setSavedId(undefined);
+    pendingExpirySync.current.clear();
+  }, [symbol]);
 
   const farExp = exp !== undefined ? expirations[expirations.indexOf(exp) + 1] : undefined;
   const dates = useMemo(() => {
@@ -147,6 +222,25 @@ export function StrategyBuilder({ symbol }: { symbol: string }) {
   const env = useEnv(symbol, data.data ?? base.data);
   const chains = useEnrichedChains(data.data?.chains, env);
   const chainOf = (e?: number) => chains.find((c) => c.expiration === e);
+
+  // Backfill strike, symbol, vol (and refreshed mid when expiry changed) once a newly selected chain finishes loading.
+  useEffect(() => {
+    if (!chains.length || !legs.length) return;
+    let changed = false;
+    const next = legs.map((l) => {
+      if (l.kind === 'stock' || (l.symbol && !pendingExpirySync.current.has(l.id))) return l;
+      const ch = chains.find((x) => x.expiration === l.expiry);
+      if (!ch || !ch.strikes.length) return l;
+      let strike = l.strike ?? ch.strikes[0];
+      if (!ch.strikes.includes(strike)) strike = ch.strikes.reduce((b, k) => (Math.abs(k - strike) < Math.abs(b - strike) ? k : b), ch.strikes[0]);
+      const c = findContract(ch, l.kind, strike);
+      const refreshPrice = pendingExpirySync.current.delete(l.id);
+      if (!c) return l;
+      changed = true;
+      return { ...l, strike, symbol: c.symbol, vol: c.vol ?? l.vol, ...(refreshPrice && isNum(c.mid) ? { price: c.mid } : {}) };
+    });
+    if (changed) setDraft(symbol, next);
+  }, [chains, legs, setDraft, symbol]);
 
   // Live IV and mid for each leg from the current chain.
   const live = useMemo(
@@ -230,8 +324,10 @@ export function StrategyBuilder({ symbol }: { symbol: string }) {
     const expiry = patch.expiry ?? l.expiry;
     const ch = chainOf(expiry);
     let strike = patch.strike ?? l.strike ?? 0;
-    if (ch && !ch.strikes.includes(strike)) strike = ch.strikes.reduce((b, k) => (Math.abs(k - strike) < Math.abs(b - strike) ? k : b), ch.strikes[0]);
+    if (ch && ch.strikes.length && !ch.strikes.includes(strike)) strike = ch.strikes.reduce((b, k) => (Math.abs(k - strike) < Math.abs(b - strike) ? k : b), ch.strikes[0]);
     const c = findContract(ch, kind, strike);
+    if (!ch && patch.expiry !== undefined) pendingExpirySync.current.add(l.id);
+    else pendingExpirySync.current.delete(l.id);
     update(l.id, { kind, strike, expiry, symbol: c?.symbol, price: c?.mid ?? l.price, vol: c?.vol ?? l.vol });
   };
 
@@ -248,6 +344,7 @@ export function StrategyBuilder({ symbol }: { symbol: string }) {
   const list = useActiveList();
   const addToWatchlist = () => {
     const syms = legs.map((l) => l.symbol).filter((s): s is string => !!s);
+    if (!syms.length) return toast('No listed option contracts to add');
     const { addSymbol } = useWatchlists.getState();
     for (const s of syms) addSymbol(s);
     toast(`Added ${syms.length} contract${syms.length === 1 ? '' : 's'} to ${list.name}`, undefined, 'success');
@@ -257,7 +354,7 @@ export function StrategyBuilder({ symbol }: { symbol: string }) {
     const orders = legs.filter((l) => !l.off).map((l) => ({ symbol: l.kind === 'stock' ? symbol : l.symbol, side: l.qty > 0 ? ('buy' as const) : ('sell' as const), qty: Math.abs(l.qty) }));
     const missing = orders.filter((o) => !o.symbol).length;
     const valid = orders.filter((o): o is { symbol: string; side: 'buy' | 'sell'; qty: number } => !!o.symbol);
-    if (!valid.length) return;
+    if (!valid.length) return toast('No listed contracts to trade');
     if (!(await confirmDialog(`Place ${valid.length} paper market order${valid.length === 1 ? '' : 's'} for this strategy?${missing ? ` (${missing} leg${missing === 1 ? '' : 's'} without a listed contract will be skipped)` : ''}`))) return;
     // Fresh quotes first: market orders fill at the live bid/ask.
     useQuoteStore.getState().applyQuotes(await fetchQuotes(valid.map((o) => o.symbol)).catch(() => []));
@@ -359,7 +456,12 @@ export function StrategyBuilder({ symbol }: { symbol: string }) {
                 title="Copy a link to this strategy"
                 onClick={() => {
                   const url = `${location.origin}/options/${encodeURIComponent(symbol)}?tab=builder&s=${encodeLegs(legs)}`;
-                  navigator.clipboard?.writeText(url).then(() => toast('Link copied'));
+                  if (navigator.clipboard?.writeText) {
+                    navigator.clipboard.writeText(url).then(
+                      () => toast('Link copied'),
+                      () => toast('Could not copy link', undefined, 'error'),
+                    );
+                  } else toast('Clipboard unavailable', undefined, 'error');
                 }}
               >
                 <Link2 size={12} /> Share
@@ -386,7 +488,7 @@ export function StrategyBuilder({ symbol }: { symbol: string }) {
         </div>
         {!legs.length ? (
           <div className="rounded-lg border border-dashed border-line px-4 py-6 text-center text-sm text-muted">
-            Pick a strategy above, add legs here, or click <b>Bid</b>/<b>Ask</b> in the chain.
+            Pick a strategy above, add legs here, or {mobile ? 'tap' : 'click'} <b>Bid</b>/<b>Ask</b> in the chain.
           </div>
         ) : (
           <div className="overflow-x-auto rounded-lg border border-line">
@@ -429,16 +531,12 @@ export function StrategyBuilder({ symbol }: { symbol: string }) {
                         </button>
                       </td>
                       <td className="px-1.5">
-                        <input
-                          type="number"
-                          inputMode="numeric"
+                        <LegNumInput
+                          integer
                           min={1}
                           className="input h-7 w-16 text-xs"
                           value={Math.abs(l.qty)}
-                          onChange={(e) => {
-                            const n = Math.max(1, Math.round(Number(e.target.value) || 1));
-                            update(l.id, { qty: Math.sign(l.qty) * n });
-                          }}
+                          onCommit={(n) => update(l.id, { qty: Math.sign(l.qty || 1) * n })}
                         />
                       </td>
                       <td className="px-1.5">
@@ -477,14 +575,12 @@ export function StrategyBuilder({ symbol }: { symbol: string }) {
                           ))}
                       </td>
                       <td className="px-1.5 text-right">
-                        <input
-                          type="number"
-                          inputMode="decimal"
-                          step={0.01}
+                        <LegNumInput
                           min={0}
+                          step={0.01}
                           className="input tabular h-7 w-20 text-right text-xs"
                           value={+l.price.toFixed(l.kind === 'stock' ? 2 : 4)}
-                          onChange={(e) => update(l.id, { price: Math.max(0, Number(e.target.value) || 0) })}
+                          onCommit={(price) => update(l.id, { price })}
                           title="Entry price per share"
                         />
                       </td>
@@ -584,9 +680,23 @@ export function StrategyBuilder({ symbol }: { symbol: string }) {
                 <input type="range" min={0} max={maxDays} value={daysAhead} onChange={(e) => setDaysAhead(Number(e.target.value))} className="w-full accent-[var(--sv-accent)]" />
               </label>
               <label className="text-xs text-muted">
-                <div className="mb-1 flex justify-between">
+                <div className="mb-1 flex items-center justify-between gap-2">
                   <span>Implied volatility</span>
-                  <span className="text-fg">{ivShift > 0 ? '+' : ''}{ivShift}%</span>
+                  <span className="flex items-center gap-1.5 text-fg">
+                    {ivShift !== 0 && (
+                      <button
+                        type="button"
+                        className="text-[11px] text-accent hover:underline"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setIvShift(0);
+                        }}
+                      >
+                        Reset
+                      </button>
+                    )}
+                    {ivShift > 0 ? '+' : ''}{ivShift}%
+                  </span>
                 </div>
                 <input type="range" min={-60} max={100} step={5} value={ivShift} onChange={(e) => setIvShift(Number(e.target.value))} onDoubleClick={() => setIvShift(0)} className="w-full accent-[var(--sv-accent)]" />
               </label>

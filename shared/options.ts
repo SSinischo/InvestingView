@@ -42,18 +42,26 @@ export interface OccParts {
 
 const OCC_RE = /^([A-Z][A-Z0-9.]{0,5})(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/;
 
+/** Validate UTC calendar date without silent rollover (e.g. rejects Feb 31). */
+function validUtcDay(year: number, month: number, day: number): number | null {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const ms = Date.UTC(year, month - 1, day);
+  const d = new Date(ms);
+  if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) return null;
+  return ms / 1000;
+}
+
 /** Parse an OCC/Yahoo contract symbol such as AAPL261218C00300000. */
 export function parseOcc(symbol: string): OccParts | null {
   const m = OCC_RE.exec(symbol.toUpperCase());
   if (!m) return null;
   const [, root, yy, mm, dd, cp, k] = m;
-  const month = +mm,
-    day = +dd;
-  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const expiry = validUtcDay(2000 + +yy, +mm, +dd);
+  if (expiry === null) return null;
   return {
     root,
     underlying: ROOT_UNDERLYING[root] ?? root,
-    expiry: Date.UTC(2000 + +yy, month - 1, day) / 1000,
+    expiry,
     type: cp === 'C' ? 'call' : 'put',
     strike: +k / 1000,
   };
@@ -93,10 +101,11 @@ export function fromTradingViewOption(text: string): string | null {
   // Already OCC (8-digit strike): keep it, don't read 00300000 as a $300,000 strike.
   const bare = text.trim().toUpperCase().replace(/^OPRA:/, '');
   if (parseOcc(bare)) return bare;
-  const m =/^(?:OPRA:)?([A-Z][A-Z0-9.]{0,5})(\d{6})([CP])(\d+(?:\.\d+)?)$/i.exec(text.trim());
+  const m = /^(?:OPRA:)?([A-Z][A-Z0-9.]{0,5})(\d{6})([CP])(\d+(?:\.\d+)?)$/i.exec(text.trim());
   if (!m) return null;
   const d = m[2];
-  const expiry = Date.UTC(2000 + +d.slice(0, 2), +d.slice(2, 4) - 1, +d.slice(4, 6)) / 1000;
+  const expiry = validUtcDay(2000 + +d.slice(0, 2), +d.slice(2, 4), +d.slice(4, 6));
+  if (expiry === null) return null;
   return occSymbol(m[1], expiry, m[3].toUpperCase() === 'C' ? 'call' : 'put', +m[4]);
 }
 
@@ -124,10 +133,35 @@ export function isMonthly(expiry: number) {
     wd = d.getUTCDay();
   return (wd === 5 && day >= 15 && day <= 21) || (wd === 4 && day >= 14 && day <= 20 && isHolidayFriday(expiry + 86400));
 }
-// Good Friday is the only regular market holiday that lands on a monthly-expiration Friday; approximate by month.
+
+/** Gregorian Easter Sunday [month (0-based), day] via the Meeus/Jones/Butcher algorithm. */
+function easterDate(year: number): [number, number] {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return [month - 1, day];
+}
+
+// US exchange holidays that can land on a third Friday: Good Friday and Juneteenth (June 19 since 2022).
 const isHolidayFriday = (t: number) => {
   const d = new Date(t * 1000);
-  return d.getUTCDay() === 5 && (d.getUTCMonth() === 2 || d.getUTCMonth() === 3);
+  if (d.getUTCDay() !== 5) return false;
+  const y = d.getUTCFullYear();
+  if (y >= 2022 && d.getUTCMonth() === 5 && d.getUTCDate() === 19) return true;
+  const [em, ed] = easterDate(y);
+  const goodFriday = Date.UTC(y, em, ed) / 1000 - 2 * 86400;
+  return Math.abs(t - goodFriday) < 43200;
 };
 
 // ------------------------------------------------------------------ Black–Scholes–Merton
@@ -526,9 +560,11 @@ export function analyzeStrategy(legs: Leg[], spot: number, env: ScenarioEnv & { 
   }
   // Slope beyond the grid: compare the last two points (per $ of underlying).
   const n = grid.length;
-  const slope = (pnl[n - 1] - pnl[n - 2]) / (grid[n - 1] - grid[n - 2]);
-  if (slope > 0.5) maxP = Infinity;
-  if (slope < -0.5) maxL = -Infinity;
+  if (n >= 2) {
+    const slope = (pnl[n - 1] - pnl[n - 2]) / (grid[n - 1] - grid[n - 2]);
+    if (slope > 0.5) maxP = Infinity;
+    if (slope < -0.5) maxL = -Infinity;
+  }
   // Breakevens: where the sign of P&L flips, skipping over grid points that sit exactly on zero.
   const breakevens: number[] = [];
   const sign = (p: number) => (Math.abs(p) < 1e-7 ? 0 : p > 0 ? 1 : -1);

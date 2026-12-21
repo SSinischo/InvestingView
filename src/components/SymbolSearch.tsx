@@ -72,6 +72,7 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
   const [query, setQuery] = useState(opts.initial ?? '');
   const [filter, setFilter] = useState('all');
   const [results, setResults] = useState<SearchResult[] | null>(null);
+  const [resultsFor, setResultsFor] = useState('');
   const [loading, setLoading] = useState(false);
   const [sel, setSel] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -91,7 +92,9 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
     const q = query.trim();
     if (!q) {
       setResults(null);
+      setResultsFor('');
       setLoading(false);
+      setSel(0);
       return;
     }
     let alive = true;
@@ -108,9 +111,14 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
           if (!oq && /^[A-Z0-9^=.\-]{1,15}$/.test(upper) && !r.some((x) => x.symbol === upper))
             r.push({ symbol: upper, name: 'Go to symbol', exchange: '', type: '' });
           setResults(r);
+          setResultsFor(q);
           setSel(0);
         })
-        .catch(() => alive && setResults([]))
+        .catch(() => {
+          if (!alive) return;
+          setResults([]);
+          setResultsFor(q);
+        })
         .finally(() => alive && setLoading(false));
     }, 140);
     return () => {
@@ -172,7 +180,14 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
                 setSel((s) => Math.max(s - 1, 0));
                 e.preventDefault();
               } else if (e.key === 'Enter') {
-                const r = shown[sel] ?? (query.trim() ? { symbol: query.trim().toUpperCase(), name: '', exchange: '', type: '' } : null);
+                const qTrim = query.trim();
+                const upper = qTrim.toUpperCase().replace(/\s+/g, '');
+                // Never commit a stale result from an earlier query while the current search is still in flight.
+                const fresh = !qTrim || resultsFor === qTrim;
+                const exactInShown = qTrim ? shown.find((x) => x.symbol === upper) : undefined;
+                const r = fresh
+                  ? (shown[sel] ?? (qTrim ? { symbol: upper, name: '', exchange: '', type: '' } : null))
+                  : (exactInShown ?? (qTrim ? { symbol: upper, name: '', exchange: '', type: '' } : null));
                 // Adding to a watchlist: return adds (never removes) the highlighted result and clears the field for
                 // the next ticker (type, Go, type, Go...).
                 if (r && opts.addMode && !opts.onSelect) {
@@ -190,7 +205,14 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
         </div>
         <div className="no-scrollbar flex gap-1.5 overflow-x-auto px-4 py-2">
           {FILTERS.map((f) => (
-            <button key={f.id} className={`chip ${filter === f.id ? 'active' : ''}`} onClick={() => setFilter(f.id)}>
+            <button
+              key={f.id}
+              className={`chip ${filter === f.id ? 'active' : ''}`}
+              onClick={() => {
+                setFilter(f.id);
+                setSel(0);
+              }}
+            >
               {f.label}
             </button>
           ))}
@@ -230,7 +252,7 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
                   <div>{typeLabel(r.type)}</div>
                   <div>{r.exchange}</div>
                 </div>
-                {opts.addMode && !opts.onSelect && i === sel && query.trim() !== '' && !inList && (
+                {opts.addMode && !opts.onSelect && i === sel && query.trim() !== '' && resultsFor === query.trim() && !inList && (
                   <span className="shrink-0 rounded border border-line px-1.5 py-0.5 text-[10px] font-medium text-muted">Return adds</span>
                 )}
                 {opts.addMode && (

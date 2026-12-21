@@ -142,20 +142,24 @@ export function kama(src: Arr, len: number, fast = 2, slow = 30): Arr {
     const change = Math.abs(src[i] - src[i - len]);
     let vol = 0;
     for (let j = i - len + 1; j <= i; j++) vol += Math.abs(src[j] - src[j - 1]);
+    if (!isFiniteNum(change) || !isFiniteNum(vol)) continue;
     const er = vol ? change / vol : 0;
     const sc = (er * (fastA - slowA) + slowA) ** 2;
     const prev = isFiniteNum(out[i - 1]) ? out[i - 1] : src[i - 1];
+    if (!isFiniteNum(prev)) continue;
     out[i] = prev + sc * (src[i] - prev);
   }
   return out;
 }
 
 export function mcginley(src: Arr, len: number): Arr {
+  len = Math.max(1, Math.round(len));
   const out = nan(src.length);
   const seed = ema(src, len);
   for (let i = 0; i < src.length; i++) {
     const prev = out[i - 1];
     if (!isFiniteNum(prev)) out[i] = seed[i];
+    else if (!isFiniteNum(src[i]) || prev <= 0 || src[i] <= 0) out[i] = prev;
     else out[i] = prev + (src[i] - prev) / (len * Math.pow(src[i] / prev, 4));
   }
   return out;
@@ -324,11 +328,11 @@ export function accDist(h: Arr, l: Arr, c: Arr, v: Arr): Arr {
 export function mfi(src: Arr, v: Arr, len: number): Arr {
   const ch = change(src);
   const pos = sum(
-    src.map((x, i) => (ch[i] > 0 ? x * v[i] : 0)),
+    src.map((x, i) => (isFiniteNum(ch[i]) ? (ch[i] > 0 ? x * v[i] : 0) : NaN)),
     len,
   );
   const neg = sum(
-    src.map((x, i) => (ch[i] < 0 ? x * v[i] : 0)),
+    src.map((x, i) => (isFiniteNum(ch[i]) ? (ch[i] < 0 ? x * v[i] : 0) : NaN)),
     len,
   );
   return pos.map((p, i) => {

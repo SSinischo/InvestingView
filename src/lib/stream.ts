@@ -4,7 +4,7 @@ import type { Quote, Tick } from '../../shared/types';
 import { ApiError, fetchQuotes, TOKEN_KEY } from './api';
 import { BrowserFeeds } from './feeds';
 import { useFeedSettings } from '../store/feeds';
-import { roll, unroll, type Rolled } from './session';
+import { roll, tradingDay, unroll, type Rolled } from './session';
 
 export type LiveQuote = Quote &
   Rolled & {
@@ -78,11 +78,14 @@ export const useQuoteStore = create<QuoteState>((set) => ({
       for (const t of ts) {
         const prev = next[t.s] ? unroll(next[t.s]) : undefined;
         if (!prev) continue;
-        const q: LiveQuote = { ...prev };
+        const q: LiveQuote = { ...prev, stale: undefined };
         const isCryptoLike = prev.type === 'CRYPTOCURRENCY' || prev.type === 'CURRENCY' || prev.type === 'FUTURE';
         // mh: 0 pre, 1 regular, 2 post, 3 extended, 4 overnight. Without a flag, fall back to the market state.
         const extended = t.mh !== undefined ? t.mh !== 1 : prev.marketState !== undefined && prev.marketState !== 'REGULAR';
         if (extended && !isCryptoLike) {
+          if (t.mh === 0) q.marketState = 'PRE';
+          else if (t.mh === 2) q.marketState = 'POST';
+          else if (t.mh === 4) q.marketState = 'POSTPOST';
           const base = prev.price;
           if (t.mh === 0 || (t.mh === undefined && prev.marketState === 'PRE')) {
             const old = prev.preMarketPrice ?? base;
@@ -100,12 +103,25 @@ export const useQuoteStore = create<QuoteState>((set) => ({
             q.postMarketTime = Math.max(prev.postMarketTime ?? 0, t.t);
           }
         } else {
+          if (!isCryptoLike && t.mh === 1) {
+            q.marketState = 'REGULAR';
+            // First regular-session tick of a new trading day: rotate prevClose to yesterday's close and clear stale OHLCV.
+            const gmt = (prev.gmtOffset ?? 0) / 1000;
+            if (prev.time && prev.price > 0 && (prev.timezone || prev.gmtOffset !== undefined) && tradingDay(t.t / 1000, prev.timezone, gmt) > tradingDay(prev.time / 1000, prev.timezone, gmt)) {
+              q.prevClose = prev.price;
+              q.open = t.o ?? t.p;
+              q.high = t.h ?? t.p;
+              q.low = t.l ?? t.p;
+              q.volume = t.v;
+            }
+          }
           q.dir = t.p > prev.price ? 1 : t.p < prev.price ? -1 : prev.dir;
           q.price = t.p;
+          const pc = q.prevClose;
           if (t.c !== undefined) q.change = t.c;
-          else if (prev.prevClose) q.change = t.p - prev.prevClose;
+          else if (pc) q.change = t.p - pc;
           if (t.cp !== undefined) q.changePercent = t.cp;
-          else if (prev.prevClose) q.changePercent = ((t.p - prev.prevClose) / prev.prevClose) * 100;
+          else if (pc) q.changePercent = ((t.p - pc) / pc) * 100;
           if (t.h) q.high = t.h;
           if (t.l) q.low = t.l;
           if (t.o) q.open = t.o;

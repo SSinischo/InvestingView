@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { secondaryMove, sessionState } from '../lib/session';
 import { useNavigate } from 'react-router-dom';
 import { Activity, Bell, Eye, EyeOff, Layers, List, Newspaper, StickyNote, Trash2, Wallet, X } from 'lucide-react';
@@ -10,11 +10,11 @@ import { SymbolLogo } from './SymbolLogo';
 import { Watchlist } from './Watchlist';
 import { useAlerts, CONDITION_LABELS, type PriceAlert } from '../store/alerts';
 import { openAlertDialog } from './AlertDialog';
-import { useDrawings } from '../store/drawings';
+import { useDrawings, type Drawing } from '../store/drawings';
 import { TOOL_MAP } from './chart/drawingTools';
 import { INDICATOR_MAP } from '../indicators/registry';
 import type { ChartState } from '../store/charts';
-import { usePaper, equityOf } from '../store/paper';
+import { contractMultiplier, usePaper, equityOf } from '../store/paper';
 import { openOrderTicket } from './OrderTicket';
 import { Tabs, Empty } from './ui';
 import { TechnicalsSummaryCard } from './TechnicalsWidget';
@@ -31,8 +31,12 @@ export const SIDEBAR_TABS: { id: SidebarTab; icon: typeof List; label: string }[
   { id: 'trading', icon: Wallet, label: 'Paper trading' },
 ];
 
+const EMPTY_DRAWINGS: Drawing[] = [];
+
 export function ChartSidebar({ tab, chart, onSymbol, onChange }: { tab: SidebarTab; chart: ChartState; onSymbol: (s: string) => void; onChange: (p: Partial<ChartState>) => void }) {
   const [split, setSplit] = useState(0.55);
+  const cleanupRef = useState<{ fn: (() => void) | null }>(() => ({ fn: null }))[0];
+  useEffect(() => () => cleanupRef.fn?.(), [cleanupRef]);
   if (tab === 'watchlist')
     return (
       <div className="flex h-full flex-col">
@@ -42,14 +46,19 @@ export function ChartSidebar({ tab, chart, onSymbol, onChange }: { tab: SidebarT
         <div
           className="h-1.5 shrink-0 cursor-row-resize border-y border-line bg-panel2 hover:bg-accent/30"
           onPointerDown={(e) => {
+            cleanupRef.fn?.();
             const parent = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
             const move = (ev: PointerEvent) => setSplit(Math.min(0.85, Math.max(0.15, (ev.clientY - parent.top) / parent.height)));
             const up = () => {
               window.removeEventListener('pointermove', move);
               window.removeEventListener('pointerup', up);
+              window.removeEventListener('pointercancel', up);
+              cleanupRef.fn = null;
             };
+            cleanupRef.fn = up;
             window.addEventListener('pointermove', move);
             window.addEventListener('pointerup', up);
+            window.addEventListener('pointercancel', up);
           }}
         />
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -76,7 +85,8 @@ export function SymbolDetails({ symbol }: { symbol: string }) {
   const spark = perf.data?.[symbol];
   const perfAt = (days: number | 'ytd') => {
     if (!spark?.c.length || !q?.price) return undefined;
-    const target = days === 'ytd' ? Date.UTC(new Date().getUTCFullYear(), 0, 1) / 1000 : Date.now() / 1000 - days * 86400;
+    const latestT = spark.t[spark.t.length - 1] ?? Date.now() / 1000;
+    const target = days === 'ytd' ? Date.UTC(new Date(latestT * 1000).getUTCFullYear(), 0, 1) / 1000 : Date.now() / 1000 - days * 86400;
     let i = spark.t.findIndex((t) => t >= target);
     if (i < 0) return undefined;
     if (days === 'ytd' && i > 0) i -= 1;
@@ -229,10 +239,11 @@ function AlertRow({ a }: { a: PriceAlert }) {
   );
 }
 
-export function AlertsPanel({ symbol, hideHeader }: { symbol?: string; hideHeader?: boolean }) {
+export function AlertsPanel({ symbol, hideHeader, view }: { symbol?: string; hideHeader?: boolean; view?: 'alerts' | 'log' }) {
   const { alerts, log, clearLog } = useAlerts();
   const nav = useNavigate();
-  const [tab, setTab] = useState<'alerts' | 'log'>('alerts');
+  const [internalTab, setInternalTab] = useState<'alerts' | 'log'>('alerts');
+  const tab = view ?? internalTab;
   const sorted = [...alerts].sort((x, y) => Number(y.active) - Number(x.active) || x.symbol.localeCompare(y.symbol));
   return (
     <div className="flex h-full flex-col">
@@ -244,7 +255,7 @@ export function AlertsPanel({ symbol, hideHeader }: { symbol?: string; hideHeade
           </button>
         </div>
       )}
-      <Tabs className="px-1" value={tab} onChange={setTab} tabs={[{ id: 'alerts', label: `Alerts (${alerts.length})` }, { id: 'log', label: `Log (${log.length})` }]} />
+      {!view && <Tabs className="px-1" value={tab} onChange={setInternalTab} tabs={[{ id: 'alerts', label: `Alerts (${alerts.length})` }, { id: 'log', label: `Log (${log.length})` }]} />}
       <div className="min-h-0 flex-1 overflow-y-auto">
         {tab === 'alerts' &&
           (alerts.length ? (
@@ -301,7 +312,7 @@ export function NewsPanel({ symbols }: { symbols: string[] }) {
 }
 
 function ObjectTree({ chart, onChange }: { chart: ChartState; onChange: (p: Partial<ChartState>) => void }) {
-  const drawings = useDrawings((s) => s.bySymbol[chart.symbol] ?? []);
+  const drawings = useDrawings((s) => s.bySymbol[chart.symbol] ?? EMPTY_DRAWINGS);
   const { update, remove } = useDrawings.getState();
   return (
     <div className="h-full overflow-y-auto text-[13px]">
@@ -396,7 +407,7 @@ function TradingPanel({ symbol, onSymbol }: { symbol: string; onSymbol: (s: stri
 
 function PositionRow({ symbol, qty, avg, onClick, onClose }: { symbol: string; qty: number; avg: number; onClick: () => void; onClose: () => void }) {
   const q = useQuote(symbol);
-  const pnl = q?.price ? (q.price - avg) * qty : 0;
+  const pnl = q?.price ? (q.price - avg) * qty * contractMultiplier(symbol) : 0;
   return (
     <div className="flex items-center gap-2 px-3 py-1.5 hover:bg-hover">
       <button className="flex flex-1 items-center gap-2 text-left" onClick={onClick}>

@@ -117,4 +117,22 @@ describe('trading a basket in the paper account', () => {
     expect(usePaper.getState().baskets[0].holdings.BBB).toBeUndefined();
     p.setConfig({ leverage: 2 });
   });
+
+  it('reconciles basket holdings when a position is manually closed and skips missing prices in planSell', () => {
+    const p = usePaper.getState();
+    const id = p.saveBasket({ name: 'Reconcile', items: [{ symbol: 'AAA', weight: 100 }] });
+    const b = () => usePaper.getState().baskets.find((x) => x.id === id)!;
+    p.tradeBasket(id, planBuy(b(), 1000, prices, true).legs);
+    expect(b().holdings.AAA).toEqual({ qty: 10, cost: 1000 });
+    // planSell skips symbols whose quote is missing
+    expect(planSell(b(), 1, { AAA: undefined }, { AAA: 10 }, true)).toEqual([]);
+    // Manually close AAA at $120: basket holding must be cleared (no zombie resurrection if re-bought later)
+    useQuoteStore.setState((s) => ({ quotes: { ...s.quotes, AAA: { ...s.quotes.AAA, price: 120 } } }));
+    usePaper.getState().closePosition('AAA');
+    expect(b().holdings.AAA).toBeUndefined();
+    expect(b().realized).toBeCloseTo(200, 6);
+    // Buying AAA outside the basket later should not resurrect the old basket holding
+    usePaper.getState().placeOrder({ symbol: 'AAA', side: 'buy', type: 'market', qty: 10 });
+    expect(b().holdings.AAA).toBeUndefined();
+  });
 });

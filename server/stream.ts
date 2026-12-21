@@ -125,7 +125,13 @@ class FinnhubStreamProvider implements StreamProvider {
       try {
         const msg = JSON.parse(data.toString());
         if (msg.type !== 'trade') return;
-        for (const d of msg.data ?? []) this.onTick({ s: d.s, p: d.p, t: d.t, ls: d.v });
+        for (const d of msg.data ?? []) {
+          const p = Number(d.p);
+          if (!d.s || !Number.isFinite(p) || p <= 0) continue;
+          const t = Number(d.t);
+          const ls = Number(d.v);
+          this.onTick({ s: String(d.s), p, t: Number.isFinite(t) && t > 0 ? t : Date.now(), ls: Number.isFinite(ls) && ls > 0 ? ls : undefined });
+        }
       } catch {
         /* ignore */
       }
@@ -160,8 +166,8 @@ class AlpacaStreamProvider implements StreamProvider {
     private feed: string,
   ) {}
   accepts(symbol: string) {
-    // Plain US equities & class shares (e.g. AAPL, BRK.B) — exclude foreign suffixes like AAPL.TO or SAP.DE.
-    return /^[A-Z]{1,5}(\.[A-Z])?$/.test(symbol);
+    // Plain US equities only — dot-suffix tickers like VOD.L, SAP.F, NESN.S are foreign exchanges.
+    return /^[A-Z]{1,5}$/.test(symbol);
   }
   start(onTick: (t: Tick) => void) {
     this.onTick = onTick;
@@ -183,7 +189,13 @@ class AlpacaStreamProvider implements StreamProvider {
             this.ready = true;
             this.subscribed.clear();
             this.sync();
-          } else if (m.T === 't') this.onTick({ s: m.S, p: m.p, t: Date.parse(m.t), ls: m.s });
+          } else if (m.T === 't') {
+            const p = Number(m.p);
+            if (!m.S || !Number.isFinite(p) || p <= 0) continue;
+            const parsed = typeof m.t === 'string' ? Date.parse(m.t) : Number(m.t);
+            const ls = Number(m.s);
+            this.onTick({ s: String(m.S), p, t: Number.isFinite(parsed) && parsed > 0 ? parsed : Date.now(), ls: Number.isFinite(ls) && ls > 0 ? ls : undefined });
+          }
         }
       } catch {
         /* ignore */
@@ -224,7 +236,6 @@ class CoinbaseStreamProvider implements StreamProvider {
 
   constructor(onProductsReady?: () => void) {
     this.onProductsReady = onProductsReady;
-    this.loadProducts();
   }
 
   private async loadProducts() {
@@ -254,6 +265,7 @@ class CoinbaseStreamProvider implements StreamProvider {
 
   start(onTick: (t: Tick) => void) {
     this.onTick = onTick;
+    void this.loadProducts();
   }
 
   setSymbols(symbols: string[]) {
@@ -391,7 +403,7 @@ export class StreamHub {
             return;
           }
           const syms: string[] = Array.isArray(msg.symbols)
-            ? msg.symbols.map((s: unknown) => String(s).toUpperCase()).slice(0, 2000)
+            ? msg.symbols.map((s: unknown) => String(s).toUpperCase()).slice(0, MAX_SYMBOLS_PER_CLIENT)
             : [];
           if (msg.op === 'sub') this.subscribe(ws, state, syms);
           else if (msg.op === 'unsub') this.unsubscribe(state, syms);
@@ -470,17 +482,30 @@ export class StreamHub {
       const sameReg = prev.marketState === 'REGULAR' || q.marketState === 'REGULAR';
       out = {
         ...q,
-        ...(sameReg ? { price: prev.price, change: prev.change, changePercent: prev.changePercent } : {}),
-        time: prev.time,
+        ...(sameReg ? { price: prev.price, change: prev.change, changePercent: prev.changePercent, time: prev.time } : {}),
         bid: prev.bid ?? q.bid,
         ask: prev.ask ?? q.ask,
-        preMarketPrice: q.preMarketPrice ?? prev.preMarketPrice,
-        preMarketChange: q.preMarketChange ?? prev.preMarketChange,
-        preMarketChangePercent: q.preMarketChangePercent ?? prev.preMarketChangePercent,
-        postMarketPrice: q.postMarketPrice ?? prev.postMarketPrice,
-        postMarketChange: q.postMarketChange ?? prev.postMarketChange,
-        postMarketChangePercent: q.postMarketChangePercent ?? prev.postMarketChangePercent,
       };
+    }
+    if (prev) {
+      if ((prev.preMarketTime ?? 0) > (out.preMarketTime ?? 0) && prev.preMarketPrice !== undefined) {
+        out = {
+          ...out,
+          preMarketPrice: prev.preMarketPrice,
+          preMarketChange: prev.preMarketChange,
+          preMarketChangePercent: prev.preMarketChangePercent,
+          preMarketTime: prev.preMarketTime,
+        };
+      }
+      if ((prev.postMarketTime ?? 0) > (out.postMarketTime ?? 0) && prev.postMarketPrice !== undefined) {
+        out = {
+          ...out,
+          postMarketPrice: prev.postMarketPrice,
+          postMarketChange: prev.postMarketChange,
+          postMarketChangePercent: prev.postMarketChangePercent,
+          postMarketTime: prev.postMarketTime,
+        };
+      }
     }
     this.quotes.set(q.symbol, out);
     this.quoteAt.set(q.symbol, Date.now());
@@ -490,27 +515,35 @@ export class StreamHub {
   private onTick(tick: Tick) {
     const q = this.quotes.get(tick.s);
     if (q) {
-      // Fill in change for providers that only send last price.
-      if (tick.c === undefined && q.prevClose) {
-        tick.c = tick.p - q.prevClose;
-        tick.cp = (tick.c / q.prevClose) * 100;
-      }
       const isCryptoLike = ['CRYPTOCURRENCY', 'CURRENCY', 'FUTURE'].includes(q.type);
       const regular = tick.mh !== undefined ? tick.mh === 1 : q.marketState === 'REGULAR' || !['EQUITY', 'ETF'].includes(q.type);
       if (regular || isCryptoLike) {
+        if (!isCryptoLike && tick.mh === 1) q.marketState = 'REGULAR';
+        // Fill in change for regular-session providers that only send last price.
+        if (tick.c === undefined && q.prevClose) {
+          tick.c = tick.p - q.prevClose;
+          tick.cp = (tick.c / q.prevClose) * 100;
+        }
         q.price = tick.p;
         if (tick.c !== undefined) q.change = tick.c;
         if (tick.cp !== undefined) q.changePercent = tick.cp;
+        if (tick.v) q.volume = tick.v;
+        q.time = Math.max(q.time ?? 0, tick.t);
       } else {
+        if (tick.mh === 0) q.marketState = 'PRE';
+        else if (tick.mh === 2) q.marketState = 'POST';
+        else if (tick.mh === 4) q.marketState = 'POSTPOST';
         const base = q.price;
         if (tick.mh === 0 || (tick.mh === undefined && q.marketState === 'PRE')) {
           q.preMarketPrice = tick.p;
+          q.preMarketTime = Math.max(q.preMarketTime ?? 0, tick.t);
           if (base) {
             q.preMarketChange = tick.p - base;
             q.preMarketChangePercent = ((tick.p - base) / base) * 100;
           }
         } else {
           q.postMarketPrice = tick.p;
+          q.postMarketTime = Math.max(q.postMarketTime ?? 0, tick.t);
           if (base) {
             q.postMarketChange = tick.p - base;
             q.postMarketChangePercent = ((tick.p - base) / base) * 100;
@@ -519,8 +552,6 @@ export class StreamHub {
       }
       if (tick.b) q.bid = tick.b;
       if (tick.a) q.ask = tick.a;
-      if (tick.v) q.volume = tick.v;
-      q.time = Math.max(q.time ?? 0, tick.t);
       this.quoteAt.set(tick.s, Date.now());
     }
     for (const state of this.clients.values()) {

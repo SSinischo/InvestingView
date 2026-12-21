@@ -133,6 +133,9 @@ export const usePaper = create<PaperState>()(
         if (!Number.isFinite(o.qty) || o.qty <= 0) {
           order.status = 'rejected';
           order.reason = 'Invalid quantity';
+        } else if (isOptionSymbol(o.symbol) && !Number.isInteger(o.qty)) {
+          order.status = 'rejected';
+          order.reason = 'Option quantity must be a whole number';
         } else if ((o.type === 'limit' || o.type === 'stop_limit') && (!Number.isFinite(o.limitPrice) || (o.limitPrice ?? 0) <= 0)) {
           order.status = 'rejected';
           order.reason = 'Invalid limit price';
@@ -172,10 +175,18 @@ export const usePaper = create<PaperState>()(
         set((s) => ({ orders: s.orders.map((o) => (o.id === id && o.status === 'open' ? { ...o, status: 'cancelled' } : o)), updatedAt: Date.now() })),
       modifyOrder: (id, patch) =>
         set((s) => {
-          if (patch.qty !== undefined && (!Number.isFinite(patch.qty) || patch.qty <= 0)) return s;
+          const cur = s.orders.find((o) => o.id === id && o.status === 'open');
+          if (!cur) return s;
+          if (patch.qty !== undefined && (!Number.isFinite(patch.qty) || patch.qty <= 0 || (isOptionSymbol(cur.symbol) && !Number.isInteger(patch.qty)))) return s;
           if (patch.limitPrice !== undefined && (!Number.isFinite(patch.limitPrice) || patch.limitPrice <= 0)) return s;
           if (patch.stopPrice !== undefined && (!Number.isFinite(patch.stopPrice) || patch.stopPrice <= 0)) return s;
-          return { orders: s.orders.map((o) => (o.id === id && o.status === 'open' ? { ...o, ...patch } : o)), updatedAt: Date.now() };
+          const next = { ...cur, ...patch };
+          const ref = next.limitPrice ?? next.stopPrice ?? livePrice(next.symbol, next.side) ?? 0;
+          const pos = s.positions[next.symbol];
+          const signed = next.side === 'buy' ? next.qty : -next.qty;
+          const addedQty = Math.max(0, Math.abs((pos?.qty ?? 0) + signed) - Math.abs(pos?.qty ?? 0));
+          if (addedQty > 0 && addedQty * contractMultiplier(next.symbol) * ref > buyingPower(s) + 1e-6) return s;
+          return { orders: s.orders.map((o) => (o.id === id ? next : o)), updatedAt: Date.now() };
         }),
       closePosition: (symbol) => {
         const p = get().positions[symbol];
@@ -238,6 +249,19 @@ export const usePaper = create<PaperState>()(
         const o = s.orders.find((x) => x.id === orderId);
         if (!o || o.status !== 'open') return;
         const signed = o.side === 'buy' ? o.qty : -o.qty;
+        // Re-check buying power at fill time for working orders that add exposure (cash/equity may have changed).
+        if (o.type !== 'market' && o.reason !== 'Expired') {
+          const prevAbs = Math.abs(s.positions[o.symbol]?.qty ?? 0);
+          const nextAbs = Math.abs((s.positions[o.symbol]?.qty ?? 0) + signed);
+          const addedQty = Math.max(0, nextAbs - prevAbs);
+          if (addedQty > 0 && addedQty * contractMultiplier(o.symbol) * price > buyingPower(s) + 1e-6) {
+            set({
+              orders: s.orders.map((x) => (x.id === o.id ? { ...x, status: 'rejected' as const, reason: 'Insufficient buying power' } : x)),
+              updatedAt: Date.now(),
+            });
+            return;
+          }
+        }
         const positions = { ...s.positions };
         const pos = positions[o.symbol] ?? { symbol: o.symbol, qty: 0, avgPrice: 0, realized: 0, openedAt: Date.now() };
         let realized = 0;
@@ -266,20 +290,40 @@ export const usePaper = create<PaperState>()(
           if (!reduces) return { ...x, status: 'cancelled' as const, reason: 'Position closed' };
           return x.qty > Math.abs(posAfter) ? { ...x, qty: Math.abs(posAfter) } : x;
         });
-        // Bracket: create OCO take-profit / stop-loss exits sized to the resulting position (never naked).
+        // Bracket: create OCO take-profit / stop-loss exits only when the fill opened/extended a position in its direction.
         const exits: Order[] = [];
         const group = uid();
         const exitQty = Math.min(o.qty, Math.abs(posAfter));
         const exitSide: Side = posAfter > 0 ? 'sell' : 'buy';
-        if (exitQty > 1e-9) {
+        if (exitQty > 1e-9 && Math.sign(posAfter) === Math.sign(signed)) {
           if (o.takeProfit && o.takeProfit > 0)
             exits.push({ id: uid(), symbol: o.symbol, side: exitSide, type: 'limit', qty: exitQty, limitPrice: o.takeProfit, oco: group, status: 'open', createdAt: Date.now() });
           if (o.stopLoss && o.stopLoss > 0)
             exits.push({ id: uid(), symbol: o.symbol, side: exitSide, type: 'stop', qty: exitQty, stopPrice: o.stopLoss, oco: group, status: 'open', createdAt: Date.now() });
         }
+        // Reconcile basket holdings when a symbol's long position is manually closed or reduced outside tradeBasket().
+        let baskets = s.baskets;
+        if (!o.basket && baskets.some((b) => (b.holdings[o.symbol]?.qty ?? 0) > 0)) {
+          const longAfter = Math.max(0, posAfter);
+          const totalHeld = baskets.reduce((a, b) => a + (b.holdings[o.symbol]?.qty ?? 0), 0);
+          if (totalHeld > longAfter + 1e-9) {
+            const excess = totalHeld - longAfter;
+            baskets = baskets.map((b) => {
+              const h = b.holdings[o.symbol];
+              if (!h || !(h.qty > 0)) return b;
+              const trim = longAfter === 0 ? h.qty : Math.min(h.qty, (h.qty / totalHeld) * excess);
+              const { holding, realized: br } = applyFill(h, 'sell', trim, price);
+              const holdings = { ...b.holdings };
+              if (holding) holdings[o.symbol] = holding;
+              else delete holdings[o.symbol];
+              return { ...b, holdings, realized: b.realized + br };
+            });
+          }
+        }
         set({
           positions,
           orders: [...exits, ...orders].slice(0, 5000),
+          baskets,
           cash: s.cash - signed * price * contractMultiplier(o.symbol) - s.commission,
           realized: s.realized + realized - s.commission,
           updatedAt: Date.now(),

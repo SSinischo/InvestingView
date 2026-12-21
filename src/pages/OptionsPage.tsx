@@ -32,7 +32,15 @@ const TABS: { id: Tab; label: string }[] = [
 
 export default function OptionsPage() {
   const params = useParams();
-  if (!params.symbol) return <Navigate to={`/options/${encodeURIComponent(localStorage.getItem(LAST_KEY) ?? 'SPY')}`} replace />;
+  if (!params.symbol) {
+    let saved = '';
+    try {
+      saved = (localStorage.getItem(LAST_KEY) ?? '').trim();
+    } catch {
+      /* ignore */
+    }
+    return <Navigate to={`/options/${encodeURIComponent(saved || 'SPY')}`} replace />;
+  }
   const sym = decodeURIComponent(params.symbol).toUpperCase();
   return <OptionsFor key={sym} symbol={sym} />;
 }
@@ -60,7 +68,11 @@ function OptionsFor({ symbol }: { symbol: string }) {
   const times = useMemo(() => hist.data?.t ?? [], [hist.data]);
 
   useEffect(() => {
-    localStorage.setItem(LAST_KEY, symbol);
+    try {
+      localStorage.setItem(LAST_KEY, symbol);
+    } catch {
+      /* ignore */
+    }
     document.title = `${displaySymbol(symbol)} options | StonksView`;
     return () => {
       document.title = 'StonksView';

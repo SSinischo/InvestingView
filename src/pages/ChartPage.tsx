@@ -43,6 +43,8 @@ export default function ChartPage() {
   const [wlSheet, setWlSheet] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => resizeCleanupRef.current?.(), []);
   const layoutMenu = useMenu();
   const savedMenu = useMenu();
   const activeIndex = Math.min(store.activeIndex, layout.charts.length - 1);
@@ -77,7 +79,7 @@ export default function ChartPage() {
   useEffect(() => {
     const fn = async (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.closest('input,textarea,select') || document.querySelector('.fixed.inset-0.z-50')) return;
+      if (t.closest('input,textarea,select') || document.querySelector('.fixed.inset-0.z-50, .fixed.inset-0.z-\\[60\\]')) return;
       const cur = getActive();
       if (e.key === 'Escape') {
         setTool(null);
@@ -163,7 +165,7 @@ export default function ChartPage() {
   const sidebarTab = (settings.sidebarTab as SidebarTab) ?? 'watchlist';
 
   return (
-    <div ref={rootRef} className={`flex h-full flex-col bg-panel ${mobile ? 'pt-safe' : ''} ${fs && !document.fullscreenElement ? 'fixed inset-0 z-40' : ''}`}>
+    <div ref={rootRef} className={`flex h-full flex-col bg-panel ${mobile ? 'pt-safe' : ''} ${fs && !document.fullscreenElement ? 'fixed inset-0 z-40 px-safe pb-safe' : ''}`}>
       <ChartToolbar
         chart={active}
         onChange={(p) => update(activeIndex, p)}
@@ -224,15 +226,20 @@ export default function ChartPage() {
             <div
               className="w-1 shrink-0 cursor-col-resize bg-line hover:bg-accent/50"
               onPointerDown={(e) => {
+                resizeCleanupRef.current?.();
                 const startX = e.clientX,
                   startW = useSettings.getState().sidebarWidth;
                 const move = (ev: PointerEvent) => useSettings.getState().set({ sidebarWidth: Math.min(700, Math.max(240, startW - (ev.clientX - startX))) });
                 const up = () => {
                   window.removeEventListener('pointermove', move);
                   window.removeEventListener('pointerup', up);
+                  window.removeEventListener('pointercancel', up);
+                  resizeCleanupRef.current = null;
                 };
+                resizeCleanupRef.current = up;
                 window.addEventListener('pointermove', move);
                 window.addEventListener('pointerup', up);
+                window.addEventListener('pointercancel', up);
               }}
             />
             <aside className="min-h-0 shrink-0 overflow-hidden" style={{ width: settings.sidebarWidth }}>

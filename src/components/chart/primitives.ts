@@ -152,7 +152,8 @@ export class SessionShade extends BasePrimitive {
     const ts = chart.timeScale();
     const vr = ts.getVisibleLogicalRange();
     if (!vr) return;
-    const spacing = ts.options().barSpacing;
+    const span = vr.to - vr.from;
+    const spacing = span > 0 && ts.width() > 0 ? ts.width() / span : ts.options().barSpacing;
     const from = Math.max(0, Math.floor(vr.from) - 1),
       to = Math.min(this.times.length - 1, Math.ceil(vr.to) + 1);
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
@@ -189,7 +190,8 @@ export class BarShade extends BasePrimitive {
     const ts = chart.timeScale();
     const vr = ts.getVisibleLogicalRange();
     if (!vr) return;
-    const spacing = ts.options().barSpacing;
+    const span = vr.to - vr.from;
+    const spacing = span > 0 && ts.width() > 0 ? ts.width() / span : ts.options().barSpacing;
     const from = Math.max(0, Math.floor(vr.from) - 1),
       to = Math.min(this.colors.length - 1, Math.ceil(vr.to) + 1);
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {

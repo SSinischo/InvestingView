@@ -33,32 +33,44 @@ function useEscapeLayer(active: boolean, onClose: () => void) {
 }
 
 /** Drag-down-to-dismiss touch handlers for mobile bottom-sheet handle bars. */
-function useSheetDragDismiss(onClose: () => void) {
+function useSheetDragDismiss(onClose: () => void, open = true) {
   const startY = useRef<number | null>(null);
   const content = useRef<number | null>(null);
+  const dyRef = useRef(0);
   const [dy, setDy] = useState(0);
+  const updateDy = (v: number) => {
+    dyRef.current = v;
+    setDy(v);
+  };
+  useEffect(() => {
+    if (!open) {
+      startY.current = null;
+      content.current = null;
+      updateDy(0);
+    }
+  }, [open]);
   return {
     dy,
     handleProps: {
       onTouchStart: (e: React.TouchEvent) => {
         if (e.touches.length !== 1) return;
         startY.current = e.touches[0].clientY;
-        setDy(0);
+        updateDy(0);
       },
       onTouchMove: (e: React.TouchEvent) => {
         if (startY.current === null) return;
         const delta = Math.max(0, e.touches[0].clientY - startY.current);
-        setDy(delta);
+        updateDy(delta);
       },
       onTouchEnd: () => {
         if (startY.current === null) return;
         startY.current = null;
-        if (dy > 72) onClose();
-        setDy(0);
+        if (dyRef.current > 72) onClose();
+        updateDy(0);
       },
       onTouchCancel: () => {
         startY.current = null;
-        setDy(0);
+        updateDy(0);
       },
     },
     // Pulling down on the content while it's already at the top drags the sheet too, like an iOS sheet.
@@ -71,22 +83,22 @@ function useSheetDragDismiss(onClose: () => void) {
         // An inner list that has scrolled since the touch began keeps the gesture for itself.
         if (!canPullFrom(e.target as Element, e.currentTarget)) {
           content.current = null;
-          setDy(0);
+          updateDy(0);
           return;
         }
         // A little slack so a scroll that starts with a twitch downwards doesn't move the sheet.
         const delta = e.touches[0].clientY - content.current - 10;
-        setDy(Math.max(0, delta));
+        updateDy(Math.max(0, delta));
       },
       onTouchEnd: () => {
         if (content.current === null) return;
         content.current = null;
-        if (dy > 110) onClose();
-        setDy(0);
+        if (dyRef.current > 110) onClose();
+        updateDy(0);
       },
       onTouchCancel: () => {
         content.current = null;
-        setDy(0);
+        updateDy(0);
       },
     },
   };
@@ -129,7 +141,8 @@ export function Modal({
 }) {
   const mobile = useIsMobile();
   const kb = useKeyboardInset(open && mobile && sheet);
-  const drag = useSheetDragDismiss(onClose);
+  const drag = useSheetDragDismiss(onClose, open);
+  const backdropDown = useRef(false);
   useEscapeLayer(open, onClose);
   if (!open) return null;
   const asSheet = mobile && sheet;
@@ -139,7 +152,13 @@ export function Modal({
       // With the keyboard up, cover exactly the visible area (the visual viewport) so the sheet's top can't be
       // pushed above the screen edge however iOS has panned the page.
       style={asSheet && kb.inset ? kbOverlay(kb) : undefined}
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+      onMouseDown={(e) => {
+        backdropDown.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && backdropDown.current) onClose();
+        backdropDown.current = false;
+      }}
     >
       <div
         className={`flex flex-col overflow-hidden bg-panel text-fg shadow-2xl ${
@@ -234,7 +253,7 @@ export function Popover({
   const mobile = useIsMobile();
   const asSheet = mobile && sheet;
   const kb = useKeyboardInset(open && asSheet);
-  const drag = useSheetDragDismiss(onClose);
+  const drag = useSheetDragDismiss(onClose, open);
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   useEscapeLayer(open, onClose);

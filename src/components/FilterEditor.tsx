@@ -24,16 +24,41 @@ export function FilterEditor({ def, anchor, value, onChange, onClose }: { def: F
           <div className="max-h-72 space-y-1 overflow-auto">
             {def.options!.map((o) => (
               <label key={o.value} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-hover">
-                <input type="checkbox" checked={multi.includes(o.value)} onChange={(e) => onChange(e.target.checked ? [...multi, o.value] : multi.filter((x) => x !== o.value))} />
+                <input
+                  type="checkbox"
+                  checked={multi.includes(o.value)}
+                  onChange={(e) => {
+                    const next = e.target.checked ? [...multi, o.value] : multi.filter((x) => x !== o.value);
+                    onChange(next.length ? next : null);
+                  }}
+                />
                 {o.label}
               </label>
             ))}
           </div>
         ) : (
-          <>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const parse = (s: string) => {
+                const cleaned = s.trim().replace(/[$,%\s,+]/g, (m) => (m === ',' || m === '$' || m === '%' || m === '+' ? '' : m));
+                const m = /^(-?(?:\d+\.?\d*|\.\d+))\s*([kmbt])?$/i.exec(cleaned.trim());
+                if (!m) return undefined;
+                const mult = { k: 1e3, m: 1e6, b: 1e9, t: 1e12 }[(m[2] ?? '').toLowerCase()] ?? 1;
+                const n = Number(m[1]) * mult;
+                return Number.isFinite(n) ? n : undefined;
+              };
+              let lo = parse(min);
+              let hi = parse(max);
+              if (lo !== undefined && hi !== undefined && lo > hi) [lo, hi] = [hi, lo];
+              onChange(lo === undefined && hi === undefined ? null : { min: lo, max: hi });
+              onClose();
+            }}
+          >
             <div className="flex flex-wrap gap-1">
               {def.presets?.map((p) => (
                 <button
+                  type="button"
                   key={p.label}
                   className={`chip ${range.min === p.min && range.max === p.max ? 'active' : ''}`}
                   onClick={() => {
@@ -51,25 +76,10 @@ export function FilterEditor({ def, anchor, value, onChange, onClose }: { def: F
               <input className="input w-full" placeholder="Min (e.g. -5, 300M)" inputMode="text" value={min} onChange={(e) => setMin(e.target.value)} />
               <input className="input w-full" placeholder="Max (e.g. 2B)" inputMode="text" value={max} onChange={(e) => setMax(e.target.value)} />
             </div>
-            <button
-              className="btn-primary mt-2 w-full"
-              onClick={() => {
-                const parse = (s: string) => {
-                  const m = /^([-\d.]+)\s*([kmbt])?$/i.exec(s.trim());
-                  if (!m) return undefined;
-                  const mult = { k: 1e3, m: 1e6, b: 1e9, t: 1e12 }[(m[2] ?? '').toLowerCase()] ?? 1;
-                  const n = Number(m[1]) * mult;
-                  return Number.isFinite(n) ? n : undefined;
-                };
-                const lo = parse(min);
-                const hi = parse(max);
-                onChange(lo === undefined && hi === undefined ? null : { min: lo, max: hi });
-                onClose();
-              }}
-            >
+            <button type="submit" className="btn-primary mt-2 w-full">
               Apply
             </button>
-          </>
+          </form>
         )}
       </div>
     </Popover>

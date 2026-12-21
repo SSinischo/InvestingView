@@ -37,7 +37,7 @@ interface AlertState {
   update: (id: string, patch: Partial<PriceAlert>) => void;
   remove: (id: string) => void;
   clearLog: () => void;
-  record: (alert: PriceAlert, price: number, message: string) => void;
+  record: (alert: PriceAlert, price: number, message: string, time?: number) => void;
 }
 
 export const useAlerts = create<AlertState>()(
@@ -54,12 +54,14 @@ export const useAlerts = create<AlertState>()(
       update: (id, patch) => set((s) => ({ alerts: s.alerts.map((a) => (a.id === id ? { ...a, ...patch } : a)), updatedAt: Date.now() })),
       remove: (id) => set((s) => ({ alerts: s.alerts.filter((a) => a.id !== id), updatedAt: Date.now() })),
       clearLog: () => set({ log: [], updatedAt: Date.now() }),
-      record: (alert, price, message) =>
+      record: (alert, price, message, time = Date.now()) =>
         set((s) => ({
           updatedAt: Date.now(),
-          log: [{ id: uid(), alertId: alert.id, symbol: alert.symbol, message, price, time: Date.now() }, ...s.log].slice(0, 1000),
+          log: [{ id: uid(), alertId: alert.id, symbol: alert.symbol, message, price, time }, ...s.log].slice(0, 1000),
           alerts: s.alerts.map((a) =>
-            a.id === alert.id ? { ...a, triggeredAt: Date.now(), triggerCount: a.triggerCount + 1, active: a.trigger === 'every' } : a,
+            a.id === alert.id
+              ? { ...a, triggeredAt: Math.max(a.triggeredAt ?? 0, time), triggerCount: a.triggerCount + 1, active: a.trigger === 'every' ? a.active : false }
+              : a,
           ),
         })),
     }),

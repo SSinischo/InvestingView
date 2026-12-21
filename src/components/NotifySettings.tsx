@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import type { ListScope, MoveRule } from '../../shared/notify';
 import { uid } from '../lib/format';
@@ -147,16 +148,18 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 /** "All watchlists" or a chosen few. */
 function ListPicker({ value, onChange }: { value: ListScope; onChange: (v: ListScope) => void }) {
   const lists = useWatchlists((s) => s.lists);
-  if (lists.length < 2 && value === 'all') return null;
-  const chosen = value === 'all' ? [] : value;
+  const validIds = new Set(lists.map((l) => l.id));
+  const chosen = value === 'all' ? [] : value.filter((id) => validIds.has(id));
+  const effectiveAll = value === 'all' || chosen.length === 0;
+  if (lists.length < 2 && effectiveAll) return null;
   const chip = (on: boolean) => `rounded-full border px-2.5 py-0.5 text-xs ${on ? 'border-accent bg-accent/15 text-accent' : 'border-line text-muted'}`;
   return (
     <div className="flex flex-wrap items-center gap-1.5 py-1">
-      <button type="button" className={chip(value === 'all')} onClick={() => onChange('all')}>
+      <button type="button" className={chip(effectiveAll)} onClick={() => onChange('all')}>
         All watchlists
       </button>
       {lists.map((l) => {
-        const on = chosen.includes(l.id);
+        const on = !effectiveAll && chosen.includes(l.id);
         return (
           <button
             key={l.id}
@@ -191,6 +194,10 @@ function ScopedToggle<T extends { enabled: boolean; lists: ListScope }>({ label,
 }
 
 function MoveRuleRow({ rule: r, onChange, onRemove }: { rule: MoveRule; onChange: (patch: Partial<MoveRule>) => void; onRemove: () => void }) {
+  const [thr, setThr] = useState(String(r.threshold));
+  const [cap, setCap] = useState(String(r.minCapB ?? 10));
+  useEffect(() => setThr(String(r.threshold)), [r.threshold]);
+  useEffect(() => setCap(String(r.minCapB ?? 10)), [r.minCapB]);
   const who =
     r.scope === 'symbol' ? (
       <button className="font-semibold text-accent" onClick={() => openSymbolSearch({ onSelect: (symbol) => onChange({ symbol }) })}>
@@ -201,9 +208,19 @@ function MoveRuleRow({ rule: r, onChange, onRemove }: { rule: MoveRule; onChange
     ) : (
       <span className="font-medium">Watchlist stocks</span>
     );
+  const commitThr = () => {
+    const n = Number(thr);
+    if (thr.trim() && Number.isFinite(n)) onChange({ threshold: Math.min(100, Math.max(0.5, n)) });
+    else setThr(String(r.threshold));
+  };
+  const commitCap = () => {
+    const n = Number(cap);
+    if (cap.trim() && Number.isFinite(n) && n >= 0) onChange({ minCapB: n });
+    else setCap(String(r.minCapB ?? 10));
+  };
   return (
     <div className={`mb-2 rounded-md border border-line p-2 ${r.enabled ? '' : 'opacity-60'}`}>
-      <div className="flex items-center gap-2 text-sm">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm">
         <input type="checkbox" checked={r.enabled} onChange={(e) => onChange({ enabled: e.target.checked })} aria-label="On" />
         {who}
         <span className="text-muted">moving</span>
@@ -212,23 +229,28 @@ function MoveRuleRow({ rule: r, onChange, onRemove }: { rule: MoveRule; onChange
           <option value="up">up</option>
           <option value="down">down</option>
         </select>
-        <input
-          type="number"
-          inputMode="decimal"
-          className="input h-8 w-16"
-          min={0.5}
-          max={100}
-          step={0.5}
-          value={r.threshold}
-          onChange={(e) => e.target.value && onChange({ threshold: Number(e.target.value) })}
-          aria-label="Percent"
-        />
-        <span className="text-muted">%</span>
-        <button className="icon-btn ml-auto" title="Remove" onClick={onRemove}>
+        <div className="flex items-center gap-1">
+          <input
+            type="text"
+            inputMode="decimal"
+            className="input h-8 w-14"
+            value={thr}
+            onChange={(e) => {
+              const v = e.target.value;
+              setThr(v);
+              const n = Number(v);
+              if (v.trim() && Number.isFinite(n) && n >= 0.5 && n <= 100 && !v.endsWith('.')) onChange({ threshold: n });
+            }}
+            onBlur={commitThr}
+            aria-label="Percent"
+          />
+          <span className="text-muted">%</span>
+        </div>
+        <button className="icon-btn ml-auto" title="Remove" aria-label="Remove rule" onClick={onRemove}>
           <Trash2 size={15} />
         </button>
       </div>
-      <div className="mt-1 flex flex-wrap items-center gap-2 pl-6 text-sm">
+      <div className="mt-1.5 flex flex-wrap items-center gap-2 pl-6 text-sm">
         <select className="input h-8" value={r.step} onChange={(e) => onChange({ step: Number(e.target.value) })}>
           <option value={0}>Once a day</option>
           {[1, 2, 2.5, 5, 10].map((s) => (
@@ -240,7 +262,19 @@ function MoveRuleRow({ rule: r, onChange, onRemove }: { rule: MoveRule; onChange
         {r.scope === 'market' && (
           <label className="flex items-center gap-1">
             <span className="text-muted">worth at least $</span>
-            <input type="number" inputMode="numeric" className="input h-8 w-20" min={0} step={1} value={r.minCapB ?? 10} onChange={(e) => onChange({ minCapB: Number(e.target.value) || 0 })} />
+            <input
+              type="text"
+              inputMode="decimal"
+              className="input h-8 w-20"
+              value={cap}
+              onChange={(e) => {
+                const v = e.target.value;
+                setCap(v);
+                const n = Number(v);
+                if (v.trim() && Number.isFinite(n) && n >= 0 && !v.endsWith('.')) onChange({ minCapB: n });
+              }}
+              onBlur={commitCap}
+            />
             <span className="text-muted">B</span>
           </label>
         )}

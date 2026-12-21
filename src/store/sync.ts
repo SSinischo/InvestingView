@@ -12,7 +12,7 @@ import { useScreens } from './screens';
 import { useNotes } from './notes';
 import { useOptions } from './options';
 import { applyServerAlerts, setPushOnHere, useInbox, useNotifyPrefs } from './notify';
-import type { NotifyLogEntry } from '../../shared/notify';
+import { normalizeNotifyPrefs, type NotifyLogEntry } from '../../shared/notify';
 import { toast } from '../components/ui';
 import type { PushSubscriptionRecord } from '../../shared/types';
 import { currentPushSubscription, toRecord, unsubscribePush } from '../lib/push';
@@ -38,6 +38,7 @@ const strip = (state: object, key: Key) => {
     delete plain.past;
     delete plain.future;
   }
+  if (key === 'settings') plain._v = 3;
   return plain;
 };
 
@@ -225,13 +226,22 @@ export const useAuth = create<AuthState>((set) => ({
     const user = await backend.signIn(id.trim(), password, register);
     set({ user });
     await pullAndMerge();
+    void refreshPushSubscription();
+    void loadNotifications();
   },
   logout: async () => {
+    // Push any pending local edits before signing out so recent changes aren't lost.
+    const pending = new Set<Key>(dirty);
+    for (const k of Object.keys(timers) as Key[]) pending.add(k);
     clearAllTimers();
+    if (pending.size && useAuth.getState().user) {
+      await Promise.allSettled([...pending].map((k) => push(k)));
+    }
     dirty.clear();
     // This device stops getting the account's notifications once it's signed out.
     await disablePush().catch(() => {});
     await backend.signOut().catch(() => {});
+    useInbox.setState({ items: [], loaded: false });
     set({ user: null });
   },
   refresh: async () => {
@@ -273,13 +283,14 @@ export async function sendTestPush() {
 }
 
 /** Loads the notification list and applies price alerts the server fired while the app was closed. */
-export async function loadNotifications() {
+export async function loadNotifications(rethrow = false) {
   if (!useAuth.getState().user) return;
   try {
     const items = await backend.notifications();
     useInbox.getState().set(items);
     applyServerAlerts(items);
-  } catch {
+  } catch (e) {
+    if (rethrow) throw e;
     /* the list stays as it was; tried again on the next resume */
   }
 }
@@ -331,7 +342,14 @@ async function pullAndMerge() {
           clearTimeout(timers[key]);
           delete timers[key];
           dirty.delete(key);
-          const payload = key === 'settings' ? migrateSettings({ ...r.value }, r.value._v ?? 2) : { ...r.value };
+          const payload =
+            key === 'settings'
+              ? migrateSettings({ ...r.value }, r.value._v ?? 2)
+              : key === 'notify'
+                ? normalizeNotifyPrefs(r.value)
+                : key === 'drawings'
+                  ? { ...r.value, past: [], future: [] }
+                  : { ...r.value };
           applyingRemote = true;
           try {
             store.setState(payload);
@@ -366,7 +384,10 @@ async function push(key: Key, keepalive = false) {
   dirty.delete(key);
   try {
     const state = STORES[key].getState();
-    await backend.push(key, strip(state, key), keepalive);
+    const payload = strip(state, key);
+    // fetch(..., { keepalive: true }) fails above 64 KiB; fall back to a regular request for large stores.
+    const ka = keepalive && new Blob([JSON.stringify({ value: payload })]).size < 60_000;
+    await backend.push(key, payload, ka);
     useAuth.setState({ lastSync: Date.now() });
   } catch (e) {
     if (e instanceof ApiError && e.status === 401) {

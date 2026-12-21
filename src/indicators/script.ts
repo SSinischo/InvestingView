@@ -87,15 +87,15 @@ function execute(code: string, ctx: Ctx, inputValues: Record<string, unknown>) {
   const markers: Marker[] = [];
   const api = {
     ta: taApi,
-    open: ctx.o,
-    high: ctx.h,
-    low: ctx.l,
-    close: ctx.c,
-    volume: ctx.v,
-    time: ctx.t,
-    hl2: ctx.src('hl2'),
-    hlc3: ctx.src('hlc3'),
-    ohlc4: ctx.src('ohlc4'),
+    open: [...ctx.o],
+    high: [...ctx.h],
+    low: [...ctx.l],
+    close: [...ctx.c],
+    volume: [...ctx.v],
+    time: [...ctx.t],
+    hl2: [...ctx.src('hl2')],
+    hlc3: [...ctx.src('hlc3')],
+    ohlc4: [...ctx.src('ohlc4')],
     bar_count: ctx.n,
     overlay: (v: boolean) => {
       meta.overlay = !!v;

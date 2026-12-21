@@ -45,14 +45,14 @@ export function decodePricingData(buf: Uint8Array): Record<string, string | numb
   const varint = (): number => {
     let result = 0;
     let mul = 1;
-    for (;;) {
+    for (let i = 0; i < 10; i++) {
+      if (pos >= buf.length) throw new Error('bad varint');
       const b = buf[pos++];
       result += (b & 0x7f) * mul;
-      if (!(b & 0x80)) break;
+      if (!(b & 0x80)) return result;
       mul *= 128;
-      if (pos > buf.length) throw new Error('bad varint');
     }
-    return result;
+    throw new Error('varint too long');
   };
   while (pos < buf.length) {
     const tag = varint();
@@ -65,13 +65,16 @@ export function decodePricingData(buf: Uint8Array): Record<string, string | numb
       if (def?.[1] === 'sint64') value = raw % 2 === 0 ? raw / 2 : -(raw + 1) / 2;
       else value = raw;
     } else if (wire === 1) {
+      if (pos + 8 > buf.length) break;
       value = view.getFloat64(pos, true);
       pos += 8;
     } else if (wire === 5) {
+      if (pos + 4 > buf.length) break;
       value = view.getFloat32(pos, true);
       pos += 4;
     } else if (wire === 2) {
       const len = varint();
+      if (len < 0 || pos + len > buf.length) break;
       value = new TextDecoder().decode(buf.subarray(pos, pos + len));
       pos += len;
     } else {
@@ -82,26 +85,33 @@ export function decodePricingData(buf: Uint8Array): Record<string, string | numb
   return out;
 }
 
-const round = (n: unknown, d = 6) => (typeof n === 'number' ? Math.round(n * 10 ** d) / 10 ** d : undefined);
+const fin = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+const roundPx = (n: number) => {
+  const a = Math.abs(n);
+  const d = a > 0 && a < 0.0001 ? 10 : a > 0 && a < 0.01 ? 8 : 6;
+  const k = 10 ** d;
+  return Math.round(n * k) / k;
+};
+const round = (n: unknown, d = 6) => (fin(n) ? Math.round(n * 10 ** d) / 10 ** d : undefined);
 
 export function pricingToTick(m: Record<string, string | number>): Tick | null {
-  if (typeof m.id !== 'string' || typeof m.price !== 'number') return null;
-  let t = typeof m.time === 'number' ? m.time : Date.now();
+  if (typeof m.id !== 'string' || !m.id || !fin(m.price) || !(m.price > 0)) return null;
+  let t = fin(m.time) && m.time > 0 ? m.time : Date.now();
   if (t < 1e11) t *= 1000; // seconds -> ms
   else if (t > 1e14) t = Math.floor(t / 1000); // micro -> ms
-  const tick: Tick = { s: m.id, p: round(m.price)!, t };
-  if (typeof m.change === 'number') tick.c = round(m.change);
-  if (typeof m.changePercent === 'number') tick.cp = round(m.changePercent, 4);
-  if (typeof m.dayVolume === 'number' && m.dayVolume > 0) tick.v = m.dayVolume;
-  if (typeof m.dayHigh === 'number' && m.dayHigh > 0) tick.h = round(m.dayHigh);
-  if (typeof m.dayLow === 'number' && m.dayLow > 0) tick.l = round(m.dayLow);
-  if (typeof m.openPrice === 'number' && m.openPrice > 0) tick.o = round(m.openPrice);
-  if (typeof m.previousClose === 'number' && m.previousClose > 0) tick.pc = round(m.previousClose);
-  if (typeof m.bid === 'number' && m.bid > 0) tick.b = round(m.bid);
-  if (typeof m.ask === 'number' && m.ask > 0) tick.a = round(m.ask);
-  if (typeof m.bidSize === 'number') tick.bs = m.bidSize;
-  if (typeof m.askSize === 'number') tick.as = m.askSize;
-  if (typeof m.lastSize === 'number') tick.ls = m.lastSize;
-  if (typeof m.marketHours === 'number') tick.mh = m.marketHours;
+  const tick: Tick = { s: m.id, p: roundPx(m.price), t };
+  if (fin(m.change)) tick.c = roundPx(m.change);
+  if (fin(m.changePercent)) tick.cp = round(m.changePercent, 4);
+  if (fin(m.dayVolume) && m.dayVolume > 0) tick.v = m.dayVolume;
+  if (fin(m.dayHigh) && m.dayHigh > 0) tick.h = roundPx(m.dayHigh);
+  if (fin(m.dayLow) && m.dayLow > 0) tick.l = roundPx(m.dayLow);
+  if (fin(m.openPrice) && m.openPrice > 0) tick.o = roundPx(m.openPrice);
+  if (fin(m.previousClose) && m.previousClose > 0) tick.pc = roundPx(m.previousClose);
+  if (fin(m.bid) && m.bid > 0) tick.b = roundPx(m.bid);
+  if (fin(m.ask) && m.ask > 0) tick.a = roundPx(m.ask);
+  if (fin(m.bidSize) && m.bidSize >= 0) tick.bs = m.bidSize;
+  if (fin(m.askSize) && m.askSize >= 0) tick.as = m.askSize;
+  if (fin(m.lastSize) && m.lastSize >= 0) tick.ls = m.lastSize;
+  if (fin(m.marketHours)) tick.mh = m.marketHours;
   return tick;
 }

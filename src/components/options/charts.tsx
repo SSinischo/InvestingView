@@ -206,11 +206,13 @@ export function XYChart(p: XYChartProps) {
   const id = useMemo(() => Math.random().toString(36).slice(2, 8), []);
   const zeroY = sy(0);
 
+  const nb = hover && bars.length ? nearestBar(hover.x) : undefined;
+  const barHit = hover && nb && Math.abs(sx(nb.x) - sx(hover.x)) <= Math.max(groupW / 2 + 4, 8) ? nb : undefined;
   const hoverRows =
     hover &&
     [
       ...lines.map((s) => ({ s, v: interp(s.points, hover.x) })).filter((r) => r.v !== undefined),
-      ...(nearestBar(hover.x)?.x === hover.x ? nearestBar(hover.x)!.values.map((v) => ({ s: { id: v.id, label: v.label, color: v.color }, v: v.v })) : []),
+      ...(barHit ? barHit.values.map((v) => ({ s: { id: v.id, label: v.label, color: v.color }, v: v.v })) : []),
     ];
 
   return (
@@ -223,6 +225,7 @@ export function XYChart(p: XYChartProps) {
           onPointerMove={onMove}
           onPointerDown={onMove}
           onPointerLeave={() => setHover(null)}
+          onPointerCancel={() => setHover(null)}
           onClick={() => hover && p.onPick?.(hover.x)}
           role="img"
         >
@@ -256,7 +259,7 @@ export function XYChart(p: XYChartProps) {
               <g key={`b${i}`}>
                 <rect x={sx(b.x0)} y={PAD.t} width={Math.max(0, sx(b.x1) - sx(b.x0))} height={ih} fill="var(--sv-accent)" opacity={b.opacity ?? 0.06} />
                 {b.label && (
-                  <text x={sx(b.x1) - 4} y={PAD.t + 11} textAnchor="end" fontSize={10} fill="var(--sv-muted)">
+                  <text x={Math.min(sx(b.x1), PAD.l + iw) - 4} y={PAD.t + ih - 5} textAnchor="end" fontSize={10} fill="var(--sv-muted)">
                     {b.label}
                   </text>
                 )}
@@ -300,17 +303,32 @@ export function XYChart(p: XYChartProps) {
                 {s.dots && s.points.map(([x, y]) => <circle key={x} cx={sx(x)} cy={clampY(y)} r={3.5} fill={s.color} stroke="var(--sv-panel)" strokeWidth={1.5} />)}
               </g>
             ))}
-            {(p.refLines ?? []).map((r, i) =>
-              r.x !== undefined ? (
-                <g key={`r${i}`}>
-                  <line x1={sx(r.x)} x2={sx(r.x)} y1={PAD.t} y2={PAD.t + ih} stroke={r.color ?? 'var(--sv-muted)'} strokeWidth={1} strokeDasharray={r.dashed === false ? undefined : '4 3'} />
-                  {r.label && (
-                    <text x={sx(r.x) + 3} y={PAD.t + 10 + (i % 3) * 12} fontSize={10} fill="var(--sv-text)" stroke="var(--sv-panel)" strokeWidth={3} paintOrder="stroke">
-                      {r.label}
-                    </text>
-                  )}
-                </g>
-              ) : (
+            {(p.refLines ?? []).map((r, i) => {
+              if (r.x !== undefined) {
+                const rx = sx(r.x);
+                const nearRight = rx > PAD.l + iw - 78;
+                const prevClose = (p.refLines ?? []).slice(0, i).filter((o) => o.x !== undefined && Math.abs(sx(o.x) - rx) < 82).length;
+                return (
+                  <g key={`r${i}`}>
+                    <line x1={rx} x2={rx} y1={PAD.t} y2={PAD.t + ih} stroke={r.color ?? 'var(--sv-muted)'} strokeWidth={1} strokeDasharray={r.dashed === false ? undefined : '4 3'} />
+                    {r.label && (
+                      <text
+                        x={nearRight ? rx - 4 : rx + 4}
+                        y={PAD.t + 11 + (prevClose % 4) * 13}
+                        textAnchor={nearRight ? 'end' : 'start'}
+                        fontSize={10}
+                        fill="var(--sv-text)"
+                        stroke="var(--sv-panel)"
+                        strokeWidth={3}
+                        paintOrder="stroke"
+                      >
+                        {r.label}
+                      </text>
+                    )}
+                  </g>
+                );
+              }
+              return (
                 <g key={`r${i}`}>
                   <line x1={PAD.l} x2={PAD.l + iw} y1={sy(r.y!)} y2={sy(r.y!)} stroke={r.color ?? 'var(--sv-muted)'} strokeWidth={1} strokeDasharray={r.dashed === false ? undefined : '4 3'} />
                   {r.label && (
@@ -319,8 +337,8 @@ export function XYChart(p: XYChartProps) {
                     </text>
                   )}
                 </g>
-              ),
-            )}
+              );
+            })}
           </g>
           {p.directLabels &&
             lines.length <= 4 &&
@@ -348,8 +366,8 @@ export function XYChart(p: XYChartProps) {
         <div
           className="pointer-events-none absolute z-10 min-w-[130px] rounded-md border border-line bg-panel/95 px-2.5 py-1.5 text-[11.5px] shadow-lg backdrop-blur"
           style={{
-            left: hover.px > W / 2 ? undefined : Math.min(hover.px + 12, W - 140),
-            right: hover.px > W / 2 ? W - hover.px + 12 : undefined,
+            left: hover.px > W / 2 ? undefined : Math.max(4, Math.min(hover.px + 12, W - 150)),
+            right: hover.px > W / 2 ? Math.max(4, Math.min(W - hover.px + 12, W - 150)) : undefined,
             top: Math.max(0, Math.min(hover.py - 10, H - 90)),
           }}
         >

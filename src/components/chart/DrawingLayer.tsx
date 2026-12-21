@@ -38,6 +38,7 @@ export const DrawingLayer = memo(function DrawingLayer({ engine, symbol, tool, s
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const downRef = useRef<{ x: number; y: number; pressed: boolean } | null>(null);
   const lastTapRef = useRef<{ t: number; x: number; y: number } | null>(null);
+  const committingRef = useRef(false);
 
   const needsOverlay = drawings.length > 0 || !!tool || !!draft;
   // Track pane size and re-render whenever the view changes; stay completely idle (0 RAF) when there are no drawings or active tool.
@@ -123,16 +124,25 @@ export const DrawingLayer = memo(function DrawingLayer({ engine, symbol, tool, s
 
   const commit = useCallback(
     async (type: DrawingType, points: DPoint[], style: DrawingStyle) => {
-      const s = { ...style };
-      if ((type === 'text' || type === 'callout') && !s.text) {
-        const txt = await promptText('Text', '');
-        if (!txt) return;
-        s.text = txt;
+      if (committingRef.current) return;
+      committingRef.current = true;
+      try {
+        const s = { ...style };
+        if ((type === 'text' || type === 'callout') && !s.text) {
+          const txt = await promptText('Text', '');
+          if (!txt) {
+            setDraft(null);
+            return;
+          }
+          s.text = txt;
+        }
+        const id = add(symbol, { type, points, style: s });
+        setSelected(id);
+        setDraft(null);
+        if (!keepDrawing) setTool(null);
+      } finally {
+        committingRef.current = false;
       }
-      const id = add(symbol, { type, points, style: s });
-      setSelected(id);
-      setDraft(null);
-      if (!keepDrawing) setTool(null);
     },
     [add, symbol, keepDrawing, setTool],
   );
@@ -231,7 +241,6 @@ export const DrawingLayer = memo(function DrawingLayer({ engine, symbol, tool, s
     const { x, y } = local(e);
     const start = toPoint(x, y, false);
     if (!start) return;
-    useDrawings.getState().checkpoint(symbol);
     dragCleanupRef.current?.();
     const pointerId = e.pointerId;
     dragRef.current = { mode, id: d.id, index, start, startPx: { x, y }, orig: d.points.map((p) => ({ ...p })), moved: false };
@@ -241,8 +250,11 @@ export const DrawingLayer = memo(function DrawingLayer({ engine, symbol, tool, s
       const dr = dragRef.current;
       if (!dr) return;
       const p = local(ev);
-      if (!dr.moved && Math.hypot(p.x - dr.startPx.x, p.y - dr.startPx.y) < 3) return;
-      dr.moved = true;
+      if (!dr.moved) {
+        if (Math.hypot(p.x - dr.startPx.x, p.y - dr.startPx.y) < 3) return;
+        dr.moved = true;
+        useDrawings.getState().checkpoint(symbol);
+      }
       if (dr.mode === 'point') {
         const pt = toPoint(p.x, p.y);
         if (!pt) return;
@@ -362,6 +374,10 @@ export const DrawingLayer = memo(function DrawingLayer({ engine, symbol, tool, s
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={() => {
+          if (downRef.current) downRef.current.pressed = false;
+          if (tool && TOOL_MAP[tool].points === 0) setDraft(null);
+        }}
         onPointerLeave={() => tool && engine.clearCrosshair()}
       >
         <defs>

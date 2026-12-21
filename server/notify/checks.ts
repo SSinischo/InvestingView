@@ -187,11 +187,21 @@ export function checkAlerts(u: UserData, d: RunData): NotifyEvent[] {
   const out: NotifyEvent[] = [];
   for (const a of u.alerts) {
     if (!a?.active || !a.symbol || (a.expiresAt && d.now > a.expiresAt)) continue;
-    const q = d.quotes.get(a.symbol.toUpperCase());
+    const sym = a.symbol.toUpperCase();
+    const q = d.quotes.get(sym);
     if (!q?.price) continue;
     const { px, ext } = alertPrice(q, u.extendedHours);
-    const prev = d.last[a.symbol.toUpperCase() + (ext ? '|x' : '')];
-    if (!evaluateAlert(a, prev, px, q.changePercent, q.volume)) continue;
+    const prev = u.extendedHours ? (d.last[`${sym}|ext`] ?? d.last[`${sym}|x`] ?? d.last[sym]) : d.last[sym];
+    const activeDay = ext || !q.time || nyDate(q.time) === d.ny.date;
+    const pctVal = ext
+      ? q.marketState === 'PRE'
+        ? q.preMarketChangePercent
+        : q.postMarketChangePercent
+      : activeDay
+        ? q.changePercent
+        : undefined;
+    const volVal = !ext && activeDay ? q.volume : undefined;
+    if (!evaluateAlert(a, prev, px, pctVal, volVal)) continue;
     const level = LEVEL_CONDITIONS.includes(a.condition);
     // A one-shot alert fires once per arming (the app counts triggers when it learns of this one); a repeating one
     // at most every 5 minutes for crossings and every hour while a level condition stays true.
@@ -246,12 +256,12 @@ function movesFor(rule: MoveRule, q: Quote, d: RunData, why: string): NotifyEven
   // The regular session's change stays on the quote after the close and overnight: key it by its trading date.
   const day = moveEvent(rule, q, 'day', q.changePercent, nyDate(q.time ?? d.now), why);
   if (day) out.push(day);
-  if (rule.extended && q.type === 'EQUITY') {
+  if (rule.extended && isStock(q)) {
     if (q.marketState === 'PRE' && q.preMarketChangePercent !== undefined) {
-      const e = moveEvent(rule, q, 'pre', q.preMarketChangePercent, d.ny.date, why);
+      const e = moveEvent(rule, q, 'pre', q.preMarketChangePercent, nyDate(q.preMarketTime ?? d.now), why);
       if (e) out.push(e);
     } else if ((q.marketState === 'POST' || q.marketState === 'POSTPOST') && q.postMarketChangePercent !== undefined) {
-      const e = moveEvent(rule, q, 'post', q.postMarketChangePercent, d.ny.date, why);
+      const e = moveEvent(rule, q, 'post', q.postMarketChangePercent, nyDate(q.postMarketTime ?? d.now), why);
       if (e) out.push(e);
     }
   }
@@ -384,17 +394,19 @@ export function checkEarnings(u: UserData, d: RunData): NotifyEvent[] {
     const row = rows.get(s);
     const when = timingWords(row?.startdatetimetype, q.earningsTimestamp);
     const est = typeof row?.epsestimate === 'number' ? ` EPS estimate ${money(row.epsestimate)}.` : '';
-    const morning = (p.upcoming === 'morning-of' || p.upcoming === 'both') && date === d.ny.date && d.ny.min >= 7 * 60 && d.ny.min < CLOSE + 60;
-    const evening = (p.upcoming === 'day-before' || p.upcoming === 'both') && date === tomorrow && d.ny.min >= 17 * 60;
-    if (morning || evening)
+    const morning = isWeekday(d.ny) && (p.upcoming === 'morning-of' || p.upcoming === 'both') && date === d.ny.date && d.ny.min >= 7 * 60 && d.ny.min < CLOSE + 60;
+    const evening = isWeekday(d.ny) && (p.upcoming === 'day-before' || p.upcoming === 'both') && date === tomorrow && d.ny.min >= 17 * 60;
+    if (morning || evening) {
+      const dayLabel = morning ? 'today' : tomorrow === addDays(d.ny.date, 1) ? 'tomorrow' : 'next trading day';
       out.push({
         key: `earn-${morning ? 'today' : 'next'}:${s}:${date}`,
         kind: 'earnings',
-        title: `${label(s)} reports earnings ${morning ? 'today' : 'tomorrow'}${when ? ` ${when}` : ''}`,
+        title: `${label(s)} reports earnings ${dayLabel}${when ? ` ${when}` : ''}`,
         body: `${q.shortName || s}.${est}`.replace(/\.\./g, '.'),
         url: symbolUrl(s),
         symbol: s,
       });
+    }
   }
 
   // Results: once the reported EPS is in the calendar, within a day and a half of the report.
@@ -469,11 +481,11 @@ export function checkNews(u: UserData, d: RunData, sentToday: number): NotifyEve
   const wanted = new Set(symbolsInLists(u.lists, p.lists));
   const out: NotifyEvent[] = [];
   for (const n of d.news) {
-    if (out.length >= p.maxPerDay - sentToday) break;
     if (!(d.now - n.time < 45 * 60_000)) continue;
     const s = (n.symbols ?? []).map((x) => x.toUpperCase()).find((x) => wanted.has(x));
     if (!s) continue;
     out.push({ key: `news:${n.id}`.slice(0, 200), kind: 'news', title: `${label(s)} · ${n.publisher}`, body: n.title, url: symbolUrl(s), symbol: s });
+    if (out.length >= 50) break;
   }
   return out;
 }

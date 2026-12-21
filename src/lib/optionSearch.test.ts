@@ -16,10 +16,20 @@ describe('parseOptionQuery', () => {
     expect(parseOptionQuery('AAPL261218C00300000')?.exact).toBe('AAPL261218C00300000');
     expect(parseOptionQuery('AAPL261218C300')?.exact).toBe('AAPL261218C00300000');
   });
-  it('ignores ordinary searches', () => {
+  it('ignores ordinary searches and words starting with month prefixes', () => {
     expect(parseOptionQuery('AAPL')).toBeNull();
     expect(parseOptionQuery('apple inc')).toBeNull();
     expect(parseOptionQuery('BTC-USD')).toBeNull();
+    expect(parseOptionQuery('AAPL margin')).toBeNull();
+    expect(parseOptionQuery('SPY market')).toBeNull();
+    expect(parseOptionQuery('NVDA junior')).toBeNull();
+    expect(parseOptionQuery('TSLA deck')).toBeNull();
     expect(parseOptionQuery('AAPL', true)).toEqual({ underlying: 'AAPL' });
+  });
+  it('does not swallow 2-digit strikes after a month and day as a year', () => {
+    expect(parseOptionQuery('BAC dec 18 45 call')).toEqual({ underlying: 'BAC', month: 12, day: 18, strike: 45, type: 'call' });
+    expect(parseOptionQuery('BAC dec 18 28 call')).toEqual({ underlying: 'BAC', month: 12, day: 18, strike: 28, type: 'call' });
+    expect(parseOptionQuery('AAPL dec 18 26 300 call')).toEqual({ underlying: 'AAPL', month: 12, day: 18, year: 2026, strike: 300, type: 'call' });
+    expect(parseOptionQuery('AAPL december 2026 300c')).toEqual({ underlying: 'AAPL', month: 12, year: 2026, strike: 300, type: 'call' });
   });
 });

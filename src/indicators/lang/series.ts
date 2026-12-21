@@ -12,8 +12,13 @@ export class Hist {
   h: number[] = [];
   bar = -1;
   push(bar: number, v: number) {
-    if (this.bar === bar) this.h[this.h.length - 1] = v;
-    else {
+    if (this.bar === bar) {
+      this.h[this.h.length - 1] = v;
+    } else {
+      // Pad skipped bars (e.g. inside conditionals or short-circuit `and`/`or`) with NaN so at(k) stays k bars ago.
+      if (this.bar >= 0 && bar > this.bar + 1) {
+        for (let b = this.bar + 1; b < bar; b++) this.h.push(NaN);
+      }
       this.h.push(v);
       this.bar = bar;
     }
@@ -428,8 +433,24 @@ export function percentrank(st: St, bar: number, x: number, len: number) {
 
 /** Parabolic SAR (streaming per-bar). */
 export function psar(st: St, bar: number, high: number, low: number, close: number, start = 0.02, inc = 0.02, max = 0.2) {
-  const s = st as { up?: boolean; sar?: number; ep?: number; af?: number; prevH?: number; prevL?: number; prev2H?: number; prev2L?: number; prevC?: number };
-  if (bar === 0) {
+  const s = st as {
+    init?: number;
+    lastBar?: number;
+    up?: boolean;
+    sar?: number;
+    ep?: number;
+    af?: number;
+    prevH?: number;
+    prevL?: number;
+    prev2H?: number;
+    prev2L?: number;
+    prevC?: number;
+    snap?: { init: number; up: boolean; sar: number; ep: number; af: number; prevH: number; prevL: number; prev2H?: number; prev2L?: number; prevC: number };
+  };
+  if (s.lastBar === bar && s.snap) Object.assign(s, s.snap);
+  s.lastBar = bar;
+  if (!s.init) {
+    s.init = 1;
     s.up = true;
     s.sar = low;
     s.ep = high;
@@ -439,7 +460,9 @@ export function psar(st: St, bar: number, high: number, low: number, close: numb
     s.prevC = close;
     return NaN;
   }
-  if (bar === 1) {
+  s.snap = { init: s.init, up: s.up!, sar: s.sar!, ep: s.ep!, af: s.af!, prevH: s.prevH!, prevL: s.prevL!, prev2H: s.prev2H, prev2L: s.prev2L, prevC: s.prevC! };
+  if (s.init === 1) {
+    s.init = 2;
     s.up = close >= (s.prevC ?? close);
     s.sar = s.up ? Math.min(s.prevL ?? low, low) : Math.max(s.prevH ?? high, high);
     s.ep = s.up ? high : low;

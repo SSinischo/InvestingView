@@ -37,7 +37,7 @@ export default function WatchlistPage() {
           <MarketStrip />
         </div>
       )}
-      <div className="min-h-0 flex-1 md:m-3 md:mt-0 md:rounded-lg md:border md:border-line">
+      <div className={`min-h-0 flex-1 ${mobile ? '' : 'md:m-3 md:mt-0 md:rounded-lg md:border md:border-line'}`}>
         <Watchlist
           variant="page"
           onOpen={open}

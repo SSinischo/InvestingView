@@ -60,14 +60,18 @@ export function ContractOverview({ symbol }: { symbol: string }) {
     // Time decay: theoretical value from now to expiry at spot and ±1σ.
     const end = expiryTime(occ.expiry);
     const steps = 60;
-    const decay = [env.spot - sig, env.spot, env.spot + sig].map((s) =>
-      Array.from({ length: steps + 1 }, (_, i) => {
-        const t = now + ((end - now) * i) / steps;
-        const yrs = Math.max(0, (end - t) / (365 * 86400));
-        return [t, bsPrice({ type: occ.type, spot: s, strike: occ.strike, t: yrs, r: env.r, q: env.q, vol: leg.vol ?? 0.3 })] as [number, number];
-      }),
-    );
-    return { atExp, today, decay, sig, range: [lo, hi] as [number, number] };
+    const loSpot = Math.max(0.01, env.spot - sig);
+    const decay =
+      end > now
+        ? [loSpot, env.spot, env.spot + sig].map((s) =>
+            Array.from({ length: steps + 1 }, (_, i) => {
+              const t = now + ((end - now) * i) / steps;
+              const yrs = Math.max(0, (end - t) / (365 * 86400));
+              return [t, bsPrice({ type: occ.type, spot: s, strike: occ.strike, t: yrs, r: env.r, q: env.q, vol: leg.vol ?? 0.3 })] as [number, number];
+            }),
+          )
+        : null;
+    return { atExp, today, decay, sig, loSpot, range: [lo, hi] as [number, number] };
   }, [leg?.price, leg?.vol, side, env, occ.expiry, occ.strike, occ.type]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const dte = daysTo(occ.expiry);
@@ -118,7 +122,7 @@ export function ContractOverview({ symbol }: { symbol: string }) {
           <button
             className="btn-primary flex-1 sm:flex-none"
             onClick={() => {
-              if (c) useOptions.getState().addLeg(occ.underlying, { kind: occ.type, qty: side, strike: occ.strike, expiry: occ.expiry, price: c.mid ?? 0, vol: c.vol, symbol });
+              if (c) useOptions.getState().addLeg(occ.underlying, { kind: occ.type, qty: side, strike: occ.strike, expiry: occ.expiry, price: c.mid ?? c.last ?? 0, vol: c.vol, symbol });
               nav(`/options/${encodeURIComponent(occ.underlying)}?tab=builder`);
             }}
           >
@@ -189,26 +193,28 @@ export function ContractOverview({ symbol }: { symbol: string }) {
               xLabel="Price"
             />
           </Section>
-          <Section title="Time decay">
-            <Legend
-              items={[
-                { label: `Spot −1σ (${fmtPrice(env.spot - charts.sig, 2)})`, color: colors[2] },
-                { label: `At spot (${fmtPrice(env.spot, 2)})`, color: colors[0] },
-                { label: `Spot +1σ (${fmtPrice(env.spot + charts.sig, 2)})`, color: colors[3] },
-              ]}
-            />
-            <XYChart
-              height={mobile ? 200 : 240}
-              lines={[
-                { id: 'lo', label: 'Spot −1σ', color: colors[2], points: charts.decay[0] },
-                { id: 'at', label: 'At spot', color: colors[0], points: charts.decay[1] },
-                { id: 'hi', label: 'Spot +1σ', color: colors[3], points: charts.decay[2] },
-              ]}
-              xFmt={(v) => new Date(v * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-              yFmt={(v) => `$${v.toFixed(2)}`}
-            />
-            <p className="mt-1 text-[11px] text-muted">Theoretical value per share from today to expiry if the underlying stays at each price and IV is unchanged.</p>
-          </Section>
+          {charts.decay && (
+            <Section title="Time decay">
+              <Legend
+                items={[
+                  { label: `Spot −1σ (${fmtPrice(charts.loSpot, 2)})`, color: colors[2] },
+                  { label: `At spot (${fmtPrice(env.spot, 2)})`, color: colors[0] },
+                  { label: `Spot +1σ (${fmtPrice(env.spot + charts.sig, 2)})`, color: colors[3] },
+                ]}
+              />
+              <XYChart
+                height={mobile ? 200 : 240}
+                lines={[
+                  { id: 'lo', label: 'Spot −1σ', color: colors[2], points: charts.decay[0] },
+                  { id: 'at', label: 'At spot', color: colors[0], points: charts.decay[1] },
+                  { id: 'hi', label: 'Spot +1σ', color: colors[3], points: charts.decay[2] },
+                ]}
+                xFmt={(v) => new Date(v * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                yFmt={(v) => `$${v.toFixed(2)}`}
+              />
+              <p className="mt-1 text-[11px] text-muted">Theoretical value per share from today to expiry if the underlying stays at each price and IV is unchanged.</p>
+            </Section>
+          )}
         </>
       )}
       {!q && <div className="h-40 animate-pulse rounded-lg bg-panel2" />}

@@ -7,7 +7,7 @@ import { useAuth } from '../store/sync';
 import { useAlerts } from '../store/alerts';
 import { equityOf, usePaper } from '../store/paper';
 import { useNotes } from '../store/notes';
-import { useQuotesMap, useSubscribe } from '../lib/stream';
+import { useQuotesMap, useQuoteStore, useSubscribe } from '../lib/stream';
 import { getRecent } from '../components/SymbolSearch';
 import { SymbolLogo } from '../components/SymbolLogo';
 import { changeClass, displaySymbol, fmtPct, fmtPrice, timeAgo } from '../lib/format';
@@ -23,7 +23,7 @@ const ITEMS = [
   { to: '/news', label: 'News', icon: Newspaper },
   { to: '/portfolio', label: 'Paper trading', icon: Wallet },
   { to: '/alerts', label: 'Alerts', icon: Bell },
-  { to: '/guide/scripting', label: 'Indicator scripts guide', icon: Code2 },
+  { to: '/guide/scripting', label: 'Scripts guide', icon: Code2 },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
@@ -48,6 +48,7 @@ function PaperSummary() {
   const start = usePaper((s) => s.startingCash);
   const syms = useMemo(() => Object.keys(positions), [positions]);
   useSubscribe(syms, 'background'); // keep position prices live so equity updates
+  useQuoteStore((s) => s.quotes); // subscribe reactively so equity & P&L re-render on live ticks
   const equity = equityOf({ cash, positions });
   const pnl = equity - start;
   return (
@@ -134,10 +135,10 @@ export default function MorePage() {
   const noteCount = useNotes((s) => Object.values(s.notes).filter((n) => n.text.trim()).length);
   const dark = resolvedDark(theme);
   return (
-    <div className="pt-safe h-full overflow-y-auto">
-      <div className="mx-auto max-w-xl px-4 pb-6 pt-3">
-        <div className="flex items-center gap-3">
-          <img src="/icon.svg" className="h-9 w-9" alt="" />
+    <div className="flex h-full flex-col">
+      <div className="pt-safe shrink-0 border-b border-line bg-panel">
+        <div className="mx-auto flex max-w-xl items-center gap-3 px-4 py-2">
+          <img src="/icon.svg" className="h-8 w-8" alt="" />
           <div className="min-w-0 flex-1">
             <div className="text-[17px] font-bold leading-tight">StonksView</div>
             <div className="truncate text-xs text-muted">{user ? `Signed in as ${user.username} · synced` : 'Saved on this device only'}</div>
@@ -146,35 +147,39 @@ export default function MorePage() {
             {dark ? <Sun size={20} /> : <Moon size={20} />}
           </button>
         </div>
-        {!user && (
-          <Link to="/settings" className="mt-3 flex items-center gap-2.5 rounded-xl border border-accent/40 bg-accent/10 px-3 py-2 text-[13px] active:bg-hover">
-            <UserRound size={18} className="shrink-0 text-accent" />
-            <span className="flex-1">Sign in to sync watchlists, alerts, charts and notes across devices</span>
-            <ChevronRight size={16} className="shrink-0 text-muted" />
-          </Link>
-        )}
-        <div className="mt-4 grid grid-cols-4 gap-2">
-          {ITEMS.map((it) => (
-            <Link key={it.to} to={it.to} className="relative flex flex-col items-center gap-1.5 rounded-xl border border-line bg-panel px-1 py-3 text-center text-[11.5px] leading-tight active:bg-hover">
-              <it.icon size={21} className="text-accent" />
-              {it.label}
-              {it.to === '/alerts' && alerts > 0 && <span className="absolute right-1.5 top-1.5 rounded-full bg-accent px-1.5 text-[10px] text-white">{alerts}</span>}
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="mx-auto max-w-xl px-4 pb-6 pt-3">
+          {!user && (
+            <Link to="/settings" className="flex items-center gap-2.5 rounded-xl border border-accent/40 bg-accent/10 px-3 py-2 text-[13px] active:bg-hover">
+              <UserRound size={18} className="shrink-0 text-accent" />
+              <span className="flex-1">Sign in to sync watchlists, alerts, charts and notes across devices</span>
+              <ChevronRight size={16} className="shrink-0 text-muted" />
             </Link>
-          ))}
+          )}
+          <div className={`${!user ? 'mt-3' : ''} grid grid-cols-4 gap-2`}>
+            {ITEMS.map((it) => (
+              <Link key={it.to} to={it.to} className="relative flex flex-col items-center gap-1.5 rounded-xl border border-line bg-panel px-1 py-3 text-center text-[11.5px] leading-tight active:bg-hover">
+                <it.icon size={21} className="text-accent" />
+                {it.label}
+                {it.to === '/alerts' && alerts > 0 && <span className="absolute right-1.5 top-1.5 rounded-full bg-accent px-1.5 text-[10px] text-white">{alerts}</span>}
+              </Link>
+            ))}
+          </div>
+          <div className="mt-3">
+            <PaperSummary />
+          </div>
+          <RecentSymbols />
+          <NotesList />
+          {noteCount === 0 && (
+            <p className="mt-4 flex items-center gap-1.5 px-1 text-xs text-muted">
+              <StickyNote size={13} /> Add notes to any symbol from its overview; they show up here.
+            </p>
+          )}
+          {!isStandalone() && (
+            <p className="mt-6 text-center text-xs text-muted">Tip: add StonksView to your home screen from the browser’s share menu for a full-screen app.</p>
+          )}
         </div>
-        <div className="mt-3">
-          <PaperSummary />
-        </div>
-        <RecentSymbols />
-        <NotesList />
-        {noteCount === 0 && (
-          <p className="mt-4 flex items-center gap-1.5 px-1 text-xs text-muted">
-            <StickyNote size={13} /> Add notes to any symbol from its overview; they show up here.
-          </p>
-        )}
-        {!isStandalone() && (
-          <p className="mt-6 text-center text-xs text-muted">Tip: add StonksView to your home screen from the browser’s share menu for a full-screen app.</p>
-        )}
       </div>
     </div>
   );

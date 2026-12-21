@@ -216,6 +216,7 @@ export async function getHistory(opts: {
       }
     } else windows.push([period1, period2]);
 
+    let lastErr: unknown;
     const results = await Promise.all(
       windows.map(([p1, p2]) =>
         fetchChart(
@@ -225,11 +226,28 @@ export async function getHistory(opts: {
             ? { period1: -2208988800, period2: p2, includePrePost: false }
             : { period1: p1, period2: p2, includePrePost: prepost && isIntraday },
         ).catch((e) => {
+          lastErr = e;
           if (windows.length > 1) return null;
           throw e;
         }),
       ),
     );
+    if (results.every((r) => r === null) && lastErr) throw lastErr;
+    const sameCalPeriod = (prevT: number, curT: number) => {
+      if (curT <= prevT) return true;
+      if (interval === '1wk') return Math.floor((Math.floor(prevT / 86400) + 3) / 7) === Math.floor((Math.floor(curT / 86400) + 3) / 7);
+      if (interval === '1mo') {
+        const a = new Date(prevT * 1000),
+          b = new Date(curT * 1000);
+        return a.getUTCFullYear() === b.getUTCFullYear() && a.getUTCMonth() === b.getUTCMonth();
+      }
+      if (interval === '3mo') {
+        const a = new Date(prevT * 1000),
+          b = new Date(curT * 1000);
+        return a.getUTCFullYear() === b.getUTCFullYear() && Math.floor(a.getUTCMonth() / 3) === Math.floor(b.getUTCMonth() / 3);
+      }
+      return false;
+    };
     const step = INTERVAL_SECONDS[interval];
     for (const r of results) {
       if (!r) continue;
@@ -266,12 +284,7 @@ export async function getHistory(opts: {
         }
         const n = out.t.length;
         const prevT = out.t[n - 1];
-        const samePeriod =
-          n > 0 &&
-          (t <= prevT ||
-            (interval === '1wk' && t - prevT < 6 * 86400) ||
-            (interval === '1mo' && t - prevT < 27 * 86400) ||
-            (interval === '3mo' && t - prevT < 85 * 86400));
+        const samePeriod = n > 0 && sameCalPeriod(prevT, t);
         if (samePeriod) {
           if (t < prevT) continue;
           // merge into previous bar (Yahoo sometimes emits a partial duplicate for the live period)
@@ -361,10 +374,19 @@ export async function getNewsMulti(queries: string[], count = 15, limit = 100): 
   const lists = await Promise.all(queries.map((q) => getNews(q, count).catch(() => [] as NewsItem[])));
   const seen = new Set<string>();
   // Syndicated stories often appear under several tickers with different ids: de-duplicate by title too.
-  const key = (n: NewsItem) => n.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const key = (n: NewsItem) => {
+    const k = n.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    return k ? `t:${k}` : `i:${n.id}`;
+  };
   return lists
     .flat()
-    .filter((n) => (seen.has(n.id) || seen.has(key(n)) ? false : (seen.add(n.id), seen.add(key(n)), true)))
+    .filter((n) => {
+      const k = key(n);
+      if (seen.has(n.id) || seen.has(k)) return false;
+      seen.add(n.id);
+      seen.add(k);
+      return true;
+    })
     .sort((a, b) => b.time - a.time)
     .slice(0, limit);
 }
@@ -413,7 +435,7 @@ function nextEarnings(q: any): { earningsTimestamp?: number; earningsTimestampEn
     const end = num(q.earningsTimestampEnd);
     return { earningsTimestamp: ms(start), earningsTimestampEnd: end !== undefined && end > start ? ms(end) : undefined, earningsEstimate: q.isEarningsDateEstimate === true };
   }
-  return { earningsTimestamp: ms(last) };
+  return { earningsTimestamp: ms(last), ...(last !== undefined ? { earningsEstimate: q.isEarningsDateEstimate === true } : {}) };
 }
 
 // ---------------------------------------------------------------- summary / fundamentals
@@ -630,12 +652,20 @@ const divYieldOf = (q?: Quote) => (q?.dividendYield && q.dividendYield > 0 && q.
  */
 export async function getOptions(symbol: string, dates?: number[] | 'all'): Promise<OptionsResponse> {
   const base = await getOptionChain(symbol);
-  const want = dates === 'all' ? base.expirations : (dates ?? []).filter((d) => base.expirations.includes(d));
-  const chains = want.length
-    ? await Promise.all(want.map((d) => (d === base.chain.expiration ? base.chain : getOptionChain(symbol, d).then((x) => x.chain))))
-    : dates === undefined || !dates.length
-      ? [base.chain]
-      : [];
+  if (!base.expirations.length) {
+    return { underlying: base.underlying, expirations: [], chains: [], rate: await riskFreeRate(), divYield: divYieldOf(base.underlying) };
+  }
+  const want = dates === 'all' ? base.expirations : [...new Set((dates ?? []).filter((d) => base.expirations.includes(d)))];
+  let chains: OptionChain[];
+  if (want.length) {
+    const settled = await Promise.allSettled(
+      want.map((d) => (d === base.chain.expiration ? Promise.resolve(base.chain) : getOptionChain(symbol, d).then((x) => x.chain))),
+    );
+    chains = settled.filter((r): r is PromiseFulfilledResult<OptionChain> => r.status === 'fulfilled' && r.value.expiration > 0).map((r) => r.value);
+    if (!chains.length && settled[0]?.status === 'rejected') throw settled[0].reason;
+  } else {
+    chains = dates === undefined || !dates.length ? (base.chain.expiration > 0 ? [base.chain] : []) : [];
+  }
   return { underlying: base.underlying, expirations: base.expirations, chains, rate: await riskFreeRate(), divYield: divYieldOf(base.underlying) };
 }
 
@@ -766,24 +796,28 @@ async function scanAll(quoteType: string, query: any): Promise<ScreenerResponse>
 }
 
 export async function runScreener(req: ScreenerRequest): Promise<ScreenerResponse> {
-  const quoteType = req.quoteType ?? 'EQUITY';
+  if (!req || typeof req !== 'object') throw new YahooError('Invalid screener request', 400);
+  const quoteType = typeof req.quoteType === 'string' ? req.quoteType : 'EQUITY';
   const scope: any[] = [];
-  const region = (req.region ?? 'us').toLowerCase();
+  const region = (typeof req.region === 'string' ? req.region : 'us').toLowerCase();
   if (region !== 'any' && quoteType !== 'CRYPTOCURRENCY') scope.push({ operator: 'eq', operands: ['region', region] });
   if (quoteType === 'CRYPTOCURRENCY') scope.push({ operator: 'eq', operands: ['exchange', 'CCC'] });
-  const filters = req.filters ?? [];
+  const filters = (Array.isArray(req.filters) ? req.filters : []).filter(
+    (f): f is ScreenerFilter => !!f && typeof f === 'object' && typeof f.field === 'string' && typeof f.op === 'string',
+  );
   const local = filters.filter((f) => f.field in LOCAL_FIELDS);
   const conds = filters.filter((f) => !(f.field in LOCAL_FIELDS)).map(yahooCond).filter(Boolean);
   const or = req.logic === 'or';
   // "Match any" ORs the user's filters together; the region and asset scope above still apply to every row.
   const queryOf = (cs: any[]) => {
     const ops = [...scope, ...(or && cs.length > 1 ? [{ operator: 'or', operands: cs }] : cs)];
+    if (!ops.length) return { operator: 'gt', operands: ['intradayprice', 0] };
     return ops.length === 1 ? ops[0] : { operator: 'and', operands: ops };
   };
-  const sortField = req.sortField ?? 'intradaymarketcap';
-  const sortType = req.sortType ?? 'DESC';
-  const size = Math.min(Math.max(req.size ?? 100, 1), 250);
-  const offset = Math.max(req.offset ?? 0, 0);
+  const sortField = typeof req.sortField === 'string' ? req.sortField : 'intradaymarketcap';
+  const sortType = req.sortType === 'ASC' ? 'ASC' : 'DESC';
+  const size = Math.min(Math.max(Number(req.size) || 100, 1), 250);
+  const offset = Math.max(Number(req.offset) || 0, 0);
 
   if (!local.length && !(sortField in LOCAL_FIELDS)) {
     return screenPage({ size, offset, sortField, sortType, quoteType, query: queryOf(conds), userId: '', userIdType: 'guid' });
@@ -793,10 +827,10 @@ export async function runScreener(req: ScreenerRequest): Promise<ScreenerRespons
   const key = `scan:${JSON.stringify({ quoteType, region, conds, local, or, sortField, sortType })}`;
   const all = await cached(key, 60_000, async () => {
     let total: number, rows: ScreenerResponse['quotes'];
-    if (!or) {
+    if (!or || (!conds.length && !local.length)) {
       const r = await scanAll(quoteType, queryOf(conds));
       total = r.total;
-      rows = r.quotes.filter((q) => local.every((f) => localMatch(f, q)));
+      rows = local.length ? r.quotes.filter((q) => local.every((f) => localMatch(f, q))) : r.quotes;
     } else {
       // Match any: rows Yahoo matched on its filters, plus scope rows matching a local filter.
       const [a, b] = await Promise.all([
@@ -841,29 +875,38 @@ export const SECTORS = [
 
 export async function getHeatmap(perSector = 60, region = 'us'): Promise<HeatmapItem[]> {
   return cached(`heatmap:${perSector}:${region}`, 30_000, async () => {
+    let succeeded = 0;
+    let lastErr: unknown;
     const lists = await Promise.all(
       SECTORS.map(async (sector) => {
-        const r = await runScreener({
-          region,
-          filters: [
-            { field: 'sector', op: 'eq', value: sector },
-            { field: 'intradaymarketcap', op: 'gt', value: 2e9 },
-            ...(region === 'us' ? [{ field: 'exchange', op: 'in' as const, value: ['NMS', 'NYQ', 'NGM', 'NCM', 'ASE', 'BTS', 'PCX'] }] : []),
-          ],
-          sortField: 'intradaymarketcap',
-          sortType: 'DESC',
-          size: perSector,
-        }).catch(() => ({ total: 0, quotes: [] }));
-        return r.quotes.map((q) => ({
-          symbol: q.symbol,
-          name: q.shortName ?? q.name,
-          sector,
-          marketCap: q.marketCap ?? 0,
-          changePercent: q.changePercent,
-          price: q.price,
-        }));
+        try {
+          const r = await runScreener({
+            region,
+            filters: [
+              { field: 'sector', op: 'eq', value: sector },
+              { field: 'intradaymarketcap', op: 'gt', value: 2e9 },
+              ...(region === 'us' ? [{ field: 'exchange', op: 'in' as const, value: ['NMS', 'NYQ', 'NGM', 'NCM', 'ASE', 'BTS', 'PCX'] }] : []),
+            ],
+            sortField: 'intradaymarketcap',
+            sortType: 'DESC',
+            size: perSector,
+          });
+          succeeded++;
+          return r.quotes.map((q) => ({
+            symbol: q.symbol,
+            name: q.shortName ?? q.name,
+            sector,
+            marketCap: q.marketCap ?? 0,
+            changePercent: q.changePercent,
+            price: q.price,
+          }));
+        } catch (e) {
+          lastErr = e;
+          return [];
+        }
       }),
     );
+    if (!succeeded && lastErr) throw lastErr;
     return lists.flat().filter((x) => x.marketCap > 0);
   }, 600_000);
 }

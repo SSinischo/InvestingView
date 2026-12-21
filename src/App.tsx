@@ -210,11 +210,18 @@ function MobileTabs() {
       {tabIds.map((id) => {
         const t = MOBILE_TAB_META[id];
         const active = isTabActive(id);
+        const target = t.to === '/' ? '/watchlist' : t.to;
+        const alreadyOnRoot = loc.pathname === '/' && startTab === id;
+        const exactHere = alreadyOnRoot || loc.pathname === target;
         return (
           <NavLink
             key={t.to}
-            to={t.to === '/' ? '/watchlist' : t.to}
-            onClick={() => active && scrollMainToTop()}
+            to={target}
+            onClick={(e) => {
+              if (!active) return;
+              if (exactHere) e.preventDefault();
+              scrollMainToTop();
+            }}
             className={`relative flex flex-1 flex-col items-center gap-0.5 pb-1 pt-2 text-[10px] font-medium ${active ? 'text-accent' : 'text-muted'}`}
           >
             <t.icon size={22} strokeWidth={1.75} />
@@ -227,6 +234,12 @@ function MobileTabs() {
       })}
       <NavLink
         to="/more"
+        onClick={(e) => {
+          if (loc.pathname === '/more') {
+            e.preventDefault();
+            scrollMainToTop();
+          }
+        }}
         className={`relative flex flex-1 flex-col items-center gap-0.5 pb-1 pt-2 text-[10px] font-medium ${menuActive ? 'text-accent' : 'text-muted'}`}
       >
         <MenuIcon size={22} strokeWidth={1.75} />

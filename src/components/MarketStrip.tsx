@@ -1,7 +1,7 @@
-import { memo, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, EyeOff, LineChart, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
-import { useQuote, visibleRef } from '../lib/stream';
+import { useQuoteStore, useSubscribe, visibleRef } from '../lib/stream';
 import { changeClass, displaySymbol, fmtPct, fmtPrice } from '../lib/format';
 import { symbolName } from '../lib/symbols';
 import { Sparkline } from './Sparkline';
@@ -78,6 +78,7 @@ export function MarketStrip({ symbols, compact = false }: { symbols?: string[]; 
   // A fixed `symbols` list is someone else's strip: show it, but don't offer to edit it.
   const editable = !symbols;
   const list = symbols ?? custom;
+  useSubscribe(list, 'list');
   const m = menu.data;
   return (
     <>
@@ -136,20 +137,22 @@ const MarketCard = memo(function MarketCard({
   compact: boolean;
   onMenu?: (anchor: HTMLElement | { x: number; y: number }) => void;
 }) {
-  const q = useQuote(symbol);
+  const q = useQuoteStore((s) => s.quotes[symbol]);
   const nav = useNavigate();
   // Long-press (touch) opens the card's menu; a finger that moves is scrolling the strip, not pressing.
   const press = useRef<{ x: number; y: number; timer: number; fired: boolean } | null>(null);
+  const lastLongPress = useRef(0);
   const cancelPress = () => {
     if (press.current) clearTimeout(press.current.timer);
     press.current = null;
   };
+  useEffect(() => cancelPress, []);
   return (
     <button
       ref={visibleRef(symbol)}
       data-stale={q?.stale}
       onClick={(e) => {
-        if (press.current?.fired) {
+        if (press.current?.fired || Date.now() - lastLongPress.current < 500) {
           e.preventDefault();
           press.current = null;
           return;
@@ -166,12 +169,14 @@ const MarketCard = memo(function MarketCard({
       onTouchStart={
         onMenu &&
         ((e) => {
+          if (e.touches.length !== 1) return cancelPress();
           const t = e.touches[0];
           const el = e.currentTarget;
           cancelPress();
           const state = { x: t.clientX, y: t.clientY, fired: false, timer: 0 };
           state.timer = window.setTimeout(() => {
             state.fired = true;
+            lastLongPress.current = Date.now();
             if (useSettings.getState().haptics) navigator.vibrate?.(10);
             onMenu(el);
           }, 450);
@@ -206,9 +211,9 @@ const MarketCard = memo(function MarketCard({
       <div className={`tabular font-semibold ${compact ? 'text-[13px]' : 'mt-0.5 text-sm'}`}>{fmtPrice(q?.price, q?.priceHint)}</div>
       <div className="flex items-center justify-between gap-1">
         <span className={`tabular text-[11px] font-medium ${changeClass(q?.changePercent)}`}>{fmtPct(q?.changePercent)}</span>
-        {compact && <Sparkline symbol={symbol} width={44} height={16} livePrice={q?.price} />}
+        {compact && <Sparkline symbol={symbol} width={44} height={16} livePrice={q?.reg ? undefined : q?.price} />}
       </div>
-      {!compact && <Sparkline symbol={symbol} width={124} height={26} className="mt-1" livePrice={q?.price} />}
+      {!compact && <Sparkline symbol={symbol} width={124} height={26} className="mt-1" livePrice={q?.reg ? undefined : q?.price} />}
     </button>
   );
 });

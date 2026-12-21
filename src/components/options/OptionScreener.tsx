@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowDown, ArrowUp, Check, Play, Plus, Star } from 'lucide-react';
-import { daysTo, enrichContract, fmtExpiryShort, type EnrichedContract } from '../../../shared/options';
+import { daysTo, enrichContract, fmtExpiryShort, parseOcc, type EnrichedContract } from '../../../shared/options';
 import { fetchOptions } from '../../lib/api';
 import { downloadFile, fmtCompact, fmtPct, fmtPrice, isNum } from '../../lib/format';
 import { isSection, useActiveList, useWatchlists } from '../../store/watchlists';
@@ -41,7 +41,7 @@ const PRESETS: { id: string; label: string; f: Partial<Filters>; sort: SortKey; 
 
 type Row = EnrichedContract & { underlying: string; otm: number; yield?: number };
 
-const sortVal = (r: Row, k: SortKey): number | string =>
+const sortVal = (r: Row, k: SortKey): number | string | undefined =>
   k === 'symbol'
     ? r.underlying
     : k === 'volOi'
@@ -51,14 +51,51 @@ const sortVal = (r: Row, k: SortKey): number | string =>
           ? 1e9
           : 0
       : k === 'delta'
-        ? Math.abs(r.greeks?.delta ?? 0)
+        ? r.greeks
+          ? Math.abs(r.greeks.delta)
+          : undefined
         : k === 'theta'
-          ? (r.greeks?.theta ?? 0)
+          ? r.greeks?.theta
           : k === 'iv'
-            ? (r.vol ?? 0)
+            ? r.vol
             : k === 'mid'
-              ? (r.mid ?? 0)
-              : ((r as unknown as Record<string, number | undefined>)[k] ?? -Infinity);
+              ? r.mid
+              : (r as unknown as Record<string, number | undefined>)[k];
+
+function DraftNumInput({ value, onChange, step = 1 }: { value: number; onChange: (n: number) => void; step?: number }) {
+  const [text, setText] = useState(() => String(value));
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (!focused) setText(String(value));
+  }, [value, focused]);
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      step={step}
+      className="input mt-0.5 h-8 w-full text-[13px] text-fg"
+      value={text}
+      onFocus={() => setFocused(true)}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setText(raw);
+        if (raw.trim() === '' || raw === '-' || raw === '.' || raw === '-.' || raw.endsWith('.')) return;
+        const n = Number(raw);
+        if (Number.isFinite(n)) onChange(n);
+      }}
+      onBlur={() => {
+        setFocused(false);
+        const n = Number(text);
+        if (text.trim() !== '' && Number.isFinite(n)) {
+          onChange(n);
+          setText(String(n));
+        } else {
+          setText(String(value));
+        }
+      }}
+    />
+  );
+}
 
 export function OptionScreener({ symbol }: { symbol: string }) {
   const nav = useNavigate();
@@ -68,19 +105,24 @@ export function OptionScreener({ symbol }: { symbol: string }) {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [sort, setSort] = useState<{ k: SortKey; desc: boolean }>({ k: 'volume', desc: true });
+  const reqId = useRef(0);
   const set = (p: Partial<Filters>) => setF((cur) => ({ ...cur, ...p }));
 
   const run = async (filters = f) => {
     const syms = [...new Set(filters.symbols.split(/[\s,;]+/).map((s) => s.trim().toUpperCase()).filter(Boolean))].slice(0, 12);
     if (!syms.length) return;
+    const id = ++reqId.current;
     const out: Row[] = [];
     for (const sym of syms) {
+      if (id !== reqId.current) return;
       setBusy(sym);
       try {
         const base = await fetchOptions(sym);
+        if (id !== reqId.current) return;
         const dates = base.expirations.filter((d) => daysTo(d) >= filters.dteMin && daysTo(d) <= filters.dteMax).slice(0, 40);
         if (!dates.length) continue;
         const res = await fetchOptions(sym, dates);
+        if (id !== reqId.current) return;
         const spot = res.underlying?.price;
         if (!spot) continue;
         const env = { spot, r: res.rate, q: res.divYield };
@@ -104,6 +146,7 @@ export function OptionScreener({ symbol }: { symbol: string }) {
         /* skip symbols without options */
       }
     }
+    if (id !== reqId.current) return;
     setBusy(null);
     setRows(out);
   };
@@ -114,6 +157,11 @@ export function OptionScreener({ symbol }: { symbol: string }) {
     return [...rows].sort((a, b) => {
       const x = sortVal(a, sort.k),
         y = sortVal(b, sort.k);
+      const xm = x === undefined || (typeof x === 'number' && !Number.isFinite(x));
+      const ym = y === undefined || (typeof y === 'number' && !Number.isFinite(y));
+      if (xm && ym) return 0;
+      if (xm) return 1;
+      if (ym) return -1;
       return (x < y ? -1 : x > y ? 1 : 0) * dir;
     });
   }, [rows, sort]);
@@ -121,7 +169,7 @@ export function OptionScreener({ symbol }: { symbol: string }) {
   const num = (k: keyof Filters, label: string, step = 1, title?: string) => (
     <label className="flex flex-col text-[11px] text-muted" title={title}>
       {label}
-      <input type="number" step={step} className="input mt-0.5 h-8 w-full text-[13px] text-fg" value={f[k] as number} onChange={(e) => set({ [k]: Number(e.target.value) } as Partial<Filters>)} />
+      <DraftNumInput value={f[k] as number} step={step} onChange={(n) => set({ [k]: n } as Partial<Filters>)} />
     </label>
   );
   const th = (k: SortKey, label: string, cls = 'text-right') => (
@@ -158,7 +206,14 @@ export function OptionScreener({ symbol }: { symbol: string }) {
             <button
               className="btn-outline h-8 shrink-0 px-2 text-xs"
               title={`Use the stocks and ETFs in ${list.name}`}
-              onClick={() => set({ symbols: list.items.filter((i) => !isSection(i) && /^[A-Z]{1,5}$/.test(i)).slice(0, 12).join(', ') })}
+              onClick={() =>
+                set({
+                  symbols: list.items
+                    .filter((i) => !isSection(i) && !parseOcc(i) && /^(?:\^[A-Z]{2,5}|[A-Z]{1,5}(?:-[A-Z])?)$/.test(i))
+                    .slice(0, 12)
+                    .join(', '),
+                })
+              }
             >
               Watchlist
             </button>

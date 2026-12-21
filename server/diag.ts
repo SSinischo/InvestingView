@@ -1,10 +1,12 @@
 // Diagnostics reports from Settings > Diagnostics (src/pages/DiagPage.tsx). On Amplify the phone writes them to
 // public.diag_reports itself (owner-only by row level security) and this reads them back as service_role. Locally,
 // without Amplify, the local server stores them as files under DATA_DIR/diag.
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './env.ts';
 import { admin } from './notify/amplify.ts';
+import { AuthError } from './db.ts';
 
 export interface DiagReportRow {
   id: string;
@@ -50,11 +52,15 @@ export async function listDiagReports(limit: number, withImages: boolean, sinceI
 
 /** Local-server store (no Amplify): one JSON file per report, named by time so they sort. */
 export function saveLocalDiagReport(report: unknown, images: unknown, owner?: string): { id: string } {
-  if (!report || typeof report !== 'object') throw new Error('Missing report');
-  const imgs = Array.isArray(images) ? images.filter((x): x is string => typeof x === 'string' && x.startsWith('data:image/')).slice(0, 4) : [];
-  const id = String(Date.now());
+  if (!report || typeof report !== 'object' || Array.isArray(report)) throw new AuthError('Missing report', 400);
+  const imgs = Array.isArray(images)
+    ? images.filter((x): x is string => typeof x === 'string' && x.startsWith('data:image/') && x.length <= 4_000_000).slice(0, 4)
+    : [];
+  const id = `${Date.now()}-${randomBytes(3).toString('hex')}`;
   mkdirSync(LOCAL_DIR, { recursive: true });
   const row: DiagReportRow = { id, owner, created: new Date().toISOString(), report, images: imgs };
-  writeFileSync(path.join(LOCAL_DIR, `${id}.json`), JSON.stringify(row));
+  const serialized = JSON.stringify(row);
+  if (serialized.length > 16_000_000) throw new AuthError('Diagnostics report too large', 413);
+  writeFileSync(path.join(LOCAL_DIR, `${id}.json`), serialized);
   return { id };
 }

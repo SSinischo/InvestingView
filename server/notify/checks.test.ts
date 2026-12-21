@@ -112,13 +112,22 @@ describe('moves', () => {
     expect(checkMoves(user({ moves: [rule({})] }), d)[0].key).toContain(':2026-12-15:');
   });
 
-  it('covers one symbol, pre-market moves, and skips option contracts', () => {
-    const pre = q('AMD', { changePercent: 0, marketState: 'PRE', preMarketChangePercent: -7, preMarketPrice: 93 });
+  it('covers one symbol, pre-market moves, ETFs, midnight POSTPOST dedup, and skips option contracts', () => {
+    const pre = q('AMD', { changePercent: 0, marketState: 'PRE', preMarketChangePercent: -7, preMarketPrice: 93, preMarketTime: T });
+    const etfPost = q('SPY', {
+      type: 'ETF',
+      changePercent: 0,
+      marketState: 'POSTPOST',
+      postMarketChangePercent: 6,
+      postMarketPrice: 636,
+      // Trade happened on 2026-12-15 evening NY, check runs after midnight on 2026-12-16
+      postMarketTime: Date.parse('2026-12-16T00:30:00Z'), // 19:30 NY Dec 15
+    });
     const opt = q('AAPL261218C00200000', { type: 'OPTION', changePercent: 80 });
-    const u = user({ moves: [rule({ id: 's', scope: 'symbol', symbol: 'AMD', extended: true }), rule({ id: 'w' })] }, [], ['AAPL261218C00200000']);
-    const ev = checkMoves(u, run([pre, opt]));
-    expect(ev).toHaveLength(1);
-    expect(ev[0].key).toBe('move:s:AMD:2026-12-15:pre:down:5');
+    const afterMidnight = Date.parse('2026-12-16T05:30:00Z'); // 00:30 NY Dec 16
+    const u = user({ moves: [rule({ id: 's', scope: 'symbol', symbol: 'AMD', extended: true }), rule({ id: 'w', extended: true })] }, [], ['SPY', 'AAPL261218C00200000']);
+    const ev = checkMoves(u, run([pre, etfPost, opt], {}, afterMidnight));
+    expect(ev.map((e) => e.key)).toEqual(['move:s:AMD:2026-12-15:pre:down:5', 'move:w:SPY:2026-12-15:post:up:5']);
     expect(ev[0].title).toBe('AMD down 7.0% pre-market');
   });
 
@@ -159,14 +168,34 @@ describe('price alerts', () => {
     const k2 = checkAlerts(user({}, [a]), run([q('AAPL', { price: 210 })], {}, T + 10 * 60_000))[0].key;
     expect(k1).toBe(k2);
   });
+
+  it('tracks continuous extended-hours crossing baselines and suppresses stale-day pct_up on weekends', () => {
+    const extUser = { ...user({}, [alert({ condition: 'crossing_up', value: 200 })]), extendedHours: true };
+    // Transition from PRE (199) to REGULAR (201) still detects crossing via |ext key
+    expect(checkAlerts(extUser, run([q('AAPL', { price: 201, marketState: 'REGULAR' })], { last: { 'AAPL|ext': 199 } }))).toHaveLength(1);
+    // Weekend: Friday quote (+6%) should not re-trigger pct_up on Saturday
+    const saturday = Date.parse('2026-12-19T17:00:00Z');
+    const friQuote = q('AAPL', { price: 200, changePercent: 6, time: Date.parse('2026-12-18T21:00:00Z'), marketState: 'CLOSED' });
+    expect(checkAlerts(user({}, [alert({ condition: 'pct_up', value: 5 })]), run([friQuote], {}, saturday))).toHaveLength(0);
+    // Extended-hours pct_up uses preMarketChangePercent when in PRE
+    const preUser = { ...user({}, [alert({ condition: 'pct_up', value: 5 })]), extendedHours: true };
+    const preQuote = q('AAPL', { price: 100, changePercent: 1, marketState: 'PRE', preMarketPrice: 106, preMarketChangePercent: 6 });
+    expect(checkAlerts(preUser, run([preQuote]))).toHaveLength(1);
+  });
 });
 
 describe('other checks', () => {
-  it('earnings: the morning-of reminder for a confirmed date, and results with the reaction', () => {
+  it('earnings: the morning-of reminder for a confirmed date, Friday evening phrasing, and results with the reaction', () => {
     const reportAt = Date.parse('2026-12-15T21:05:00Z'); // 16:05 NY: after the close
     const quotes = [q('AAPL', { earningsTimestamp: reportAt }), q('NVDA', { earningsTimestamp: reportAt, earningsEstimate: true })];
     const ev = checkEarnings(user({}), run(quotes));
     expect(ev.map((e) => e.title)).toEqual(['AAPL reports earnings today after the close']);
+
+    // Friday evening (18:00 NY) reminder for Monday earnings says "next trading day" instead of "tomorrow"
+    const friEve = Date.parse('2026-12-18T23:00:00Z'); // Fri 18:00 NY
+    const monReport = Date.parse('2026-12-21T13:00:00Z'); // Mon 08:00 NY (BMO)
+    const friEv = checkEarnings(user({ earnings: { ...defaultNotifyPrefs().earnings, upcoming: 'day-before' } }), run([q('AAPL', { earningsTimestamp: monReport })], {}, friEve));
+    expect(friEv[0].title).toBe('AAPL reports earnings next trading day before the open');
 
     const rows = [{ ticker: 'TSLA', startdatetime: '2026-12-15T12:00:00.000Z', startdatetimetype: 'BMO', epsestimate: 1.0, epsactual: 1.2, epssurprisepct: 20 }];
     const res = checkEarnings(user({}), run([q('TSLA', { changePercent: 4 })], { earnings: rows }));

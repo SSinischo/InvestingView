@@ -59,8 +59,14 @@ export function VolatilityTab({ symbol, ov, closes, times, env }: { symbol: stri
     const near = (d: number) => ds.reduce((b, e) => (Math.abs(daysTo(e) - d) < Math.abs(daysTo(b) - d) ? e : b), ds[0]);
     return [...new Set([near(7), near(30), near(90)].filter(isNum))];
   }, [picked, exps]);
-  const smileData = useChains(symbol, chosen.length ? chosen : undefined);
+  const skewExp = useMemo(() => {
+    const ds = exps.map((e) => e.expiration);
+    return ds.length ? ds.reduce((b, e) => (Math.abs(daysTo(e) - 30) < Math.abs(daysTo(b) - 30) ? e : b), ds[0]) : undefined;
+  }, [exps]);
+  const smileData = useChains(symbol, chosen);
   const smileChains = useEnrichedChains(smileData.data?.chains, env);
+  const skewOnlyData = useChains(symbol, skewExp && !chosen.includes(skewExp) ? [skewExp] : []);
+  const skewOnlyChains = useEnrichedChains(skewOnlyData.data?.chains, env);
   const cone = useMemo(() => hvCone(closes), [closes]);
   // HV history: 20- and 60-day realized vol over the last year.
   const hist = useMemoHist(closes, times);
@@ -73,8 +79,8 @@ export function VolatilityTab({ symbol, ov, closes, times, env }: { symbol: stri
   const hv30 = hv(30);
   const c30 = cone.find((c) => c.w === 30);
 
-  // 25-delta skew on the expiry nearest 30 days.
-  const skewChain = smileChains.reduce<(typeof smileChains)[number] | undefined>((b, c) => (!b || Math.abs(daysTo(c.expiration) - 30) < Math.abs(daysTo(b.expiration) - 30) ? c : b), undefined);
+  // 25-delta skew on the expiry nearest 30 days (independent of which smile chips are toggled).
+  const skewChain = smileChains.find((c) => c.expiration === skewExp) ?? skewOnlyChains[0];
   const near25 = (list: { greeks?: { delta: number }; vol?: number }[], target: number) =>
     list.filter((c) => c.greeks && c.vol).reduce<(typeof list)[number] | undefined>((b, c) => (!b || Math.abs(c.greeks!.delta - target) < Math.abs(b.greeks!.delta - target) ? c : b), undefined);
   const p25 = skewChain && near25(skewChain.puts, -0.25),
@@ -168,7 +174,9 @@ export function VolatilityTab({ symbol, ov, closes, times, env }: { symbol: stri
           })}
         </div>
         <Legend items={smileLines.map((l) => ({ label: l.label, color: l.color }))} />
-        {smileData.loading && !smileChains.length ? (
+        {chosen.length === 0 ? (
+          <Empty>Select one or more expirations above.</Empty>
+        ) : smileData.loading && !smileChains.length ? (
           <Spinner className="m-6" />
         ) : (
           <XYChart

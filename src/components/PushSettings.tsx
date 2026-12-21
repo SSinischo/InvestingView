@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BellRing, Send } from 'lucide-react';
 import { ApiError } from '../lib/api';
-import { currentPushSubscription, fetchPushKey, pushSupport, subscribePush } from '../lib/push';
+import { currentPushSubscription, fetchPushKey, pushSupport, subscribePush, unsubscribePush } from '../lib/push';
 import { disablePush, savePushSubscription, sendTestPush, useAuth } from '../store/sync';
 import { toast } from './ui';
 import { setPushOnHere } from '../store/notify';
@@ -17,12 +17,15 @@ export function PushSettings() {
   const [keyError, setKeyError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const [retryNonce, setRetryNonce] = useState(0);
+
   useEffect(() => {
     if (support !== 'ok') return;
     let live = true;
+    setKeyError(null);
     currentPushSubscription()
       .then((sub) => {
-        const on = !!sub && Notification.permission === 'granted';
+        const on = !!sub && !!user && Notification.permission === 'granted';
         setPushOnHere(on);
         if (live) setState(Notification.permission === 'denied' ? 'denied' : on ? 'on' : 'off');
       })
@@ -34,7 +37,7 @@ export function PushSettings() {
     return () => {
       live = false;
     };
-  }, [support]);
+  }, [support, user?.id, retryNonce]);
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -50,10 +53,20 @@ export function PushSettings() {
   const turnOn = () =>
     run(async () => {
       if (!key) throw new Error('Still connecting to the server. Try again in a moment.');
+      let sub;
       try {
-        await savePushSubscription(await subscribePush(key));
+        sub = await subscribePush(key);
       } catch (e) {
         if (Notification.permission === 'denied') setState('denied');
+        throw e;
+      }
+      try {
+        await savePushSubscription(sub);
+      } catch (e) {
+        // Don't leave an unsaved browser subscription behind, which would silence local alerts without server push.
+        await unsubscribePush().catch(() => {});
+        setPushOnHere(false);
+        setState('off');
         throw e;
       }
       setState('on');
@@ -80,7 +93,15 @@ export function PushSettings() {
   else if (support === 'unsupported') body = 'This browser can’t receive push notifications.';
   else if (!user) body = 'Sign in (see Account & sync above) to turn on push notifications for this device.';
   else if (keyError === 'not-configured') body = 'Push notifications aren’t set up on this server yet (it has no VAPID keys).';
-  else if (keyError) body = `Couldn’t reach the server: ${keyError}`;
+  else if (keyError)
+    body = (
+      <span className="flex flex-wrap items-center gap-2">
+        <span>Couldn’t reach the server: {keyError}</span>
+        <button className="btn-outline h-7 text-xs" onClick={() => setRetryNonce((n) => n + 1)}>
+          Retry
+        </button>
+      </span>
+    );
   else if (state === 'denied')
     body = 'Notifications are blocked for StonksView. Allow them in this device’s settings (iPhone: Settings, Notifications, StonksView), then come back here.';
   else if (state === 'loading') body = 'Checking…';

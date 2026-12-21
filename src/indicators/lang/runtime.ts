@@ -407,8 +407,8 @@ function buildBuiltins(): Record<string, Val> {
       const src = N(x);
       const ch = S.change(S.sub(st, 'c'), bar, src, 1);
       const v = rt.ctx.v[bar];
-      const pos = S.sum(S.sub(st, 'p'), bar, ch > 0 ? src * v : 0, N(n));
-      const neg = S.sum(S.sub(st, 'n'), bar, ch < 0 ? src * v : 0, N(n));
+      const pos = S.sum(S.sub(st, 'p'), bar, fin(ch) ? (ch > 0 ? src * v : 0) : NaN, N(n));
+      const neg = S.sum(S.sub(st, 'n'), bar, fin(ch) ? (ch < 0 ? src * v : 0) : NaN, N(n));
       if (!fin(pos) || !fin(neg)) return NaN;
       if (pos === 0 && neg === 0) return 50;
       return neg === 0 ? 100 : 100 - 100 / (1 + pos / neg);
@@ -941,7 +941,7 @@ export class Runtime {
       this.plotData[id] = new Array(this.n).fill(NaN);
       this.plotColors[id] = new Array(this.n);
       this.plotBaseColor[id] = col;
-      if (fin(N(offset)) && N(offset)) this.plotOffset[id] = Math.round(N(offset));
+      if (fin(N(offset)) && N(offset)) this.plotOffset[id] = Math.max(-500, Math.min(500, Math.round(N(offset))));
     }
     const v = num(value);
     this.plotData[id][this.bar] = v;
@@ -949,8 +949,16 @@ export class Runtime {
     if (col) {
       this.plotColors[id][this.bar] = col;
       // Compare against the original color string so constant fade()/rgba() colors don't lock out the Style color picker.
-      if (this.plotBaseColor[id] === undefined) this.plotBaseColor[id] = col;
-      else if (col !== this.plotBaseColor[id]) this.plotVaries.add(id);
+      if (this.plotBaseColor[id] === undefined) {
+        this.plotBaseColor[id] = col;
+        const pm = this.meta.plots.find((p) => p.id === id);
+        if (pm) pm.color = toHex(col);
+        if (this.bar > 0) this.plotVaries.add(id);
+      } else if (col !== this.plotBaseColor[id]) {
+        this.plotVaries.add(id);
+      }
+    } else if (this.plotBaseColor[id] !== undefined) {
+      this.plotVaries.add(id);
     }
     return { kind: 'plot', id, value: v };
   }
@@ -1403,7 +1411,7 @@ export class Runtime {
       const local = this.frame?.locals.has(id);
       if (!local) {
         const g = this.globals.get(id);
-        if (!Array.isArray(g)) {
+        if (!Array.isArray(g) && typeof g !== 'string') {
           const sr = SERIES[id];
           const isGlobal = this.info.globals.has(id);
           if (isGlobal || sr) {
@@ -1420,7 +1428,7 @@ export class Runtime {
       }
     }
     const v = this.eval(e.e);
-    if (Array.isArray(v)) return v[this.listIndex(v, this.eval(e.idx), e)];
+    if (Array.isArray(v) || typeof v === 'string') return v[this.listIndex(v, this.eval(e.idx), e)];
     // Anything else (an expression, a function's local variable): remember its value per bar at this spot.
     const k = this.histOffset(e);
     const h = S.hist(this.state(e), 'h');

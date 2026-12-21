@@ -71,9 +71,17 @@ function hasSiteAccess(authorization: string | undefined, tokenParam?: string | 
   return false;
 }
 
+function hasOperatorSecret(req: Request): boolean {
+  const secret = process.env.NOTIFY_SECRET ?? '';
+  const given = Buffer.from(str(req.headers['x-notify-secret']) ?? '');
+  const expected = Buffer.from(secret);
+  return !!secret && given.length === expected.length && timingSafeEqual(given, expected);
+}
+
 if (SITE_PASSWORD) {
   app.use((req, res, next) => {
     if (hasSiteAccess(req.headers.authorization)) return next();
+    if ((req.path === '/api/notify/run' || req.path === '/api/diag') && hasOperatorSecret(req)) return next();
     res.setHeader('WWW-Authenticate', 'Basic realm="StonksView"');
     res.status(401).send('Authentication required');
   });
@@ -87,7 +95,14 @@ function authRateLimit(req: Request, res: Response, next: NextFunction) {
   const e = authHits.get(key);
   if (!e || e.reset < now) authHits.set(key, { n: 1, reset: now + 60_000 });
   else if (++e.n > 10) return res.status(429).json({ error: 'Too many attempts, try again in a minute' });
-  if (authHits.size > 10_000) for (const [k, v] of authHits) if (v.reset < now) authHits.delete(k);
+  if (authHits.size > 10_000) {
+    for (const [k, v] of authHits) if (v.reset < now) authHits.delete(k);
+    while (authHits.size > 10_000) {
+      const oldest = authHits.keys().next().value;
+      if (oldest === undefined) break;
+      authHits.delete(oldest);
+    }
+  }
   next();
 }
 
@@ -119,6 +134,8 @@ const list = (v: unknown) =>
 
 const api = express.Router();
 
+const clamp = (v: number | undefined, def: number, min: number, max: number) => Math.max(min, Math.min(max, v ?? def));
+
 api.get('/health', h(async () => ({ ok: true, time: Date.now(), stream: hub.stats })));
 api.get('/quote', h(async (req) => getQuotes(list(req.query.symbols).slice(0, 1000))));
 api.get(
@@ -135,7 +152,7 @@ api.get(
     });
   }),
 );
-api.get('/search', h(async (req) => search(str(req.query.q) ?? '', Math.min(int(req.query.count) ?? 20, 50)), 60));
+api.get('/search', h(async (req) => search(str(req.query.q) ?? '', clamp(int(req.query.count), 20, 1, 50)), 60));
 api.get(
   '/spark',
   h(
@@ -165,8 +182,8 @@ api.get(
   '/news',
   h(async (req) => {
     const symbols = list(req.query.symbols);
-    const count = Math.min(int(req.query.count) ?? 20, 100);
-    if (symbols.length) return getNewsMulti(symbols.slice(0, 30), count, Math.min(int(req.query.limit) ?? 100, 200));
+    const count = clamp(int(req.query.count), 20, 1, 100);
+    if (symbols.length) return getNewsMulti(symbols.slice(0, 30), count, clamp(int(req.query.limit), 100, 1, 200));
     return getNews(str(req.query.q) ?? 'stock market', count);
   }, 60),
 );
@@ -175,13 +192,13 @@ api.get('/recommendations/:symbol', h(async (req) => getRecommendations(String(r
 api.get(
   '/screener/predefined/:id',
   h(async (req) =>
-    getPredefinedScreener(String(req.params.id), Math.min(int(req.query.count) ?? 100, 250), int(req.query.offset) ?? 0),
+    getPredefinedScreener(String(req.params.id), clamp(int(req.query.count), 100, 1, 250), Math.max(0, int(req.query.offset) ?? 0)),
   ),
 );
 api.post('/screener', h(async (req) => runScreener(req.body ?? {})));
 api.get(
   '/heatmap',
-  h(async (req) => getHeatmap(Math.min(int(req.query.perSector) ?? 60, 250), str(req.query.region) ?? 'us'), 20),
+  h(async (req) => getHeatmap(clamp(int(req.query.perSector), 60, 1, 250), str(req.query.region) ?? 'us'), 20),
 );
 api.get(
   '/calendar/:type',
@@ -192,18 +209,21 @@ api.get(
       String(req.params.type),
       str(req.query.from) ?? today,
       str(req.query.to) ?? week,
-      int(req.query.offset) ?? 0,
-      int(req.query.size) ?? 100,
+      Math.max(0, int(req.query.offset) ?? 0),
+      clamp(int(req.query.size), 100, 1, 250),
       str(req.query.region) ?? 'us',
     );
   }, 120),
 );
 api.get('/logo/:symbol', async (req, res) => {
   const logo = await getLogo(String(req.params.symbol)).catch(() => null);
-  res.setHeader('Cache-Control', 'public, max-age=604800');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
-  if (!logo) return res.status(404).end();
+  if (!logo) {
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.status(404).end();
+  }
+  res.setHeader('Cache-Control', 'public, max-age=604800');
   res.type(logo.type).send(logo.data);
 });
 
@@ -246,7 +266,8 @@ api.put(
 // The browser subscribes with this key (Settings > Notifications).
 api.get(
   '/push/key',
-  h(async () => {
+  h(async (req) => {
+    rememberHost(req);
     const key = vapidPublicKey();
     if (!key) throw new PushError('Push notifications are not set up on this server (VAPID keys are missing)', 503);
     return { key };
@@ -256,6 +277,7 @@ api.get(
 api.put(
   '/push/subscription',
   h(async (req) => {
+    rememberHost(req);
     savePushSubscription(requireUser(req).id, parseSubscription(req.body), str(req.headers['user-agent']));
     return { ok: true };
   }),
@@ -283,9 +305,14 @@ async function pushStoreFor(req: Request): Promise<PushStore> {
 
 /** Contact push services may use about this sender: VAPID_SUBJECT, else this site's own address. */
 let lastHost = '';
+const validHost = (host: string | undefined) => !!host && host !== 'localhost' && /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i.test(host) && host.includes('.');
+const rememberHost = (req?: Request) => {
+  if (validHost(req?.hostname)) lastHost = req!.hostname;
+};
 const pushSubject = (req?: Request) => {
-  if (req?.hostname && req.hostname !== 'localhost') lastHost = req.hostname;
-  return process.env.VAPID_SUBJECT?.trim() || `https://${req?.hostname || lastHost || 'localhost'}`;
+  rememberHost(req);
+  const host = validHost(req?.hostname) ? req!.hostname : lastHost || 'localhost';
+  return process.env.VAPID_SUBJECT?.trim() || `https://${host}`;
 };
 
 api.post(
@@ -304,7 +331,7 @@ api.post(
 );
 
 // The notification list (this server's own accounts; on Amplify the browser reads push_log itself).
-api.get('/push/log', h(async (req) => listPushLog(requireUser(req).id, Math.min(int(req.query.limit) ?? 200, 500))));
+api.get('/push/log', h(async (req) => listPushLog(requireUser(req).id, clamp(int(req.query.limit), 200, 1, 500))));
 api.delete(
   '/push/log',
   h(async (req) => {
@@ -328,10 +355,7 @@ async function notifyRun(req?: Request) {
 }
 /** Server-operator calls (the notification scheduler, reading diagnostics) carry NOTIFY_SECRET in x-notify-secret. */
 const requireOperator = (req: Request) => {
-  const secret = process.env.NOTIFY_SECRET ?? '';
-  const given = Buffer.from(str(req.headers['x-notify-secret']) ?? '');
-  const expected = Buffer.from(secret);
-  if (!secret || given.length !== expected.length || !timingSafeEqual(given, expected)) throw new AuthError('Not allowed', 403);
+  if (!hasOperatorSecret(req)) throw new AuthError('Not allowed', 403);
 };
 // Amplify runs nothing on a schedule: an outside scheduler (EventBridge) calls this every minute with the secret.
 api.post(
@@ -348,7 +372,7 @@ api.get(
   '/diag',
   h(async (req) => {
     requireOperator(req);
-    return listDiagReports(Math.min(int(req.query.limit) ?? 5, 50), req.query.images !== '0', str(req.query.since));
+    return listDiagReports(clamp(int(req.query.limit), 5, 1, 50), req.query.images !== '0', str(req.query.since));
   }),
 );
 api.post(

@@ -11,13 +11,11 @@ import { openAlertDialog } from '../AlertDialog';
 export const optPx = (v?: number) => (isNum(v) ? v.toFixed(2) : '—');
 export const fmtIv = (v?: number) => (isNum(v) ? `${(v * 100).toFixed(1)}%` : '—');
 export const fmtUsd = (v: number | undefined, digits = 0) =>
-  !isNum(v)
-    ? '—'
-    : v === Infinity
-      ? 'Unlimited'
-      : v === -Infinity
-        ? 'Unlimited'
-        : `${v < 0 ? '−' : ''}$${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+  v === Infinity || v === -Infinity
+    ? 'Unlimited'
+    : !isNum(v)
+      ? '—'
+      : `${v < 0 ? '−' : ''}$${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 export const fmtSigned = (v: number | undefined, digits = 2) => (!isNum(v) ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(digits)}`);
 
 /** Add an option to the strategy builder draft for its underlying. */
@@ -28,7 +26,7 @@ export function addContractLeg(underlying: string, c: EnrichedContract, side: 1 
     qty: side,
     strike: c.strike,
     expiry: c.expiration,
-    price: c.mid ?? price ?? 0,
+    price: price ?? c.mid ?? 0,
     vol: c.vol,
     symbol: c.symbol,
   });
