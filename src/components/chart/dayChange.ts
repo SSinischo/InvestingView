@@ -1,5 +1,6 @@
 import type { Bar } from '../../indicators/registry';
 import { tzOffset } from '../../../shared/tz';
+import { DAY_SHIFT } from '../../lib/session';
 
 export interface DayBaseOptions {
   /** Exchange IANA zone; falls back to `gmtOffset` when missing. */
@@ -17,7 +18,7 @@ export interface DayBaseOptions {
 
 /**
  * For intraday bars, the price each bar's "change on the day" is measured from: the last regular-session
- * close before the bar's exchange-local calendar day. Pre-market, regular and after-hours bars of one day
+ * close before the bar's trading day (from 20:00 the evening before, with extended hours). Overnight, pre-market, regular and after-hours bars of one day
  * share a baseline, so the percentage resets when a new trading day starts. The newest day uses the
  * quote's official figures when available, since the last 1-minute bar can differ from the closing auction.
  */
@@ -25,7 +26,8 @@ export function dayBaselines(bars: Bar[], o: DayBaseOptions): Float64Array {
   const out = new Float64Array(bars.length);
   if (!bars.length) return out;
   const offAt = (t: number) => (o.tz ? tzOffset(t, o.tz) : o.gmtOffset);
-  const dayOf = (t: number) => Math.floor((t + offAt(t)) / 86400);
+  // With extended hours, a trading day starts at 20:00 the evening before, when the overnight session opens.
+  const dayOf = (t: number) => Math.floor((t + offAt(t) + (o.regular ? DAY_SHIFT : 0)) / 86400);
   const isRegular = (t: number) => {
     if (!o.regular) return true;
     const tod = (((t + offAt(t)) % 86400) + 86400) % 86400;

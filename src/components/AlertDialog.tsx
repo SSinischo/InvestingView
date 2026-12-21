@@ -245,8 +245,12 @@ export function AlertEngine() {
         const q = state.quotes[a.symbol];
         // Last session's cached price isn't a market move: wait for a fresh one.
         if (!q?.price || q.stale) continue;
-        const px =
-          ext && q.marketState === 'PRE' && q.preMarketPrice
+        // Once the next trading day has rolled, the quote's price already is the extended-hours trade.
+        const px = q.reg
+          ? ext
+            ? q.price
+            : q.reg.price
+          : ext && q.marketState === 'PRE' && q.preMarketPrice
             ? q.preMarketPrice
             : ext && (q.marketState === 'POST' || q.marketState === 'POSTPOST') && q.postMarketPrice
               ? q.postMarketPrice

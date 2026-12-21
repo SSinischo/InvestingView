@@ -15,6 +15,9 @@ const standalone =
 // leaving should land where the user was, as a native app would (App.tsx records the page as it changes).
 if (standalone && location.pathname === '/' && !location.search) {
   try {
+    // Opt-in (Settings > Mobile & layout): iOS can't tell a swipe-closed app from one it closed in the background.
+    const settings = JSON.parse(localStorage.getItem('sv-settings') ?? 'null') as { state?: { resumeLastPage?: boolean } } | null;
+    if (!settings?.state?.resumeLastPage) throw 0;
     const last = JSON.parse(localStorage.getItem('sv-last-route') ?? 'null') as { path?: string; t?: number } | null;
     if (last?.path && last.path !== '/' && last.path.startsWith('/') && !last.path.startsWith('//') && Date.now() - (last.t ?? 0) < 30 * 60_000)
       history.replaceState(null, '', last.path);

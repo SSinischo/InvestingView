@@ -124,6 +124,8 @@ export interface SettingsState {
   chartScrubToNow: boolean;
   /** Scrubbing the symbol page chart snaps lightly to the open, close, high, low and round times. */
   chartScrubSnap: boolean;
+  /** Home-screen app: a relaunch soon after leaving reopens the last page (else it always starts on the watchlist). */
+  resumeLastPage: boolean;
   timezone: string; // 'exchange' | 'local' | IANA name
   extendedHours: boolean;
   showSparklines: boolean;
@@ -231,6 +233,7 @@ export const useSettings = create<SettingsState>()(
       chartIndPriceLabels: true,
       chartScrubToNow: true,
       chartScrubSnap: true,
+      resumeLastPage: false,
       timezone: 'exchange',
       extendedHours: true,
       ...WATCHLIST_DISPLAY_DEFAULTS,

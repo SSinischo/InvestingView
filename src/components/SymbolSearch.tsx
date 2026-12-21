@@ -125,6 +125,19 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
     return f?.types ? base.filter((r) => f.types!.includes(r.type)) : base;
   }, [results, filter, query]);
 
+  // Feedback for the keyboard's return key in add mode, which adds the highlighted result.
+  const [added, setAdded] = useState<{ symbol: string; already: boolean } | null>(null);
+  const addedTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(addedTimer.current), []);
+  const addFromKey = (r: SearchResult) => {
+    pushRecent(r);
+    const already = list.items.includes(r.symbol);
+    if (!already) addSymbol(r.symbol);
+    setAdded({ symbol: r.symbol, already });
+    window.clearTimeout(addedTimer.current);
+    addedTimer.current = window.setTimeout(() => setAdded(null), 4000);
+  };
+
   const choose = (r: SearchResult) => {
     pushRecent(r);
     if (opts.addMode && !opts.onSelect) {
@@ -143,7 +156,7 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
           <Search size={18} className="text-muted" />
           <input
             ref={inputRef}
-            enterKeyHint="search"
+            enterKeyHint={opts.addMode && !opts.onSelect ? 'go' : 'search'}
             autoComplete="off"
             autoCorrect="off"
             spellCheck={false}
@@ -160,9 +173,12 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
                 e.preventDefault();
               } else if (e.key === 'Enter') {
                 const r = shown[sel] ?? (query.trim() ? { symbol: query.trim().toUpperCase(), name: '', exchange: '', type: '' } : null);
-                if (r) choose(r);
-                // Adding to a watchlist: clear the field for the next ticker (type, Search, type, Search...).
-                if (r && opts.addMode && !opts.onSelect) setQuery('');
+                // Adding to a watchlist: return adds (never removes) the highlighted result and clears the field for
+                // the next ticker (type, Go, type, Go...).
+                if (r && opts.addMode && !opts.onSelect) {
+                  addFromKey(r);
+                  setQuery('');
+                } else if (r) choose(r);
               }
             }}
           />
@@ -214,6 +230,9 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
                   <div>{typeLabel(r.type)}</div>
                   <div>{r.exchange}</div>
                 </div>
+                {opts.addMode && !opts.onSelect && i === sel && query.trim() !== '' && !inList && (
+                  <span className="shrink-0 rounded border border-line px-1.5 py-0.5 text-[10px] font-medium text-muted">Return adds</span>
+                )}
                 {opts.addMode && (
                   <button
                     className={`icon-btn h-9 w-9 ${inList ? 'text-accent' : ''}`}
@@ -234,8 +253,31 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
           {results && !shown.length && <div className="px-4 py-6 text-center text-muted">No symbols match your criteria</div>}
         </div>
         {opts.addMode && (
-          <div className="border-t border-line px-4 py-2 text-xs text-muted">
-            Adding to <span className="font-semibold text-fg">{list.name}</span>
+          <div className="flex min-h-[33px] items-center gap-2 border-t border-line px-4 py-1.5 text-xs text-muted">
+            {added ? (
+              <>
+                <Check size={14} className="shrink-0 text-up" />
+                <span className="min-w-0 flex-1 truncate">
+                  <span className="font-semibold text-fg">{displaySymbol(added.symbol)}</span> {added.already ? 'is already in' : 'added to'}{' '}
+                  <span className="font-semibold text-fg">{list.name}</span>
+                </span>
+                {!added.already && (
+                  <button
+                    className="shrink-0 font-semibold text-accent"
+                    onClick={() => {
+                      removeSymbol(added.symbol);
+                      setAdded(null);
+                    }}
+                  >
+                    Undo
+                  </button>
+                )}
+              </>
+            ) : (
+              <span>
+                Adding to <span className="font-semibold text-fg">{list.name}</span>
+              </span>
+            )}
           </div>
         )}
       </div>

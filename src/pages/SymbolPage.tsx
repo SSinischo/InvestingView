@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Bell, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FlaskConical, LayoutList, Maximize2, MoreHorizontal, Plus, Settings, Share2, ShoppingCart, Star } from 'lucide-react';
 import { useQuote, useQuoteStore } from '../lib/stream';
+import { priceTime, secondaryMove, sessionState } from '../lib/session';
 import { useAsync, useIsMobile, useMediaQuery } from '../hooks/common';
 import { fetchRecommendations, fetchSpark, fetchSummary } from '../lib/api';
 import { changeClass, displaySymbol, fmtChange, fmtCompact, fmtDate, fmtNum, fmtPct, fmtPrice, fmtTime, isNum, typeLabel } from '../lib/format';
@@ -63,6 +64,26 @@ export default function SymbolPage() {
   // A phone turned sideways: the chart fills the screen under the header and scrolls into view.
   const landscapePhone = useMediaQuery('(pointer: coarse) and (orientation: landscape) and (max-height: 500px)');
   const chartBoxRef = useRef<HTMLDivElement>(null);
+  const rangeBarRef = useRef<HTMLDivElement>(null);
+  // Landscape phones: the chart takes the screen height left under the sticky header, with the range buttons below.
+  const [landscapeH, setLandscapeH] = useState<number | null>(null);
+  useEffect(() => {
+    if (!landscapePhone) return setLandscapeH(null);
+    const measure = () => {
+      const page = pageRef.current;
+      const header = page?.firstElementChild as HTMLElement | null | undefined;
+      // The page's own height: whatever the shell (tab bar, safe areas) leaves it.
+      const h = page?.clientHeight || window.innerHeight;
+      setLandscapeH(Math.max(200, Math.floor(h - (header?.offsetHeight ?? 60) - (rangeBarRef.current?.offsetHeight ?? 40))));
+    };
+    measure();
+    const id = setTimeout(measure, 350);
+    window.addEventListener('resize', measure);
+    return () => {
+      clearTimeout(id);
+      window.removeEventListener('resize', measure);
+    };
+  }, [landscapePhone]);
   const q = useQuote(symbol);
   const detail = useCharts((st) => st.detail);
   const updateDetail = useCharts((st) => st.updateDetail);
@@ -168,14 +189,7 @@ export default function SymbolPage() {
     ...(sum?.assetProfile || sum?.summaryProfile || sum?.fundProfile ? [{ id: 'profile' as TabId, label: 'Profile' }] : []),
       ];
 
-  const ext =
-    q && q.type !== 'CRYPTOCURRENCY'
-      ? q.marketState?.startsWith('PRE') && isNum(q.preMarketPrice)
-        ? { label: 'Pre-market', p: q.preMarketPrice, c: q.preMarketChange, cp: q.preMarketChangePercent }
-        : q.marketState !== 'REGULAR' && isNum(q.postMarketPrice)
-          ? { label: q.marketState === 'POST' ? 'After hours' : 'Overnight', p: q.postMarketPrice, c: q.postMarketChange, cp: q.postMarketChangePercent }
-          : null
-      : null;
+  const ext = q ? secondaryMove(q) : null;
 
   return (
     <div ref={pageRef} className="h-full overflow-y-auto overscroll-contain">
@@ -269,20 +283,20 @@ export default function SymbolPage() {
                           : '';
                     const status = (
                       <>
-                        {q.type === 'CRYPTOCURRENCY' ? (
-                          <span className="text-up">● 24/7 market</span>
-                        ) : q.marketState === 'REGULAR' ? (
-                          <span className="text-up">● Market open</span>
-                        ) : q.marketState?.startsWith('PRE') ? (
-                          <span className="text-[#ff9800]">● Pre-market</span>
-                        ) : q.marketState === 'POST' ? (
-                          <span className="text-accent">● After hours</span>
-                        ) : q.marketState === 'POSTPOST' ? (
-                          <span className="text-accent">● Overnight</span>
-                        ) : (
-                          <span>● At close</span>
-                        )}
-                        {q.time ? ` · ${fmtDate(q.time, { month: 'short', day: 'numeric' })} ${fmtTime(q.time, q.timezone)} ${q.timezoneShort ?? ''}` : ''}
+                        {(() => {
+                          const st = sessionState(q);
+                          const t = priceTime(q);
+                          return (
+                            <>
+                              <span className={st.tone === 'up' ? 'text-up' : st.tone === 'pre' ? 'text-[#ff9800]' : st.tone === 'accent' ? 'text-accent' : ''}>● {st.label}</span>
+                              {q.rolled === 'none'
+                                ? ' · no trades yet'
+                                : t
+                                  ? ` · ${fmtDate(t, { month: 'short', day: 'numeric' })} ${fmtTime(t, q.timezone)} ${q.timezoneShort ?? ''}`
+                                  : ''}
+                            </>
+                          );
+                        })()}
                         {q.delay ? ` · Delayed ${q.delay}m` : ' · Real-time'}
                       </>
                     );
@@ -334,7 +348,7 @@ export default function SymbolPage() {
               ref={chartBoxRef}
               className="overflow-hidden border-y border-line md:rounded-lg md:border"
               // Landscape phones: the screen minus the sticky header and the range buttons below the chart.
-              style={{ height: landscapePhone ? 'max(200px, calc(var(--dvh) * 100 - 100px))' : mobile ? 'max(340px, 52dvh)' : 480 }}
+              style={{ height: landscapePhone ? (landscapeH ?? 'max(200px, calc(var(--dvh) * 100 - 100px))') : mobile ? 'max(340px, 52dvh)' : 480 }}
             >
               <ChartWidget
                 chart={chart}
@@ -356,7 +370,7 @@ export default function SymbolPage() {
               />
             </div>
             {/* Range presets */}
-            <div className="no-scrollbar flex items-center gap-0.5 overflow-x-auto border-b border-line px-2 py-1.5 md:px-0">
+            <div ref={rangeBarRef} className="no-scrollbar flex items-center gap-0.5 overflow-x-auto border-b border-line px-2 py-1.5 md:px-0">
               {RANGES.map((r) => (
                 <button
                   key={r.id}

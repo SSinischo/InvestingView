@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ChevronLeft } from 'lucide-react';
 import { cleanMobileTabs, useSettings } from '../store/settings';
+import { logDiag } from '../lib/diagLog';
 
 /**
  * Swipe in from the left edge to go back, for the home-screen app on phones. iOS gives standalone web apps no
@@ -13,13 +14,15 @@ import { cleanMobileTabs, useSettings } from '../store/settings';
 const EDGE = 22; // px from the left edge a swipe must start within
 const TRIGGER = 72; // px of travel that commits the back navigation
 const MAX = 110;
+/** Set once iOS has been seen going back by itself on an edge swipe: from then on this gesture stays out of it. */
+const NATIVE_KEY = 'sv-native-swipe-back';
 
 export function EdgeSwipeBack() {
   const nav = useNavigate();
   const loc = useLocation();
   const tabs = useSettings((s) => s.mobileTabs);
   const [dx, setDx] = useState(0);
-  const g = useRef<{ id: number; x0: number; y0: number; dx: number; locked: boolean } | null>(null);
+  const g = useRef<{ id: number; x0: number; y0: number; dx: number; locked: boolean; idx: number } | null>(null);
   const navRef = useRef(nav);
   navRef.current = nav;
 
@@ -31,18 +34,31 @@ export function EdgeSwipeBack() {
 
   useEffect(() => {
     if (!document.documentElement.classList.contains('standalone')) return;
+    let native = localStorage.getItem(NATIVE_KEY) === '1';
+    const histIdx = () => (window.history.state as { idx?: number } | null)?.idx ?? 0;
+    // Newer iOS versions give home-screen apps their own edge swipe back. If the history moves while a swipe of
+    // ours is under way, that was iOS: going back as well would skip a page, so stand down for good.
+    const pop = () => {
+      if (!g.current) return;
+      native = true;
+      localStorage.setItem(NATIVE_KEY, '1');
+      logDiag('native-swipe-back');
+      cancel();
+    };
     const canGoBack = () => !!(window.history.state as { idx?: number } | null)?.idx;
     const inMain = (t: EventTarget | null) => t instanceof Element && !!t.closest('main');
     // Claim edge touches before the page sees them (the symbol chart would otherwise start panning). Taps still
     // click, since click events are separate.
     const down = (e: PointerEvent) => {
+      if (native) return;
       if (e.pointerType !== 'touch' || e.clientX > EDGE || !eligibleRef.current || !canGoBack() || !inMain(e.target)) return;
       e.stopPropagation();
     };
     const start = (e: TouchEvent) => {
       const t = e.touches[0];
+      if (native) return;
       if (e.touches.length !== 1 || t.clientX > EDGE || !eligibleRef.current || !canGoBack() || !inMain(e.target)) return;
-      g.current = { id: t.identifier, x0: t.clientX, y0: t.clientY, dx: 0, locked: false };
+      g.current = { id: t.identifier, x0: t.clientX, y0: t.clientY, dx: 0, locked: false, idx: histIdx() };
     };
     const move = (e: TouchEvent) => {
       const s = g.current;
@@ -65,18 +81,31 @@ export function EdgeSwipeBack() {
       const s = g.current;
       g.current = null;
       setDx(0);
-      if (s?.locked && s.dx >= TRIGGER) navRef.current(-1);
+      if (!s?.locked || s.dx < TRIGGER) return;
+      // The system may finish its own back navigation just after the finger lifts: give it a moment, and only go
+      // back if it didn't.
+      window.setTimeout(() => {
+        if (histIdx() !== s.idx) {
+          native = true;
+          localStorage.setItem(NATIVE_KEY, '1');
+          logDiag('native-swipe-back');
+          return;
+        }
+        navRef.current(-1);
+      }, 350);
     };
     const cancel = () => {
       g.current = null;
       setDx(0);
     };
+    window.addEventListener('popstate', pop);
     window.addEventListener('pointerdown', down, true);
     window.addEventListener('touchstart', start, { capture: true, passive: true });
     window.addEventListener('touchmove', move, { capture: true, passive: false });
     window.addEventListener('touchend', end, true);
     window.addEventListener('touchcancel', cancel, true);
     return () => {
+      window.removeEventListener('popstate', pop);
       window.removeEventListener('pointerdown', down, true);
       window.removeEventListener('touchstart', start, true);
       window.removeEventListener('touchmove', move, true);

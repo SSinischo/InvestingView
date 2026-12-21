@@ -82,6 +82,8 @@ export function normQuote(q: any): Quote {
     postMarketPrice: num(q.postMarketPrice),
     postMarketChange: num(q.postMarketChange),
     postMarketChangePercent: num(q.postMarketChangePercent),
+    preMarketTime: ms(q.preMarketTime),
+    postMarketTime: ms(q.postMarketTime),
     time: ms(q.regularMarketTime),
     // Yahoo's earningsTimestamp is the latest report, which is already in the past once a company has
     // reported; earningsTimestampStart/End hold the next (often estimated) date. Prefer the upcoming one.

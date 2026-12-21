@@ -54,6 +54,9 @@ export interface Quote {
   postMarketPrice?: number;
   postMarketChange?: number;
   postMarketChangePercent?: number;
+  /** When the pre-market and post-market (or overnight) prices traded, ms. */
+  preMarketTime?: number;
+  postMarketTime?: number;
   time?: number; // ms
   /** Next earnings date when Yahoo has one (else the latest report), ms. */
   earningsTimestamp?: number;

@@ -162,7 +162,8 @@ export interface ExtInfo {
 
 /** The pre- or post-market move to show for a quote, if any. */
 export function extInfo(q: LiveQuote | undefined, mode: ExtMode, afterClose: boolean): ExtInfo | null {
-  if (mode === 'off' || !q || q.type === 'CRYPTOCURRENCY') return null;
+  // Once the next trading day has started, the price and change already are its extended-hours move.
+  if (mode === 'off' || !q || q.type === 'CRYPTOCURRENCY' || q.reg) return null;
   const st = q.marketState ?? '';
   const pre = afterClose ? st.startsWith('PRE') : st === 'PRE';
   const post = afterClose ? st.startsWith('POST') || st === 'CLOSED' : st === 'POST';

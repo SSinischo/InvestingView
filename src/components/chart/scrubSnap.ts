@@ -1,4 +1,5 @@
 import type { Bar } from '../../indicators/registry';
+import { DAY_SHIFT } from '../../lib/session';
 
 /**
  * Light snapping for reading a chart by touch: a finger near a meaningful bar (the session open or close, the
@@ -21,7 +22,7 @@ export interface SnapContext {
 }
 
 /** Catch radius (px) per tier. */
-export const SNAP_RADIUS = [14, 10, 8] as const;
+export const SNAP_RADIUS = [8, 5, 0] as const;
 
 /** Snap candidates that don't depend on what's on screen. */
 export function snapCandidates(bars: Bar[], c: SnapContext): SnapTarget[] {
@@ -29,7 +30,8 @@ export function snapCandidates(bars: Bar[], c: SnapContext): SnapTarget[] {
   if (bars.length < 2) return out;
   const local = (t: number) => t + c.offAt(t);
   if (c.intraday) {
-    const day = (t: number) => Math.floor(local(t) / 86400);
+    // A stock's trading day starts with the overnight session at 20:00 the evening before.
+    const day = (t: number) => Math.floor((local(t) + (c.regular ? DAY_SHIFT : 0)) / 86400);
     const tod = (t: number) => ((local(t) % 86400) + 86400) % 86400;
     const isReg = (t: number) => !c.regular || (tod(t) >= c.regular[0] && tod(t) < c.regular[1]);
     for (let i = 0; i < bars.length; i++) {
@@ -41,7 +43,7 @@ export function snapCandidates(bars: Bar[], c: SnapContext): SnapTarget[] {
       if (c.regular && reg && (newDay || !isReg(prev!.t))) out.push({ i, tier: 0, label: 'Open' });
       // The newest bar of a live session isn't the close yet, so a close needs a later bar after it.
       else if (c.regular && reg && next && (day(next.t) !== day(t) || !isReg(next.t))) out.push({ i, tier: 0, label: 'Close' });
-      else if (newDay) out.push({ i, tier: 1, label: c.regular && !reg ? 'Pre-market' : undefined });
+      else if (newDay) out.push({ i, tier: 1, label: c.regular && !reg ? (tod(t) >= c.regular[1] ? 'Overnight' : 'Pre-market') : undefined });
       else if (tod(t) % 3600 === 0) out.push({ i, tier: 2 });
     }
   } else {
@@ -70,7 +72,11 @@ export function pickSnap(
   xOf: (i: number) => number | null,
 ): { i: number; label?: string; snapped: boolean } {
   if (to < from) return { i: raw, snapped: false };
-  const targets = cands.filter((t) => t.i >= from && t.i <= to);
+  let targets = cands.filter((t) => t.i >= from && t.i <= to);
+  // Session opens and closes are strong targets on a one-day chart; across several days there are two a day and
+  // they would catch the finger nearly everywhere, so they count as weak ones (kept only when spread out).
+  const sessionMarks = targets.filter((t) => t.tier === 0).length;
+  if (sessionMarks > 2) targets = targets.map((t) => (t.tier === 0 ? { ...t, tier: 1 as const } : t));
   let hi = from,
     lo = from;
   for (let i = from + 1; i <= to; i++) {
@@ -84,6 +90,7 @@ export function pickSnap(
   let bestD = Infinity;
   for (const t of targets) {
     const r = SNAP_RADIUS[t.tier];
+    if (r <= 0) continue;
     // Weak targets packed closer than a few catch radii apart would make the whole chart sticky.
     if (t.tier > 0 && width / counts[t.tier] < 4 * r) continue;
     const tx = xOf(t.i);

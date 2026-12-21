@@ -4,8 +4,10 @@ import type { Quote, Tick } from '../../shared/types';
 import { ApiError, fetchQuotes, TOKEN_KEY } from './api';
 import { BrowserFeeds } from './feeds';
 import { useFeedSettings } from '../store/feeds';
+import { roll, unroll, type Rolled } from './session';
 
-export type LiveQuote = Quote & {
+export type LiveQuote = Quote &
+  Rolled & {
   dir?: 1 | -1;
   tickAt?: number;
   /** Last session's quote, loaded from this device at startup and not refreshed yet: show it, but don't act on it. */
@@ -25,7 +27,7 @@ function loadCachedQuotes(): Record<string, LiveQuote> {
     const { at, q } = JSON.parse(raw) as { at?: number; q?: Quote[] };
     if (!Array.isArray(q) || !at || !(Date.now() - at < CACHE_MAX_AGE)) return {};
     const out: Record<string, LiveQuote> = {};
-    for (const x of q) if (x && typeof x.symbol === 'string' && typeof x.price === 'number') out[x.symbol] = { ...x, stale: true };
+    for (const x of q) if (x && typeof x.symbol === 'string' && typeof x.price === 'number') out[x.symbol] = roll({ ...x, stale: true } as LiveQuote);
     return out;
   } catch {
     return {};
@@ -49,27 +51,24 @@ export const useQuoteStore = create<QuoteState>((set) => ({
     set((s) => {
       const next = { ...s.quotes };
       for (const q of qs) {
-        const prev = next[q.symbol];
+        // Merging works on the regular-session figures; the day's displayed move is derived again at the end.
+        const prev = next[q.symbol] ? unroll(next[q.symbol]) : undefined;
         // Keep the streamed (fresher) price if the REST snapshot is older, without blocking newer REST extended-hours updates.
         const prevRecent = prev?.time && q.time && prev.time > q.time && prev.tickAt && prev.time - q.time < 4 * 3600_000;
+        let m: LiveQuote;
         if (prevRecent) {
           const sameReg = prev.marketState === 'REGULAR' || q.marketState === 'REGULAR';
-          next[q.symbol] = {
+          m = {
             ...q,
             ...(sameReg ? { price: prev.price, change: prev.change, changePercent: prev.changePercent } : {}),
             bid: prev.bid ?? q.bid,
             ask: prev.ask ?? q.ask,
-            preMarketPrice: q.preMarketPrice ?? prev.preMarketPrice,
-            preMarketChange: q.preMarketChange ?? prev.preMarketChange,
-            preMarketChangePercent: q.preMarketChangePercent ?? prev.preMarketChangePercent,
-            postMarketPrice: q.postMarketPrice ?? prev.postMarketPrice,
-            postMarketChange: q.postMarketChange ?? prev.postMarketChange,
-            postMarketChangePercent: q.postMarketChangePercent ?? prev.postMarketChangePercent,
             time: prev.time,
             dir: prev.dir,
             tickAt: prev.tickAt,
           };
-        } else next[q.symbol] = { ...prev, ...q, dir: prev?.dir, tickAt: prev?.tickAt, stale: undefined };
+        } else m = { ...prev, ...q, dir: prev?.dir, tickAt: prev?.tickAt, stale: undefined };
+        next[q.symbol] = roll(keepNewerExt(m, prev));
       }
       return { quotes: next };
     }),
@@ -77,7 +76,7 @@ export const useQuoteStore = create<QuoteState>((set) => ({
     set((s) => {
       const next = { ...s.quotes };
       for (const t of ts) {
-        const prev = next[t.s];
+        const prev = next[t.s] ? unroll(next[t.s]) : undefined;
         if (!prev) continue;
         const q: LiveQuote = { ...prev };
         const isCryptoLike = prev.type === 'CRYPTOCURRENCY' || prev.type === 'CURRENCY' || prev.type === 'FUTURE';
@@ -91,12 +90,14 @@ export const useQuoteStore = create<QuoteState>((set) => ({
             q.preMarketPrice = t.p;
             q.preMarketChange = t.p - base;
             q.preMarketChangePercent = base ? ((t.p - base) / base) * 100 : undefined;
+            q.preMarketTime = Math.max(prev.preMarketTime ?? 0, t.t);
           } else {
             const old = prev.postMarketPrice ?? base;
             q.dir = t.p > old ? 1 : t.p < old ? -1 : prev.dir;
             q.postMarketPrice = t.p;
             q.postMarketChange = t.p - base;
             q.postMarketChangePercent = base ? ((t.p - base) / base) * 100 : undefined;
+            q.postMarketTime = Math.max(prev.postMarketTime ?? 0, t.t);
           }
         } else {
           q.dir = t.p > prev.price ? 1 : t.p < prev.price ? -1 : prev.dir;
@@ -109,16 +110,41 @@ export const useQuoteStore = create<QuoteState>((set) => ({
           if (t.l) q.low = t.l;
           if (t.o) q.open = t.o;
           if (t.v) q.volume = t.v;
+          q.time = Math.max(prev.time ?? 0, t.t);
         }
         if (t.b) q.bid = t.b;
         if (t.a) q.ask = t.a;
-        q.time = Math.max(prev.time ?? 0, t.t);
+        // An extended-hours trade dates its own price, not the regular session's: the time stays the last regular
+        // trade's, so the new trading day can be told apart (see session.ts).
+        if (isCryptoLike) q.time = Math.max(prev.time ?? 0, t.t);
         q.tickAt = Date.now();
-        next[t.s] = q;
+        next[t.s] = roll(q);
       }
       return { quotes: next };
     }),
 }));
+
+/**
+ * A REST snapshot's extended-hours fields can be older than the streamed ones (Yahoo's quote carries no overnight
+ * trades, so its post-market price stops at 20:00): keep whichever side traded last.
+ */
+function keepNewerExt(m: LiveQuote, prev: LiveQuote | undefined): LiveQuote {
+  if (!prev) return m;
+  const out = { ...m };
+  if ((prev.preMarketTime ?? 0) > (m.preMarketTime ?? 0) && prev.preMarketPrice !== undefined) {
+    out.preMarketPrice = prev.preMarketPrice;
+    out.preMarketChange = prev.preMarketChange;
+    out.preMarketChangePercent = prev.preMarketChangePercent;
+    out.preMarketTime = prev.preMarketTime;
+  }
+  if ((prev.postMarketTime ?? 0) > (m.postMarketTime ?? 0) && prev.postMarketPrice !== undefined) {
+    out.postMarketPrice = prev.postMarketPrice;
+    out.postMarketChange = prev.postMarketChange;
+    out.postMarketChangePercent = prev.postMarketChangePercent;
+    out.postMarketTime = prev.postMarketTime;
+  }
+  return out;
+}
 
 type TickListener = (ticks: Tick[]) => void;
 
@@ -476,7 +502,7 @@ class StreamClient {
       if (!feedsLive && !this.streaming)
         for (const q of qs) {
           const prev = before[q.symbol];
-          if (prev && !prev.stale && q.price && q.time && q.price !== prev.price && q.time > (prev.time ?? 0))
+          if (prev && !prev.stale && q.price && q.time && q.price !== (prev.reg?.price ?? prev.price) && q.time > (prev.time ?? 0))
             ticks.push({ s: q.symbol, p: q.price, t: q.time, v: q.volume, mh: 1 });
         }
       useQuoteStore.getState().applyQuotes(qs);

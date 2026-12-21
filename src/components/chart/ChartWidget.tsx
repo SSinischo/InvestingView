@@ -22,6 +22,7 @@ import { openOrderTicket } from '../OrderTicket';
 import { syncBus } from './syncBus';
 import { useIsMobile } from '../../hooks/common';
 import { localDateUtc, tzOffset } from '../../../shared/tz';
+import { tradingDayStartOf } from '../../lib/session';
 import { dayBaselines } from './dayChange';
 import { pickSnap, snapCandidates, type SnapContext } from './scrubSnap';
 import type { Bar } from '../../indicators/registry';
@@ -293,7 +294,8 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
         const { bars, tz, gmtOffset, allDay, regular } = sessionRef.current;
         const last = bars[bars.length - 1]?.t;
         if (last === undefined) return;
-        const dayStart = (t: number) => localDateUtc(t, tz, gmtOffset) - (tz ? tzOffset(t, tz) : gmtOffset);
+        // Stocks' trading day starts with the overnight session at 20:00 the evening before (see session.ts).
+        const dayStart = (t: number) => (regular ? tradingDayStartOf(t, tz, gmtOffset) : localDateUtc(t, tz, gmtOffset) - (tz ? tzOffset(t, tz) : gmtOffset));
         if (r === 'session') return engine.showRange(allDay ? last - 86400 : dayStart(last));
         const n = Math.max(1, r.sessions);
         if (allDay) return engine.showRange(last - n * 86400);
@@ -436,18 +438,23 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   // ---------------------------------------------------------------- legend values
   const isEq = quote?.type === 'EQUITY' || quote?.type === 'ETF';
   const preMkt = !!quote?.marketState?.startsWith('PRE');
-  const lastClose = preMkt ? quote?.price : undefined;
+  // Once the next trading day has rolled, the quote's price is the overnight or pre-market trade: the day's
+  // baseline is the last regular close kept in reg.
+  const lastClose = quote?.reg ? quote.reg.price : preMkt ? quote?.price : undefined;
+  const newDay = preMkt || !!quote?.reg;
   const dayBase = useMemo(() => {
     if (!(props.dayChange || props.windowChange) || data.iv.kind !== 'intraday' || replay?.active) return null;
     return dayBaselines(shownBars, {
       tz: data.meta.timezone,
       gmtOffset: data.meta.gmtOffset,
       regular: isEq ? regular : undefined,
-      prevClose: quote?.prevClose,
+      // While the quote shows the next day's move, its prevClose is the last close: the latest regular day's own
+      // baseline is the close before it.
+      prevClose: quote?.reg ? quote.reg.prevClose : quote?.prevClose,
       lastClose,
-      preMarket: preMkt,
+      preMarket: newDay,
     });
-  }, [props.dayChange, props.windowChange, data.iv.kind, replay?.active, shownBars, data.meta.timezone, data.meta.gmtOffset, isEq, regular, quote?.prevClose, lastClose, preMkt]);
+  }, [props.dayChange, props.windowChange, data.iv.kind, replay?.active, shownBars, data.meta.timezone, data.meta.gmtOffset, isEq, regular, quote?.prevClose, quote?.reg?.prevClose, lastClose, newDay]);
   const fmtBarTime = (t: number, withDate = true) =>
     data.iv.kind === 'intraday'
       ? new Date(t * 1000).toLocaleString('en-US', { ...(withDate ? { month: 'short', day: 'numeric' } : {}), hour: 'numeric', minute: '2-digit', timeZone: tz })

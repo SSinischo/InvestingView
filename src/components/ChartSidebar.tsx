@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { secondaryMove, sessionState } from '../lib/session';
 import { useNavigate } from 'react-router-dom';
 import { Activity, Bell, Eye, EyeOff, Layers, List, Newspaper, StickyNote, Trash2, Wallet, X } from 'lucide-react';
 import { useQuote } from '../lib/stream';
@@ -82,12 +83,7 @@ export function SymbolDetails({ symbol }: { symbol: string }) {
     return ((q.price - spark.c[i]) / spark.c[i]) * 100;
   };
   if (!q) return <div className="p-4 text-sm text-muted">Loading…</div>;
-  const ext =
-    q.marketState?.startsWith('PRE') && isNum(q.preMarketPrice)
-      ? { label: 'Pre-market', p: q.preMarketPrice, c: q.preMarketChange, cp: q.preMarketChangePercent }
-      : q.marketState !== 'REGULAR' && isNum(q.postMarketPrice)
-        ? { label: 'Post-market', p: q.postMarketPrice, c: q.postMarketChange, cp: q.postMarketChangePercent }
-        : null;
+  const ext = secondaryMove(q);
   const range = (lo?: number, hi?: number, v?: number) =>
     isNum(lo) && isNum(hi) && isNum(v) && hi > lo ? (
       <div className="mt-1">
@@ -118,19 +114,10 @@ export function SymbolDetails({ symbol }: { symbol: string }) {
           {fmtChange(q.change, q.priceHint, q.price)} ({fmtPct(q.changePercent)})
         </span>
         <div className="mt-0.5 text-[11px] text-muted">
-          {q.type === 'CRYPTOCURRENCY' ? (
-            <span className="text-up">● 24/7 market</span>
-          ) : q.marketState === 'REGULAR' ? (
-            <span className="text-up">● Market open</span>
-          ) : q.marketState?.startsWith('PRE') ? (
-            <span className="text-[#ff9800]">● Pre-market</span>
-          ) : q.marketState === 'POST' ? (
-            <span className="text-accent">● After hours</span>
-          ) : q.marketState === 'POSTPOST' ? (
-            <span className="text-accent">● Overnight</span>
-          ) : (
-            '● Market closed'
-          )}
+          {(() => {
+            const st = sessionState(q);
+            return <span className={st.tone === 'up' ? 'text-up' : st.tone === 'pre' ? 'text-[#ff9800]' : st.tone === 'accent' ? 'text-accent' : ''}>● {st.label}</span>;
+          })()}
           {q.delay ? ` · Delayed ${q.delay} min` : ' · Real-time'}
         </div>
         {ext && (

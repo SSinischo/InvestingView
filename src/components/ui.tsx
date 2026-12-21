@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, X } from 'lucide-react';
 import { useIsMobile, useKeyboardInset } from '../hooks/common';
@@ -138,7 +138,7 @@ export function Modal({
       className={`fixed inset-0 z-50 flex bg-black/50 ${asSheet ? 'items-end' : 'items-center justify-center p-4'}`}
       // With the keyboard up, cover exactly the visible area (the visual viewport) so the sheet's top can't be
       // pushed above the screen edge however iOS has panned the page.
-      style={asSheet && kb.inset ? { top: kb.top, bottom: 'auto', height: kb.height } : undefined}
+      style={asSheet && kb.inset ? kbOverlay(kb) : undefined}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
@@ -151,7 +151,7 @@ export function Modal({
         style={
           asSheet
             ? {
-                ...(kb.inset ? { maxHeight: kb.height - 8, ...(full ? { height: kb.height - 8 } : {}), paddingBottom: 0 } : {}),
+                ...(kb.inset ? { maxHeight: kbSheetMax(kb, 8), ...(full ? { height: kbSheetMax(kb, 8) } : {}), paddingBottom: 0 } : {}),
                 ...(drag.dy ? { transform: `translateY(${drag.dy}px)`, transition: 'none' } : {}),
               }
             : { maxWidth: width }
@@ -179,6 +179,18 @@ export function Modal({
     document.body,
   );
 }
+
+/**
+ * A sheet's backdrop while the keyboard is up: it covers exactly the visible area (the visual viewport), so the
+ * sheet's top can't be pushed above the screen edge however iOS has panned the page. The visible area starts at
+ * the screen's top, under the status bar and iOS's frosted band, so the sheet keeps clear of that. The shadow
+ * dims what shows outside it too, such as the page behind the keyboard's translucent toolbar.
+ */
+function kbOverlay(kb: { top: number; height: number }): CSSProperties {
+  return { top: kb.top, bottom: 'auto', height: kb.height, paddingTop: 'var(--safe-top)', boxShadow: '0 0 0 100vmax rgb(0 0 0 / 0.5)' };
+}
+/** The tallest a sheet can be above the keyboard, below the status bar. */
+const kbSheetMax = (kb: { height: number }, gap: number) => `calc(${kb.height - gap}px - var(--safe-top))`;
 
 // ------------------------------------------------------------------ Popover menu
 export interface MenuItem {
@@ -257,11 +269,11 @@ export function Popover({
   if (!open) return null;
   if (asSheet)
     return createPortal(
-      <div className="fixed inset-0 z-[60] flex items-end bg-black/50" style={kb.inset ? { top: kb.top, bottom: 'auto', height: kb.height } : undefined} onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="fixed inset-0 z-[60] flex items-end bg-black/50" style={kb.inset ? kbOverlay(kb) : undefined} onClick={(e) => e.target === e.currentTarget && onClose()}>
         <div
           ref={ref}
           style={{
-            ...(kb.inset ? { maxHeight: kb.height - 12, paddingBottom: 0 } : {}),
+            ...(kb.inset ? { maxHeight: kbSheetMax(kb, 12), paddingBottom: 0 } : {}),
             ...(drag.dy ? { transform: `translateY(${drag.dy}px)`, transition: 'none' } : {}),
           }}
           {...drag.contentProps}

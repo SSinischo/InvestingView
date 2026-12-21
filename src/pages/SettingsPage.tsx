@@ -349,6 +349,16 @@ export default function SettingsPage() {
               )}
             </div>
           </div>
+          <Toggle
+            label={
+              <span>
+                <span className="block">Reopen the last page (home-screen app)</span>
+                <span className="block text-xs text-muted">Within 30 minutes of leaving. iOS can't tell a swiped-away app from one it closed in the background; off, every launch starts on the watchlist</span>
+              </span>
+            }
+            checked={s.resumeLastPage}
+            onChange={(v) => s.set({ resumeLastPage: v })}
+          />
           <Toggle label="Show market index strip" checked={s.showMarketStrip} onChange={(v) => s.set({ showMarketStrip: v })} />
           {s.showMarketStrip && (
             <div className="flex items-center justify-between gap-3 py-1.5">
