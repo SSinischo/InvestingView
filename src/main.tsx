@@ -2,6 +2,10 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import './index.css';
+import { installDiagLog } from './lib/diagLog';
+
+// Settings > Diagnostics: record viewport and keyboard events from launch, so a report covers the moment it went wrong.
+installDiagLog();
 
 // Launched from the home screen: behave like a native app rather than a web page.
 const standalone =

@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Cloud, Download, LogOut, RefreshCw, Upload } from 'lucide-react';
+import { Activity, Cloud, Download, LogOut, RefreshCw, Upload } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { accountIdKind, minPasswordLength, useAuth } from '../store/sync';
 import {
   cleanMobileTabs,
@@ -447,6 +448,12 @@ export default function SettingsPage() {
         </Card>
         <Card title="Market data">
           <DataSources />
+        </Card>
+        <Card title="Diagnostics">
+          <p className="mb-2 text-sm text-muted">Something on screen not right? Send a report of what this device reports about its screen and keyboard, with screenshots.</p>
+          <Link to="/diag" className="btn-outline inline-flex">
+            <Activity size={15} /> Open diagnostics
+          </Link>
         </Card>
         <Card title="Keyboard shortcuts">
           {SHORTCUTS.map(([k, v]) => (

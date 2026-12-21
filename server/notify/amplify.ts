@@ -7,7 +7,7 @@ import { STATE_KEYS, type NotifyDb, type NotifyUserRow } from './store.ts';
 let client: Promise<any> | null = null;
 
 /** A service_role client: it bypasses row level security, so it never serves a user's own request. */
-function admin(): Promise<any> {
+export function admin(): Promise<any> {
   client ??= (async () => {
     const url = process.env.AMPLIFY_BACKEND_URL;
     if (!url) throw new Error('AMPLIFY_BACKEND_URL is not set');

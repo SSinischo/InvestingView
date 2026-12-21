@@ -32,6 +32,7 @@ import { OrderTicketHost } from './components/OrderTicket';
 import { DynamicListDialogHost } from './components/DynamicListDialog';
 import { setForcedLandscape } from './lib/forceLandscape';
 import { EdgeSwipeBack } from './components/EdgeSwipeBack';
+import { logDiag } from './lib/diagLog';
 
 const WatchlistPage = lazy(() => import('./pages/WatchlistPage'));
 const MarketsPage = lazy(() => import('./pages/MarketsPage'));
@@ -46,6 +47,7 @@ const AlertsPage = lazy(() => import('./pages/AlertsPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const MorePage = lazy(() => import('./pages/MorePage'));
 const OptionsPage = lazy(() => import('./pages/OptionsPage'));
+const DiagPage = lazy(() => import('./pages/DiagPage'));
 const ScriptingGuidePage = lazy(() => import('./pages/ScriptingGuidePage'));
 
 const UI_SCALE_PX: Record<UiScale, string> = { sm: '13px', md: '14px', lg: '15px', xl: '16px' };
@@ -256,6 +258,7 @@ function GlobalKeys() {
 function RouteMemory() {
   const loc = useLocation();
   const path = loc.pathname + loc.search;
+  useEffect(() => logDiag('route'), [path]);
   useEffect(() => {
     const save = () => {
       try {
@@ -358,6 +361,7 @@ function Shell() {
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/more" element={<MorePage />} />
             <Route path="/guide/scripting" element={<ScriptingGuidePage />} />
+            <Route path="/diag" element={<DiagPage />} />
             <Route path="*" element={<div className="p-8 text-center text-muted">Page not found</div>} />
           </Routes>
         </Suspense>

@@ -26,7 +26,11 @@
     "/portfolio": { "to": "/index.html" },
     "/alerts": { "to": "/index.html" },
     "/settings": { "to": "/index.html" },
-    "/more": { "to": "/index.html" }
+    "/more": { "to": "/index.html" },
+    "/options": { "to": "/index.html" },
+    "/options/*": { "to": "/index.html" },
+    "/guide/*": { "to": "/index.html" },
+    "/diag": { "to": "/index.html" }
   },
   "spa_fallback": "/index.html",
   "env": {

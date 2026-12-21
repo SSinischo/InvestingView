@@ -9,3 +9,4 @@ build/
 
 .secrets/
 /amplify.local.json
+.diag/

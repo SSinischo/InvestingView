@@ -67,6 +67,8 @@ interface AccountBackend {
   /** The notification list, newest first. */
   notifications(): Promise<NotifyLogEntry[]>;
   clearNotifications(): Promise<void>;
+  /** Uploads a diagnostics report (Settings > Diagnostics) with optional screenshots as data URLs. */
+  sendDiag(report: object, images: string[]): Promise<{ id: string }>;
 }
 
 /** This server's own accounts (SQLite in DATA_DIR): npm start, Docker. */
@@ -102,6 +104,7 @@ const serverBackend: AccountBackend = {
   async clearNotifications() {
     await api('/push/log', { method: 'DELETE' });
   },
+  sendDiag: (report, images) => api<{ id: string }>('/diag', { method: 'POST', json: { report, images }, timeoutMs: 60_000 }),
 };
 
 const AMPLIFY_URL: string = import.meta.env.AMPLIFY_BACKEND_URL ?? '';
@@ -191,6 +194,12 @@ const amplifyBackend: AccountBackend = {
     const b = await amplify();
     const { error } = await b.from('push_log').delete().not('id', 'is', null);
     if (error) throw new Error(error.message);
+  },
+  async sendDiag(report, images) {
+    const b = await amplify();
+    const { data, error } = await b.from('diag_reports').insert({ report, images }).select('id').single();
+    if (error) throw new Error(error.message);
+    return { id: String(data.id) };
   },
 };
 
@@ -421,4 +430,10 @@ export function SyncManager() {
     };
   }, []);
   return null;
+}
+
+/** Uploads a diagnostics report as the signed-in user (Settings > Diagnostics). */
+export async function sendDiagReport(report: object, images: string[]) {
+  if (!useAuth.getState().user) throw new Error('Sign in first (Settings > Account & sync): reports are stored under your account.');
+  return backend.sendDiag(report, images);
 }

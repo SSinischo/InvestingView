@@ -45,6 +45,7 @@ import { runNotifications } from './notify/run.ts';
 import { amplifyNotifyDb } from './notify/amplify.ts';
 import { amplifyPushStore, isPushEndpoint, parseSubscription, PushError, sendToAll, vapidPublicKey, type PushStore } from './push.ts';
 import { yahoo, YahooError } from './yahoo.ts';
+import { listDiagReports, saveLocalDiagReport } from './diag.ts';
 
 const app = express();
 app.disable('x-powered-by');
@@ -325,15 +326,37 @@ async function notifyRun(req?: Request) {
     notifyRunning = false;
   }
 }
+/** Server-operator calls (the notification scheduler, reading diagnostics) carry NOTIFY_SECRET in x-notify-secret. */
+const requireOperator = (req: Request) => {
+  const secret = process.env.NOTIFY_SECRET ?? '';
+  const given = Buffer.from(str(req.headers['x-notify-secret']) ?? '');
+  const expected = Buffer.from(secret);
+  if (!secret || given.length !== expected.length || !timingSafeEqual(given, expected)) throw new AuthError('Not allowed', 403);
+};
 // Amplify runs nothing on a schedule: an outside scheduler (EventBridge) calls this every minute with the secret.
 api.post(
   '/notify/run',
   h(async (req) => {
-    const secret = process.env.NOTIFY_SECRET ?? '';
-    const given = Buffer.from(str(req.headers['x-notify-secret']) ?? '');
-    const expected = Buffer.from(secret);
-    if (!secret || given.length !== expected.length || !timingSafeEqual(given, expected)) throw new AuthError('Not allowed', 403);
+    requireOperator(req);
     return notifyRun(req);
+  }),
+);
+
+// Diagnostics reports (Settings > Diagnostics): read by the operator (scripts/fetch-diag.mjs). On Amplify the
+// phone writes them to the database itself; the local server stores them for signed-in users.
+api.get(
+  '/diag',
+  h(async (req) => {
+    requireOperator(req);
+    return listDiagReports(Math.min(int(req.query.limit) ?? 5, 50), req.query.images !== '0', str(req.query.since));
+  }),
+);
+api.post(
+  '/diag',
+  h(async (req) => {
+    if (process.env.AMPLIFY_BACKEND_URL) throw new AuthError('Reports are stored in the database here', 400);
+    const u = requireUser(req);
+    return saveLocalDiagReport(req.body?.report, req.body?.images, u.username);
   }),
 );
 
