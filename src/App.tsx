@@ -31,6 +31,7 @@ import { IndicatorDialogsHost } from './components/chart/IndicatorDialogs';
 import { OrderTicketHost } from './components/OrderTicket';
 import { DynamicListDialogHost } from './components/DynamicListDialog';
 import { setForcedLandscape } from './lib/forceLandscape';
+import { EdgeSwipeBack } from './components/EdgeSwipeBack';
 
 const WatchlistPage = lazy(() => import('./pages/WatchlistPage'));
 const MarketsPage = lazy(() => import('./pages/MarketsPage'));
@@ -327,6 +328,7 @@ function Shell() {
         </Suspense>
       </main>
       {mobile && !hideTabs && <MobileTabs />}
+      {mobile && <EdgeSwipeBack />}
     </div>
   );
 }
