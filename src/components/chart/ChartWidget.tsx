@@ -272,8 +272,14 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   }, [engine, alerts, position, orders, chart.symbol, quote?.price, settings.upColor, settings.downColor]);
 
   // ---------------------------------------------------------------- events
-  const sessionRef = useRef({ bars: data.bars, tz: data.meta.timezone, gmtOffset: data.meta.gmtOffset, allDay: false });
-  sessionRef.current = { bars: data.bars, tz: data.meta.timezone, gmtOffset: data.meta.gmtOffset, allDay: quote?.type === 'CRYPTOCURRENCY' || quote?.type === 'CURRENCY' };
+  const sessionRef = useRef<{ bars: Bar[]; tz?: string; gmtOffset: number; allDay: boolean; regular?: [number, number] }>({ bars: data.bars, tz: data.meta.timezone, gmtOffset: data.meta.gmtOffset, allDay: false });
+  sessionRef.current = {
+    bars: data.bars,
+    tz: data.meta.timezone,
+    gmtOffset: data.meta.gmtOffset,
+    allDay: quote?.type === 'CRYPTOCURRENCY' || quote?.type === 'CURRENCY',
+    regular: quote?.type === 'EQUITY' || quote?.type === 'ETF' ? regular : undefined,
+  };
   const applyRange = useCallback(
     (r: RangeSpec) => {
       if (!engine || !engine.barCount) return;
@@ -284,21 +290,34 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
       else if (r === 'session' || typeof r === 'object') {
         // TradingView-style 1D: the latest trading day (including extended hours when shown), not a rolling 24h
         // window that drags in yesterday's afternoon. Round-the-clock markets keep rolling 24-hour days.
-        const { bars, tz, gmtOffset, allDay } = sessionRef.current;
+        const { bars, tz, gmtOffset, allDay, regular } = sessionRef.current;
         const last = bars[bars.length - 1]?.t;
         if (last === undefined) return;
-        const n = r === 'session' ? 1 : Math.max(1, r.sessions);
-        if (allDay) return engine.showRange(last - n * 86400);
         const dayStart = (t: number) => localDateUtc(t, tz, gmtOffset) - (tz ? tzOffset(t, tz) : gmtOffset);
-        // Walk back through the loaded bars to the start of the n-th most recent trading day.
+        if (r === 'session') return engine.showRange(allDay ? last - 86400 : dayStart(last));
+        const n = Math.max(1, r.sessions);
+        if (allDay) return engine.showRange(last - n * 86400);
+        // Walk back to the start of the n-th most recent trading day. Only days with regular-session bars count, so
+        // a Sunday-evening overnight session is shown but doesn't take the place of Monday's session.
+        const off = (t: number) => (tz ? tzOffset(t, tz) : gmtOffset);
+        const isRegular = (t: number) => {
+          if (!regular) return true;
+          const tod = (((t + off(t)) % 86400) + 86400) % 86400;
+          return tod >= regular[0] && tod < regular[1];
+        };
         let start = dayStart(last);
-        let days = 1;
-        for (let i = bars.length - 1; i >= 0 && days <= n; i--) {
+        let counted = 0;
+        let dayCounted = false;
+        for (let i = bars.length - 1; i >= 0; i--) {
           const d = dayStart(bars[i].t);
           if (d !== start) {
-            if (days === n) break;
-            days++;
+            if (counted >= n) break;
             start = d;
+            dayCounted = false;
+          }
+          if (!dayCounted && isRegular(bars[i].t)) {
+            dayCounted = true;
+            counted++;
           }
         }
         engine.showRange(start);
