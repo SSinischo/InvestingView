@@ -18,6 +18,7 @@ import { DataSources } from '../components/DataSources';
 import { WatchlistDisplayOptions, resetWatchlistDisplay } from '../components/watchlistDisplay';
 import { VolumeBarOptions } from '../components/chart/VolumeBarOptions';
 import { MarketStripEditor, useStripSymbols } from '../components/MarketStrip';
+import { PushSettings } from '../components/PushSettings';
 
 const TAB_LABELS: Record<MobileTabId, string> = {
   '/': 'Watchlist',
@@ -412,8 +413,9 @@ export default function SettingsPage() {
           </label>
         </Card>
         <Card title="Notifications">
-          <Toggle label="Browser notifications for alerts" checked={s.notifications} onChange={(v) => { s.set({ notifications: v }); if (v && 'Notification' in window) Notification.requestPermission(); }} />
+          <Toggle label="Show alerts as notifications while the app is open" checked={s.notifications} onChange={(v) => { s.set({ notifications: v }); if (v && 'Notification' in window) Notification.requestPermission(); }} />
           <Toggle label="Alert sound" checked={s.sound} onChange={(v) => s.set({ sound: v })} />
+          <PushSettings />
         </Card>
         <Card title="Backup">
           <div className="flex flex-wrap gap-2">

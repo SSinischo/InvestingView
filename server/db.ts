@@ -4,6 +4,7 @@ import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { DATA_DIR } from './env.ts';
+import type { PushSubscriptionRecord } from '../shared/types.ts';
 
 const db = new DatabaseSync(path.join(DATA_DIR, 'stockview.db'));
 db.exec(`
@@ -26,6 +27,16 @@ db.exec(`
     value TEXT NOT NULL,
     updated INTEGER NOT NULL,
     PRIMARY KEY (user_id, key)
+  );
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    endpoint TEXT NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    user_agent TEXT,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL,
+    PRIMARY KEY (user_id, endpoint)
   );
 `);
 
@@ -111,4 +122,21 @@ export function putState(userId: number, key: string, value: unknown) {
     'INSERT INTO state (user_id, key, value, updated) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, updated = excluded.updated',
   ).run(userId, key, json, updated);
   return updated;
+}
+
+// --- push subscriptions (devices that turned on notifications)
+export function savePushSubscription(userId: number, sub: PushSubscriptionRecord, userAgent?: string) {
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, user_agent, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, user_agent = excluded.user_agent, updated = excluded.updated`,
+  ).run(userId, sub.endpoint, sub.p256dh, sub.auth, userAgent?.slice(0, 512) ?? null, now, now);
+}
+
+export function deletePushSubscription(userId: number, endpoint: string) {
+  db.prepare('DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?').run(userId, endpoint);
+}
+
+export function listPushSubscriptions(userId: number): PushSubscriptionRecord[] {
+  return db.prepare('SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?').all(userId) as unknown as PushSubscriptionRecord[];
 }

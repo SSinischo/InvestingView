@@ -1,4 +1,5 @@
 ﻿// Minimal offline-capable service worker: cache-first for built assets, network-first for pages.
+// Also receives push notifications (server/push.ts) and opens the app on a tap.
 const CACHE = 'sv-v2';
 self.addEventListener('install', (e) => {
   self.skipWaiting();
@@ -40,7 +41,36 @@ self.addEventListener('fetch', (e) => {
     );
   }
 });
+
+// Push message: JSON { title, body?, url?, tag? }. iOS requires every push to show a notification.
+self.addEventListener('push', (e) => {
+  let d = {};
+  try {
+    d = e.data ? e.data.json() : {};
+  } catch {
+    d = { body: e.data ? e.data.text() : '' };
+  }
+  e.waitUntil(
+    self.registration.showNotification(d.title || 'StonksView', {
+      body: d.body || '',
+      tag: d.tag,
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      data: { url: d.url || '/alerts' },
+    }),
+  );
+});
+
+// A tap opens the notification's page: in the open app if there is one (App.tsx routes it), else a new window.
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  e.waitUntil(self.clients.matchAll({ type: 'window' }).then((cs) => (cs[0] ? cs[0].focus() : self.clients.openWindow('/alerts'))));
+  const path = (e.notification.data && e.notification.data.url) || '/alerts';
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => {
+      const c = cs[0];
+      if (!c) return self.clients.openWindow(path);
+      c.postMessage({ type: 'sv-open', path });
+      return c.focus();
+    }),
+  );
 });

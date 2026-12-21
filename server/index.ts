@@ -25,7 +25,20 @@ import {
 } from './market.ts';
 import { getLogo } from './logos.ts';
 import { StreamHub } from './stream.ts';
-import { AuthError, getState, login, logout, putState, register, userCount, userFromToken } from './db.ts';
+import {
+  AuthError,
+  deletePushSubscription,
+  getState,
+  listPushSubscriptions,
+  login,
+  logout,
+  putState,
+  register,
+  savePushSubscription,
+  userCount,
+  userFromToken,
+} from './db.ts';
+import { amplifyPushStore, isPushEndpoint, parseSubscription, PushError, sendToAll, vapidPublicKey, type PushStore } from './push.ts';
 import { yahoo, YahooError } from './yahoo.ts';
 
 const app = express();
@@ -223,6 +236,63 @@ api.put(
   h(async (req) => ({ updated: putState(requireUser(req).id, String(req.params.key), req.body?.value) })),
 );
 
+// --- push notifications
+// The browser subscribes with this key (Settings > Notifications).
+api.get(
+  '/push/key',
+  h(async () => {
+    const key = vapidPublicKey();
+    if (!key) throw new PushError('Push notifications are not set up on this server (VAPID keys are missing)', 503);
+    return { key };
+  }),
+);
+// This server's own accounts keep subscriptions in SQLite. On Amplify the browser writes its row in Postgres itself.
+api.put(
+  '/push/subscription',
+  h(async (req) => {
+    savePushSubscription(requireUser(req).id, parseSubscription(req.body), str(req.headers['user-agent']));
+    return { ok: true };
+  }),
+);
+api.delete(
+  '/push/subscription',
+  h(async (req) => {
+    const endpoint = req.body?.endpoint;
+    if (!isPushEndpoint(endpoint)) throw new PushError('Not a supported push service');
+    deletePushSubscription(requireUser(req).id, endpoint);
+    return { ok: true };
+  }),
+);
+
+/** The signed-in user's devices: an Amplify session JWT reads them from Postgres, a server token from SQLite. */
+async function pushStoreFor(req: Request): Promise<PushStore> {
+  const token = bearer(req);
+  if (process.env.AMPLIFY_BACKEND_URL && token && token.split('.').length === 3) return amplifyPushStore(token);
+  const userId = requireUser(req).id;
+  return {
+    list: async () => listPushSubscriptions(userId),
+    remove: async (endpoint) => deletePushSubscription(userId, endpoint),
+  };
+}
+
+/** Contact push services may use about this sender: VAPID_SUBJECT, else this site's own address. */
+const pushSubject = (req: Request) => process.env.VAPID_SUBJECT?.trim() || `https://${req.hostname}`;
+
+api.post(
+  '/push/test',
+  authRateLimit,
+  h(async (req) => {
+    const store = await pushStoreFor(req);
+    const result = await sendToAll(
+      store,
+      { title: 'StonksView', body: 'Test notification: push notifications work on this device.', url: '/settings', tag: 'test' },
+      pushSubject(req),
+    );
+    if (!result.sent && result.errors.length) throw new PushError(result.errors[0], 502);
+    return result;
+  }),
+);
+
 api.use((_req, res) => res.status(404).json({ error: 'Not found' }));
 app.use('/api', api);
 
@@ -243,7 +313,7 @@ if (existsSync(dist)) {
 }
 
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  const status = err instanceof YahooError || err instanceof AuthError ? err.status : 500;
+  const status = err instanceof YahooError || err instanceof AuthError || err instanceof PushError ? err.status : 500;
   const message = err instanceof Error ? err.message : 'Server error';
   if (status >= 500) console.error('[api]', message);
   res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });

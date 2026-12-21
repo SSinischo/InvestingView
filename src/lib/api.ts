@@ -33,7 +33,7 @@ function anySignal(a: AbortSignal, b: AbortSignal): AbortSignal {
 export async function api<T>(path: string, init: RequestInit & { json?: unknown; timeoutMs?: number } = {}): Promise<T> {
   const token = localStorage.getItem(TOKEN_KEY);
   const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (token && !headers.Authorization) headers.Authorization = `Bearer ${token}`;
   const { json, timeoutMs = 15_000, ...rest } = init;
   if (json !== undefined) {
     headers['content-type'] = 'application/json';

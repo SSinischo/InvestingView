@@ -81,6 +81,20 @@ Platforms like Render, Railway and Fly.io work too: deploy the Dockerfile, mount
 - **No WebSockets on the server.** `/ws` is unavailable, so the browser connects to the live sources itself (Yahoo and Coinbase by default; see [Browser-direct sources](#browser-direct-sources)) and refreshes the other quote fields over `/api/quote`. If every source is unreachable, quotes refresh every 5 seconds.
 - **Accounts and sync use Amplify's backend.** Amplify has no persistent disk for the server's SQLite file, so on Amplify builds (which set `AMPLIFY_BACKEND_URL`) the browser signs in with Amplify's managed email-and-password sign-in and syncs to the `user_state` table in Amplify's Postgres, where row level security limits each user to their own rows ([migrations/](./migrations)). Sign-up is open to anyone who finds the site; each account only ever sees its own data. To make it invite-only once your account exists, add `"disableSignUp": true` to `emailAndPassword` in `amplify.jsonc` and push. Each environment (`preview`, `production`) has its own users and data. Self-hosted installs (npm start, Docker) keep the server's own username accounts.
 
+### Push notifications
+
+Settings > Notifications turns on push notifications for a device, which arrive even while StonksView is closed (for now, a test notification; alerts are still checked in the open app). On iPhone and iPad (iOS 16.4+) they work only in the app opened from the Home Screen (Safari: Share > Add to Home Screen). The device must be signed in: subscriptions are stored per account, in SQLite on a self-hosted server and in the `push_subscriptions` table on Amplify.
+
+A self-hosted server creates its VAPID key pair on first use (`DATA_DIR/vapid.json`). On Amplify, set a pair per environment, the private key as a secret:
+
+```bash
+npx web-push generate-vapid-keys
+aws amplifygen3 var set VAPID_PUBLIC_KEY <public key> -e production
+printf %s "<private key>" | aws amplifygen3 var set VAPID_PRIVATE_KEY --secret -e production
+```
+
+Replacing the keys later makes every device turn push off and on again.
+
 ### Privacy and security
 
 - By default only the **first** account can be registered (`ALLOW_REGISTRATION=first`). Create yours right after deploying.

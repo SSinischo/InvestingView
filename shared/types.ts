@@ -2,6 +2,13 @@
 
 export type MarketState = 'PRE' | 'PREPRE' | 'REGULAR' | 'POST' | 'POSTPOST' | 'CLOSED' | string;
 
+/** A browser's push subscription (PushSubscription.toJSON()), flattened for storage. */
+export interface PushSubscriptionRecord {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+
 export interface Quote {
   symbol: string;
   name: string;

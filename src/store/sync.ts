@@ -12,6 +12,8 @@ import { useScreens } from './screens';
 import { useNotes } from './notes';
 import { useOptions } from './options';
 import { toast } from '../components/ui';
+import type { PushSubscriptionRecord } from '../../shared/types';
+import { currentPushSubscription, toRecord, unsubscribePush } from '../lib/push';
 
 // Each synced store must expose a numeric `updatedAt`.
 const STORES = {
@@ -54,6 +56,11 @@ interface AccountBackend {
   signOut(): Promise<void>;
   pull(): Promise<RemoteState>;
   push(key: string, value: unknown, keepalive?: boolean): Promise<void>;
+  /** Stores this device's push subscription under the signed-in user (upsert). */
+  savePush(sub: PushSubscriptionRecord): Promise<void>;
+  deletePush(endpoint: string): Promise<void>;
+  /** Authorization for this server's API calls made as the signed-in user, when api() doesn't add it itself. */
+  authHeader(): Promise<string | undefined>;
 }
 
 /** This server's own accounts (SQLite in DATA_DIR): npm start, Docker. */
@@ -78,6 +85,13 @@ const serverBackend: AccountBackend = {
   async push(key, value, keepalive = false) {
     await api(`/state/${key}`, { method: 'PUT', json: { value }, keepalive });
   },
+  async savePush(sub) {
+    await api('/push/subscription', { method: 'PUT', json: sub });
+  },
+  async deletePush(endpoint) {
+    await api('/push/subscription', { method: 'DELETE', json: { endpoint } });
+  },
+  authHeader: async () => undefined,
 };
 
 const AMPLIFY_URL: string = import.meta.env.AMPLIFY_BACKEND_URL ?? '';
@@ -135,6 +149,24 @@ const amplifyBackend: AccountBackend = {
     const { error } = await b.from('user_state').upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: 'owner_id,key' });
     if (error) throw new Error(error.message);
   },
+  async savePush(sub) {
+    const b = await amplify();
+    const row = { ...sub, user_agent: navigator.userAgent.slice(0, 512), updated_at: new Date().toISOString() };
+    const { error } = await b.from('push_subscriptions').upsert(row, { onConflict: 'owner_id,endpoint' });
+    if (error) throw new Error(error.message);
+  },
+  async deletePush(endpoint) {
+    const b = await amplify();
+    const { error } = await b.from('push_subscriptions').delete().eq('endpoint', endpoint);
+    if (error) throw new Error(error.message);
+  },
+  async authHeader() {
+    // getSession() returns a fresh JWT (they last 15 minutes); the server reads the user's rows with it.
+    const b = await amplify();
+    const { data } = await b.auth.getSession();
+    const token: string | undefined = data?.session?.access_token;
+    return token ? `Bearer ${token}` : undefined;
+  },
 };
 
 const backend: AccountBackend = AMPLIFY_URL && AMPLIFY_KEY ? amplifyBackend : serverBackend;
@@ -163,6 +195,8 @@ export const useAuth = create<AuthState>((set) => ({
   logout: async () => {
     clearAllTimers();
     dirty.clear();
+    // This device stops getting the account's notifications once it's signed out.
+    await disablePush().catch(() => {});
     await backend.signOut().catch(() => {});
     set({ user: null });
   },
@@ -172,9 +206,49 @@ export const useAuth = create<AuthState>((set) => ({
       if (!r.user && localStorage.getItem(TOKEN_KEY)) localStorage.removeItem(TOKEN_KEY);
       set({ user: r.user, registrationOpen: r.registrationOpen });
     }
-    if (r?.user) await pullAndMerge();
+    if (r?.user) {
+      await pullAndMerge();
+      void refreshPushSubscription();
+    }
   },
 }));
+
+// ------------------------------------------------------------------ push notifications
+
+/** Subscribes this device (see lib/push.ts) and stores the subscription under the signed-in user. */
+export async function savePushSubscription(sub: PushSubscriptionRecord) {
+  if (!useAuth.getState().user) throw new Error('Sign in to turn on push notifications.');
+  await backend.savePush(sub);
+}
+
+/** Turns push off on this device: unsubscribes the browser and deletes its stored row. */
+export async function disablePush() {
+  const endpoint = await unsubscribePush();
+  if (endpoint && useAuth.getState().user) await backend.deletePush(endpoint);
+}
+
+/** Sends a test notification to every device of the signed-in user. */
+export async function sendTestPush() {
+  const auth = await backend.authHeader();
+  return api<{ sent: number; removed: number; errors: string[] }>('/push/test', {
+    method: 'POST',
+    headers: auth ? { Authorization: auth } : undefined,
+  });
+}
+
+/**
+ * Re-saves this device's subscription after sign-in: it may be new to this account, and browsers sometimes
+ * replace a subscription, which leaves the stored copy pointing at an endpoint that no longer delivers.
+ */
+async function refreshPushSubscription() {
+  try {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    const sub = await currentPushSubscription();
+    if (sub && useAuth.getState().user) await backend.savePush(toRecord(sub));
+  } catch {
+    /* tried again at the next start */
+  }
+}
 
 let applyingRemote = false;
 let pullPromise: Promise<void> | null = null;

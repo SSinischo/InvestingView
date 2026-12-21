@@ -240,6 +240,22 @@ function GlobalKeys() {
   return null;
 }
 
+/** A tapped push notification (public/sw.js) opens its page in the app that's already open. */
+function NotificationTaps() {
+  const nav = useNavigate();
+  useEffect(() => {
+    const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
+    if (!sw) return;
+    const fn = (e: MessageEvent) => {
+      const path = e.data?.type === 'sv-open' ? e.data.path : null;
+      if (typeof path === 'string' && path.startsWith('/') && !path.startsWith('//')) nav(path);
+    };
+    sw.addEventListener('message', fn);
+    return () => sw.removeEventListener('message', fn);
+  }, [nav]);
+  return null;
+}
+
 function MobileStartPage() {
   const start = useSettings((s) => s.mobileStartTab);
   switch (start) {
@@ -320,6 +336,7 @@ export default function App() {
     <BrowserRouter>
       <ThemeSync />
       <GlobalKeys />
+      <NotificationTaps />
       <AlertEngine />
       <PaperEngine />
       <SyncManager />
