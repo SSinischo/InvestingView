@@ -2,6 +2,9 @@
 // (.github/workflows/diag-report.yml). It runs from /api/notify/run, which the EventBridge scheduler calls every
 // minute, so a report reaches GitHub within about a minute. Only where GITHUB_ISSUES_TOKEN is set (production).
 //
+// Anyone with an account can send a report, and each issue starts a Claude run, so only reports from the accounts in
+// DIAG_BOT_OWNERS (comma-separated user ids: the app's owner) are filed. Unset, nothing is filed.
+//
 // The repository is public, so the issue carries only the report's number and time: the workflow reads the report
 // itself, screenshots included, from /api/diag with the operator secret.
 import { listDiagReports } from './diag.ts';
@@ -29,8 +32,11 @@ async function gh(path: string, init?: RequestInit): Promise<any> {
 
 const idOf = (title: string) => Number(/#(\d+)/.exec(title)?.[1] ?? NaN);
 
-export async function fileNewDiagIssues(): Promise<{ filed: number[] } | undefined> {
-  if (!process.env.GITHUB_ISSUES_TOKEN) return undefined;
+const owners = () => new Set((process.env.DIAG_BOT_OWNERS ?? '').split(',').map((s) => s.trim()).filter(Boolean));
+
+export async function fileNewDiagIssues(): Promise<{ filed: number[]; skipped?: number } | undefined> {
+  const allowed = owners();
+  if (!process.env.GITHUB_ISSUES_TOKEN || !allowed.size) return undefined;
   if (lastFiled === undefined) {
     const issues = (await gh(`/issues?labels=${LABEL}&state=all&sort=created&direction=desc&per_page=20`)) as { title: string }[];
     const filed = issues.map((i) => idOf(i.title)).filter(Number.isFinite);
@@ -44,8 +50,15 @@ export async function fileNewDiagIssues(): Promise<{ filed: number[] } | undefin
   }
   const rows = (await listDiagReports(10, false, String(lastFiled))).sort((a, b) => Number(a.id) - Number(b.id));
   const filed: number[] = [];
+  let skipped = 0;
   for (const r of rows) {
     const id = Number(r.id);
+    if (!r.owner || !allowed.has(r.owner)) {
+      // Someone else's report: it stays readable with scripts/fetch-diag.mjs, but starts nothing.
+      lastFiled = Math.max(lastFiled, id);
+      skipped++;
+      continue;
+    }
     await gh('/issues', {
       method: 'POST',
       body: JSON.stringify({
@@ -57,5 +70,5 @@ export async function fileNewDiagIssues(): Promise<{ filed: number[] } | undefin
     lastFiled = id;
     filed.push(id);
   }
-  return { filed };
+  return skipped ? { filed, skipped } : { filed };
 }
