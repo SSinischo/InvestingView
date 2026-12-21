@@ -227,57 +227,70 @@ export default function SymbolPage() {
             <div className="px-3 pb-2 pt-3 md:px-0">
               {q ? (
                 <>
-                  <div className="flex flex-wrap items-baseline gap-x-3">
-                    {(() => {
-                      // Scrubbing shows the bar under the finger; off 1D the change covers the chart's window.
-                      const r = readout && (readout.hovering || readout.base === 'anchor' || (!dayView && readout.base === 'window')) ? readout : null;
-                      const scrubbing = !!r?.hovering;
-                      const price = scrubbing ? r!.price : q.price;
-                      // Scrubbing reports the chart's own figures; otherwise the live price against the chart's baseline.
-                      const base = r ? r.price - r.change : 0;
-                      const c = !r ? q.change : scrubbing ? r.change : (q.price ?? r.price) - base;
-                      const cp = !r ? q.changePercent : scrubbing ? r.pct : (c! / base) * 100;
-                      const since = (t?: number) => (t ? `since ${chartDate(t, detail.interval)}` : '');
-                      const label = scrubbing
-                        ? `${chartDate(r!.t, detail.interval, true)}${r!.base === 'toNow' ? ' → now' : ''}`
-                        : r
-                          ? since(r.baseT)
-                          : dayView || !rangeId
-                            ? 'Today'
-                            : '';
-                      return (
-                        <>
+                  {(() => {
+                    // Scrubbing shows the bar under the finger; off 1D the change covers the chart's window.
+                    const r = readout && (readout.hovering || readout.base === 'anchor' || (!dayView && readout.base === 'window')) ? readout : null;
+                    const scrubbing = !!r?.hovering;
+                    const price = scrubbing ? r!.price : q.price;
+                    // Scrubbing reports the chart's own figures; otherwise the live price against the chart's baseline.
+                    const base = r ? r.price - r.change : 0;
+                    const c = !r ? q.change : scrubbing ? r.change : (q.price ?? r.price) - base;
+                    const cp = !r ? q.changePercent : scrubbing ? r.pct : (c! / base) * 100;
+                    const since = (t?: number) => (t ? `since ${chartDate(t, detail.interval)}` : '');
+                    const label = scrubbing
+                      ? `${chartDate(r!.t, detail.interval, true)}${r!.base === 'toNow' ? ' → now' : ''}`
+                      : r
+                        ? since(r.baseT)
+                        : dayView || !rangeId
+                          ? 'Today'
+                          : '';
+                    const status = (
+                      <>
+                        {q.type === 'CRYPTOCURRENCY' ? (
+                          <span className="text-up">● 24/7 market</span>
+                        ) : q.marketState === 'REGULAR' ? (
+                          <span className="text-up">● Market open</span>
+                        ) : q.marketState?.startsWith('PRE') ? (
+                          <span className="text-[#ff9800]">● Pre-market</span>
+                        ) : q.marketState === 'POST' ? (
+                          <span className="text-accent">● After hours</span>
+                        ) : q.marketState === 'POSTPOST' ? (
+                          <span className="text-accent">● Overnight</span>
+                        ) : (
+                          <span>● At close</span>
+                        )}
+                        {q.time ? ` · ${fmtDate(q.time, { month: 'short', day: 'numeric' })} ${fmtTime(q.time, q.timezone)} ${q.timezoneShort ?? ''}` : ''}
+                        {q.delay ? ` · Delayed ${q.delay}m` : ' · Real-time'}
+                      </>
+                    );
+                    // Both lines keep one fixed height whatever they say, so scrubbing never shifts the chart
+                    // under the finger.
+                    return (
+                      <>
+                        <div className="flex items-baseline gap-x-3 whitespace-nowrap">
                           <span
                             key={scrubbing ? 'scrub' : q.tickAt}
-                            className={`tabular rounded text-[34px] font-bold leading-tight ${!scrubbing && q.tickAt && Date.now() - q.tickAt < 1000 ? (q.dir === 1 ? 'flash-up' : q.dir === -1 ? 'flash-down' : '') : ''}`}
+                            className={`tabular shrink-0 rounded text-[34px] font-bold leading-tight ${!scrubbing && q.tickAt && Date.now() - q.tickAt < 1000 ? (q.dir === 1 ? 'flash-up' : q.dir === -1 ? 'flash-down' : '') : ''}`}
                           >
                             {fmtPrice(price, q.priceHint)}
                           </span>
-                          <span className={`tabular text-lg font-semibold ${changeClass(c)}`}>
+                          <span className={`tabular min-w-0 truncate text-lg font-semibold ${changeClass(c)}`}>
                             {fmtChange(c, q.priceHint)} ({fmtPct(cp)})
                           </span>
-                          {label && <span className="text-xs text-muted">{label}</span>}
-                        </>
-                      );
-                    })()}
-                  </div>
-                  <div className="text-xs text-muted">
-                    {q.type === 'CRYPTOCURRENCY' ? (
-                      <span className="text-up">● 24/7 market</span>
-                    ) : q.marketState === 'REGULAR' ? (
-                      <span className="text-up">● Market open</span>
-                    ) : q.marketState?.startsWith('PRE') ? (
-                      <span className="text-[#ff9800]">● Pre-market</span>
-                    ) : q.marketState === 'POST' ? (
-                      <span className="text-accent">● After hours</span>
-                    ) : q.marketState === 'POSTPOST' ? (
-                      <span className="text-accent">● Overnight</span>
-                    ) : (
-                      <span>● At close</span>
-                    )}
-                    {q.time ? ` · ${fmtDate(q.time, { month: 'short', day: 'numeric' })} ${fmtTime(q.time, q.timezone)} ${q.timezoneShort ?? ''}` : ''}
-                    {q.delay ? ` · Delayed ${q.delay}m` : ' · Real-time'}
-                  </div>
+                        </div>
+                        <div className="truncate text-xs text-muted">
+                          {scrubbing ? (
+                            <span className="font-medium text-fg">{label}</span>
+                          ) : (
+                            <>
+                              {label && <span className="font-medium text-fg">{label} · </span>}
+                              {status}
+                            </>
+                          )}
+                        </div>
+                      </>
+                    );
+                  })()}
                   {ext && (
                     <div className="tabular mt-1 text-sm">
                       <span className="font-semibold">{fmtPrice(ext.p, q.priceHint)}</span>{' '}
