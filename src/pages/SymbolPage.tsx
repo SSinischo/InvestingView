@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Bell, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FlaskConical, LayoutList, Maximize2, MoreHorizontal, Plus, Settings, Share2, ShoppingCart, Star } from 'lucide-react';
 import { useQuote, useQuoteStore } from '../lib/stream';
@@ -86,9 +86,12 @@ export default function SymbolPage() {
   // Buy/Sell sits under the chart (on every tab) when it leads the list; otherwise it goes in the overview at its place.
   const tradeOnTop = sections[0] === 'trade';
 
+  const pageRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setTab('overview');
     setCompare([]);
+    // The page stays mounted from one symbol to the next (watchlist arrows, related symbols): start at the top.
+    pageRef.current?.scrollTo({ top: 0 });
     // Re-apply the selected range when switching symbols
     setRangeReq((p) => ({ range: RANGES.find((r) => r.id === rangeId)?.range ?? 'session', nonce: p.nonce + 1 }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -152,7 +155,7 @@ export default function SymbolPage() {
       : null;
 
   return (
-    <div className="h-full overflow-y-auto overscroll-contain">
+    <div ref={pageRef} className="h-full overflow-y-auto overscroll-contain">
       <div className="pt-safe sticky top-0 z-20 border-b border-line bg-panel/95 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center gap-2 px-2 py-1.5 md:px-4">
           <button className="icon-btn h-9 w-9" onClick={() => ((window.history.state as { idx?: number } | null)?.idx ? nav(-1) : nav('/'))} aria-label="Back">
