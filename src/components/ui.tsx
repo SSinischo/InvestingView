@@ -92,11 +92,16 @@ function useSheetDragDismiss(onClose: () => void) {
   };
 }
 
-/** A pull-down from `target` may drag its sheet: not from text fields or canvases, nor inside a list scrolled down. */
+/**
+ * A pull-down from `target` may drag its sheet: not from text fields, canvases or drag handles, nor inside a list
+ * that is scrolled down.
+ */
 function canPullFrom(target: Element, sheet: Element) {
   if (sheet.scrollTop > 0) return false;
   for (let el: Element | null = target; el && el !== sheet; el = el.parentElement) {
     if (/^(INPUT|TEXTAREA|SELECT|CANVAS)$/.test(el.tagName) || (el as HTMLElement).isContentEditable) return false;
+    // Drag handles and other elements running their own touch gestures.
+    if (el.classList.contains('touch-none') || (el as HTMLElement).style?.touchAction === 'none') return false;
     if (el.scrollTop > 0) return false;
   }
   return true;
