@@ -161,6 +161,8 @@ function SymbolSearchDialog({ opts, onClose }: { opts: SearchOpts; onClose: () =
               } else if (e.key === 'Enter') {
                 const r = shown[sel] ?? (query.trim() ? { symbol: query.trim().toUpperCase(), name: '', exchange: '', type: '' } : null);
                 if (r) choose(r);
+                // Adding to a watchlist: clear the field for the next ticker (type, Search, type, Search...).
+                if (r && opts.addMode && !opts.onSelect) setQuery('');
               }
             }}
           />
