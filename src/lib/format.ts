@@ -20,13 +20,22 @@ export function fmtPrice(v: number | undefined | null, hint?: number): string {
   return v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 }
 
-export function fmtChange(v: number | undefined | null, hint?: number): string {
+/**
+ * A price change, signed. With `ref` (the price it's a change of) it uses the price's decimals, so a $300 stock's
+ * move reads +0.87 rather than +0.8650, and float noise like -0.00000021 reads 0.00.
+ */
+export function fmtChange(v: number | undefined | null, hint?: number, ref?: number | null): string {
   if (!isNum(v)) return '—';
-  return (v > 0 ? '+' : '') + fmtPrice(v, hint);
+  if (!isNum(ref)) return (v > 0 ? '+' : '') + fmtPrice(v, hint);
+  const d = priceDecimals(ref, hint);
+  const r = Math.abs(v) < 0.5 * 10 ** -d ? 0 : v;
+  return (r > 0 ? '+' : '') + r.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 }
 
 export function fmtPct(v: number | undefined | null, digits = 2, sign = true): string {
   if (!isNum(v)) return '—';
+  // No "-0.00%" for a move that rounds away.
+  if (Math.abs(v) < 0.5 * 10 ** -digits) v = 0;
   return (sign && v > 0 ? '+' : '') + v.toFixed(digits) + '%';
 }
 

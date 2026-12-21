@@ -64,7 +64,7 @@ const pctIn = (v: number | undefined, lo: number | undefined, hi: number | undef
 
 export const COLUMNS: Record<WlColumnId, ColumnDef> = {
   last: { label: 'Last price', head: 'Last', min: 52, fr: 1, value: (q) => q.price, render: (q, h) => ({ text: fmtPrice(q.price, h) }) },
-  change: { label: 'Change', head: 'Chg', min: 44, fr: 0.8, value: (q) => q.change, render: (q, h) => ({ text: fmtChange(q.change, h), cls: changeClass(q.change) }) },
+  change: { label: 'Change', head: 'Chg', min: 44, fr: 0.8, value: (q) => q.change, render: (q, h) => ({ text: fmtChange(q.change, h, q.price), cls: changeClass(q.change) }) },
   changePct: { label: 'Change %', head: 'Chg%', min: 48, fr: 0.8, value: (q) => q.changePercent, render: (q) => ({ text: fmtPct(q.changePercent), cls: changeClass(q.changePercent) }) },
   volume: { label: 'Volume', head: 'Vol', min: 44, fr: 0.8, value: (q) => q.volume, render: (q) => ({ text: fmtCompact(q.volume, 1), cls: 'text-muted' }) },
   avgVolume: { label: 'Avg volume (3M)', head: 'Avg vol', min: 48, fr: 0.8, value: (q) => q.avgVolume, render: (q) => ({ text: fmtCompact(q.avgVolume, 1), cls: 'text-muted' }) },

@@ -115,7 +115,7 @@ export function SymbolDetails({ symbol }: { symbol: string }) {
         <span className="tabular text-2xl font-semibold">{fmtPrice(q.price, q.priceHint)}</span>
         <span className="ml-1 text-xs text-muted">{q.currency}</span>
         <span className={`tabular ml-2 ${changeClass(q.change)}`}>
-          {fmtChange(q.change, q.priceHint)} ({fmtPct(q.changePercent)})
+          {fmtChange(q.change, q.priceHint, q.price)} ({fmtPct(q.changePercent)})
         </span>
         <div className="mt-0.5 text-[11px] text-muted">
           {q.type === 'CRYPTOCURRENCY' ? (
@@ -135,7 +135,7 @@ export function SymbolDetails({ symbol }: { symbol: string }) {
         </div>
         {ext && (
           <div className="tabular mt-1 text-xs">
-            <span className="text-muted">{ext.label}:</span> {fmtPrice(ext.p, q.priceHint)} <span className={changeClass(ext.c)}>{fmtChange(ext.c, q.priceHint)} ({fmtPct(ext.cp)})</span>
+            <span className="text-muted">{ext.label}:</span> {fmtPrice(ext.p, q.priceHint)} <span className={changeClass(ext.c)}>{fmtChange(ext.c, q.priceHint, ext.p)} ({fmtPct(ext.cp)})</span>
           </div>
         )}
       </div>

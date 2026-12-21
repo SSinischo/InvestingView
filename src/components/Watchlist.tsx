@@ -1060,7 +1060,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
 
   if (p.page) {
     const changeText =
-      v.badge === 'change' ? fmtChange(q?.change, hint) : v.badge === 'marketCap' ? (q?.marketCap ? fmtCompact(q.marketCap) : fmtPct(q?.changePercent)) : fmtPct(q?.changePercent);
+      v.badge === 'change' ? fmtChange(q?.change, hint, q?.price) : v.badge === 'marketCap' ? (q?.marketCap ? fmtCompact(q.marketCap) : fmtPct(q?.changePercent)) : fmtPct(q?.changePercent);
     const badge = v.badgeStyle === 'badge';
     return (
       <div className={`relative overflow-hidden border-b border-line ${p.dropTarget ? 'border-t-2 border-t-accent' : ''}`} {...common}>

@@ -12,7 +12,7 @@ import { useQuote } from '../../lib/stream';
 import { useAlerts } from '../../store/alerts';
 import { contractMultiplier, usePaper } from '../../store/paper';
 import { INDICATOR_MAP, defaultInputs } from '../../indicators/registry';
-import { changeClass, displaySymbol, fmtCompact, fmtNum, fmtPct, fmtPrice, isNum } from '../../lib/format';
+import { changeClass, displaySymbol, fmtChange, fmtCompact, fmtNum, fmtPct, fmtPrice, isNum } from '../../lib/format';
 import { providerLimitNote, RANGE_PRESETS } from '../../lib/intervals';
 import { SymbolLogo } from '../SymbolLogo';
 import { Menu, useMenu, toast } from '../ui';
@@ -680,9 +680,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
                 </span>
                 {ch !== undefined && (
                   <span className={changeClass(ch)}>
-                    {ch > 0 ? '+' : ''}
-                    {fmtPrice(ch, hint)} ({chPct! > 0 ? '+' : ''}
-                    {chPct!.toFixed(2)}%){toNowActive && <span className="text-muted"> → now</span>}
+                    {fmtChange(ch, hint, bar.c)} ({fmtPct(chPct)}){toNowActive && <span className="text-muted"> → now</span>}
                   </span>
                 )}
                 {settings.showVolume && bar.v > 0 && (
@@ -1155,8 +1153,7 @@ function ScrubLayer({
                 {fmtTime(m.a.t)} → {fmtTime(m.b.t, !sameDay)}
               </span>
               <span className="font-semibold" style={{ color: color(ch) }}>
-                {ch > 0 ? '+' : ''}
-                {fmtPrice(ch, hint)} ({fmtPct((ch / m.a.c) * 100)})
+                {fmtChange(ch, hint, m.b.c)} ({fmtPct((ch / m.a.c) * 100)})
               </span>
               {fromAnchor && onAnchor && (
                 <button
