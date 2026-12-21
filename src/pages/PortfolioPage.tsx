@@ -114,6 +114,7 @@ export default function PortfolioPage() {
             <input
               className="input h-7 w-16"
               type="number"
+              inputMode="decimal"
               min={0}
               step={0.01}
               value={paper.commission}

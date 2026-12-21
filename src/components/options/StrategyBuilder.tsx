@@ -431,6 +431,7 @@ export function StrategyBuilder({ symbol }: { symbol: string }) {
                       <td className="px-1.5">
                         <input
                           type="number"
+                          inputMode="numeric"
                           min={1}
                           className="input h-7 w-16 text-xs"
                           value={Math.abs(l.qty)}
@@ -478,6 +479,7 @@ export function StrategyBuilder({ symbol }: { symbol: string }) {
                       <td className="px-1.5 text-right">
                         <input
                           type="number"
+                          inputMode="decimal"
                           step={0.01}
                           min={0}
                           className="input tabular h-7 w-20 text-right text-xs"

@@ -214,6 +214,7 @@ function MoveRuleRow({ rule: r, onChange, onRemove }: { rule: MoveRule; onChange
         </select>
         <input
           type="number"
+          inputMode="decimal"
           className="input h-8 w-16"
           min={0.5}
           max={100}
@@ -239,7 +240,7 @@ function MoveRuleRow({ rule: r, onChange, onRemove }: { rule: MoveRule; onChange
         {r.scope === 'market' && (
           <label className="flex items-center gap-1">
             <span className="text-muted">worth at least $</span>
-            <input type="number" className="input h-8 w-20" min={0} step={1} value={r.minCapB ?? 10} onChange={(e) => onChange({ minCapB: Number(e.target.value) || 0 })} />
+            <input type="number" inputMode="numeric" className="input h-8 w-20" min={0} step={1} value={r.minCapB ?? 10} onChange={(e) => onChange({ minCapB: Number(e.target.value) || 0 })} />
             <span className="text-muted">B</span>
           </label>
         )}
