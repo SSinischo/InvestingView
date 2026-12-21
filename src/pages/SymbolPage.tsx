@@ -44,7 +44,7 @@ function chartDate(t: number, interval: string, withTime = false) {
 
 const RANGES: { id: string; interval: string; range: RangeSpec }[] = [
   { id: '1D', interval: '2m', range: 'session' },
-  { id: '5D', interval: '15m', range: 5 * 86400 },
+  { id: '5D', interval: '15m', range: { sessions: 5 } },
   { id: '1M', interval: '1h', range: 31 * 86400 },
   { id: '6M', interval: '1D', range: 183 * 86400 },
   { id: 'YTD', interval: '1D', range: 'ytd' },

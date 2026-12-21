@@ -73,8 +73,11 @@ export interface ChartReadout {
   baseT?: number;
 }
 
-/** Seconds back from now, year-to-date, everything, or the latest trading session ("1D"). */
-export type RangeSpec = number | 'ytd' | 'all' | 'session';
+/**
+ * Seconds back from the newest bar, year-to-date, everything, the latest trading session ("1D"), or the last
+ * `sessions` trading days ("5D": a rolling 5 x 24 hours would show barely half that over a weekend).
+ */
+export type RangeSpec = number | 'ytd' | 'all' | 'session' | { sessions: number };
 
 function useDark() {
   const theme = useSettings((s) => s.theme);
@@ -278,15 +281,28 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
       engine.autoScale();
       if (r === 'all') engine.fit();
       else if (r === 'ytd') engine.showRange(Date.UTC(new Date().getUTCFullYear(), 0, 1) / 1000);
-      else if (r === 'session') {
+      else if (r === 'session' || typeof r === 'object') {
         // TradingView-style 1D: the latest trading day (including extended hours when shown), not a rolling 24h
-        // window that drags in yesterday's afternoon. Round-the-clock markets keep the rolling 24 hours.
+        // window that drags in yesterday's afternoon. Round-the-clock markets keep rolling 24-hour days.
         const { bars, tz, gmtOffset, allDay } = sessionRef.current;
         const last = bars[bars.length - 1]?.t;
         if (last === undefined) return;
-        if (allDay) engine.showRange(last - 86400);
-        else engine.showRange(localDateUtc(last, tz, gmtOffset) - (tz ? tzOffset(last, tz) : gmtOffset));
-      } else engine.showRange(Date.now() / 1000 - r);
+        const n = r === 'session' ? 1 : Math.max(1, r.sessions);
+        if (allDay) return engine.showRange(last - n * 86400);
+        const dayStart = (t: number) => localDateUtc(t, tz, gmtOffset) - (tz ? tzOffset(t, tz) : gmtOffset);
+        // Walk back through the loaded bars to the start of the n-th most recent trading day.
+        let start = dayStart(last);
+        let days = 1;
+        for (let i = bars.length - 1; i >= 0 && days <= n; i--) {
+          const d = dayStart(bars[i].t);
+          if (d !== start) {
+            if (days === n) break;
+            days++;
+            start = d;
+          }
+        }
+        engine.showRange(start);
+      } else engine.showRange((sessionRef.current.bars[sessionRef.current.bars.length - 1]?.t ?? Date.now() / 1000) - r);
     },
     [engine],
   );
