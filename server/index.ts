@@ -27,17 +27,22 @@ import { getLogo } from './logos.ts';
 import { StreamHub } from './stream.ts';
 import {
   AuthError,
+  clearPushLog,
   deletePushSubscription,
   getState,
+  listPushLog,
   listPushSubscriptions,
   login,
   logout,
   putState,
   register,
   savePushSubscription,
+  sqliteNotifyDb,
   userCount,
   userFromToken,
 } from './db.ts';
+import { runNotifications } from './notify/run.ts';
+import { amplifyNotifyDb } from './notify/amplify.ts';
 import { amplifyPushStore, isPushEndpoint, parseSubscription, PushError, sendToAll, vapidPublicKey, type PushStore } from './push.ts';
 import { yahoo, YahooError } from './yahoo.ts';
 
@@ -276,7 +281,11 @@ async function pushStoreFor(req: Request): Promise<PushStore> {
 }
 
 /** Contact push services may use about this sender: VAPID_SUBJECT, else this site's own address. */
-const pushSubject = (req: Request) => process.env.VAPID_SUBJECT?.trim() || `https://${req.hostname}`;
+let lastHost = '';
+const pushSubject = (req?: Request) => {
+  if (req?.hostname && req.hostname !== 'localhost') lastHost = req.hostname;
+  return process.env.VAPID_SUBJECT?.trim() || `https://${req?.hostname || lastHost || 'localhost'}`;
+};
 
 api.post(
   '/push/test',
@@ -290,6 +299,41 @@ api.post(
     );
     if (!result.sent && result.errors.length) throw new PushError(result.errors[0], 502);
     return result;
+  }),
+);
+
+// The notification list (this server's own accounts; on Amplify the browser reads push_log itself).
+api.get('/push/log', h(async (req) => listPushLog(requireUser(req).id, Math.min(int(req.query.limit) ?? 200, 500))));
+api.delete(
+  '/push/log',
+  h(async (req) => {
+    clearPushLog(requireUser(req).id);
+    return { ok: true };
+  }),
+);
+
+// --- notification checker (server/notify/): price alerts, moves, earnings and more, pushed while the app is closed.
+const AMPLIFY = !!process.env.AMPLIFY_BACKEND_URL;
+const notifyDb = AMPLIFY ? amplifyNotifyDb : sqliteNotifyDb;
+let notifyRunning = false;
+async function notifyRun(req?: Request) {
+  if (notifyRunning) return { skipped: 'a run is already in progress' };
+  notifyRunning = true;
+  try {
+    return await runNotifications(notifyDb, { subject: pushSubject(req) });
+  } finally {
+    notifyRunning = false;
+  }
+}
+// Amplify runs nothing on a schedule: an outside scheduler (EventBridge) calls this every minute with the secret.
+api.post(
+  '/notify/run',
+  h(async (req) => {
+    const secret = process.env.NOTIFY_SECRET ?? '';
+    const given = Buffer.from(str(req.headers['x-notify-secret']) ?? '');
+    const expected = Buffer.from(secret);
+    if (!secret || given.length !== expected.length || !timingSafeEqual(given, expected)) throw new AuthError('Not allowed', 403);
+    return notifyRun(req);
   }),
 );
 
@@ -328,4 +372,12 @@ const port = Number(process.env.PORT ?? 3001);
 server.listen(port, process.env.HOST || undefined, () => {
   console.log(`StonksView server listening on http://localhost:${port}`);
   yahoo.warmup();
+  // A self-hosted server checks notifications itself, every minute (it does nothing until a device turns push on).
+  if (!AMPLIFY && process.env.DISABLE_NOTIFY !== '1' && vapidPublicKey())
+    setInterval(() => {
+      notifyRun().then(
+        (r) => 'errors' in r && r.errors.length && console.warn('[notify]', r.errors.slice(0, 3).join('; ')),
+        (e) => console.warn('[notify]', (e as Error).message),
+      );
+    }, 60_000).unref();
 });

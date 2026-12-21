@@ -11,6 +11,8 @@ import { usePaper } from './paper';
 import { useScreens } from './screens';
 import { useNotes } from './notes';
 import { useOptions } from './options';
+import { applyServerAlerts, setPushOnHere, useInbox, useNotifyPrefs } from './notify';
+import type { NotifyLogEntry } from '../../shared/notify';
 import { toast } from '../components/ui';
 import type { PushSubscriptionRecord } from '../../shared/types';
 import { currentPushSubscription, toRecord, unsubscribePush } from '../lib/push';
@@ -26,6 +28,7 @@ const STORES = {
   screens: useScreens,
   notes: useNotes,
   options: useOptions,
+  notify: useNotifyPrefs,
 } as const;
 type Key = keyof typeof STORES;
 
@@ -61,6 +64,9 @@ interface AccountBackend {
   deletePush(endpoint: string): Promise<void>;
   /** Authorization for this server's API calls made as the signed-in user, when api() doesn't add it itself. */
   authHeader(): Promise<string | undefined>;
+  /** The notification list, newest first. */
+  notifications(): Promise<NotifyLogEntry[]>;
+  clearNotifications(): Promise<void>;
 }
 
 /** This server's own accounts (SQLite in DATA_DIR): npm start, Docker. */
@@ -92,6 +98,10 @@ const serverBackend: AccountBackend = {
     await api('/push/subscription', { method: 'DELETE', json: { endpoint } });
   },
   authHeader: async () => undefined,
+  notifications: () => api<NotifyLogEntry[]>('/push/log?limit=200'),
+  async clearNotifications() {
+    await api('/push/log', { method: 'DELETE' });
+  },
 };
 
 const AMPLIFY_URL: string = import.meta.env.AMPLIFY_BACKEND_URL ?? '';
@@ -167,6 +177,21 @@ const amplifyBackend: AccountBackend = {
     const token: string | undefined = data?.session?.access_token;
     return token ? `Bearer ${token}` : undefined;
   },
+  async notifications() {
+    const b = await amplify();
+    const { data, error } = await b
+      .from('push_log')
+      .select('id, key, kind, title, body, url, symbol, data, pushed, created_at')
+      .order('created_at', { ascending: false })
+      .limit(200);
+    if (error) throw new Error(error.message);
+    return (data as any[]).map((r) => ({ ...r, symbol: r.symbol ?? undefined, data: r.data ?? undefined, createdAt: Date.parse(r.created_at) }));
+  },
+  async clearNotifications() {
+    const b = await amplify();
+    const { error } = await b.from('push_log').delete().not('id', 'is', null);
+    if (error) throw new Error(error.message);
+  },
 };
 
 const backend: AccountBackend = AMPLIFY_URL && AMPLIFY_KEY ? amplifyBackend : serverBackend;
@@ -210,6 +235,7 @@ export const useAuth = create<AuthState>((set) => ({
       await pullAndMerge();
       void refreshPushSubscription();
     }
+    void loadNotifications();
   },
 }));
 
@@ -223,6 +249,7 @@ export async function savePushSubscription(sub: PushSubscriptionRecord) {
 
 /** Turns push off on this device: unsubscribes the browser and deletes its stored row. */
 export async function disablePush() {
+  setPushOnHere(false);
   const endpoint = await unsubscribePush();
   if (endpoint && useAuth.getState().user) await backend.deletePush(endpoint);
 }
@@ -234,6 +261,23 @@ export async function sendTestPush() {
     method: 'POST',
     headers: auth ? { Authorization: auth } : undefined,
   });
+}
+
+/** Loads the notification list and applies price alerts the server fired while the app was closed. */
+export async function loadNotifications() {
+  if (!useAuth.getState().user) return;
+  try {
+    const items = await backend.notifications();
+    useInbox.getState().set(items);
+    applyServerAlerts(items);
+  } catch {
+    /* the list stays as it was; tried again on the next resume */
+  }
+}
+
+export async function clearNotifications() {
+  await backend.clearNotifications();
+  useInbox.getState().set([]);
 }
 
 /**
@@ -357,7 +401,7 @@ export function SyncManager() {
     // Flush pending edits before iOS/mobile suspends the PWA, and pull changes made on other devices on resume.
     const onVis = () => {
       if (document.visibilityState === 'hidden') flushDirty(true);
-      else if (document.visibilityState === 'visible' && useAuth.getState().user) pullAndMerge();
+      else if (document.visibilityState === 'visible' && useAuth.getState().user) pullAndMerge().then(() => loadNotifications());
     };
     const onPageHide = () => flushDirty(true);
     const onOnline = () => {

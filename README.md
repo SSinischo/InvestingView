@@ -83,7 +83,18 @@ Platforms like Render, Railway and Fly.io work too: deploy the Dockerfile, mount
 
 ### Push notifications
 
-Settings > Notifications turns on push notifications for a device, which arrive even while StonksView is closed (for now, a test notification; alerts are still checked in the open app). On iPhone and iPad (iOS 16.4+) they work only in the app opened from the Home Screen (Safari: Share > Add to Home Screen). The device must be signed in: subscriptions are stored per account, in SQLite on a self-hosted server and in the `push_subscriptions` table on Amplify.
+Settings > Notifications turns on push notifications for a device, which arrive even while StonksView is closed, and chooses what they're about (synced across devices):
+
+- **Price alerts** from charts and the Alerts page, checked by the server every minute.
+- **Price moves** past a percentage, for one stock, watchlist stocks or any US stock above a market cap, up, down or both, once a day or again at each further step, optionally pre-market and after hours.
+- **Earnings**: a reminder the evening before or the morning of, and the results against estimates with the share price reaction.
+- **Watchlist events**: new 52-week highs and lows, unusual volume, analyst upgrades, downgrades, new coverage and price targets, news headlines (capped per day), ex-dividend reminders and stock splits.
+- **Market**: major US economic releases, IPOs pricing today, a pre-market brief and a market close summary.
+- **Delivery**: quiet hours and a daily limit. Everything found also appears in the Notifications tab of the Alerts page.
+
+The checker (`server/notify/`) runs every minute. A self-hosted server runs it on a timer. Amplify runs nothing on a schedule, so an outside scheduler (for example an EventBridge rule with an API destination) must call `POST /api/notify/run` every minute with the header `x-notify-secret: <NOTIFY_SECRET>`.
+
+On iPhone and iPad (iOS 16.4+) they work only in the app opened from the Home Screen (Safari: Share > Add to Home Screen). The device must be signed in: subscriptions are stored per account, in SQLite on a self-hosted server and in the `push_subscriptions` table on Amplify.
 
 A self-hosted server creates its VAPID key pair on first use (`DATA_DIR/vapid.json`). On Amplify, set a pair per environment, the private key as a secret:
 
@@ -91,9 +102,10 @@ A self-hosted server creates its VAPID key pair on first use (`DATA_DIR/vapid.js
 npx web-push generate-vapid-keys
 aws amplifygen3 var set VAPID_PUBLIC_KEY <public key> -e production
 printf %s "<private key>" | aws amplifygen3 var set VAPID_PRIVATE_KEY --secret -e production
+printf %s "<random secret>" | aws amplifygen3 var set NOTIFY_SECRET --secret -e production
 ```
 
-Replacing the keys later makes every device turn push off and on again.
+Replacing the VAPID keys later makes every device turn push off and on again.
 
 ### Privacy and security
 

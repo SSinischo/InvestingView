@@ -4,6 +4,7 @@ import { ApiError } from '../lib/api';
 import { currentPushSubscription, fetchPushKey, pushSupport, subscribePush } from '../lib/push';
 import { disablePush, savePushSubscription, sendTestPush, useAuth } from '../store/sync';
 import { toast } from './ui';
+import { setPushOnHere } from '../store/notify';
 
 type State = 'loading' | 'off' | 'on' | 'denied';
 
@@ -20,7 +21,11 @@ export function PushSettings() {
     if (support !== 'ok') return;
     let live = true;
     currentPushSubscription()
-      .then((sub) => live && setState(Notification.permission === 'denied' ? 'denied' : sub && Notification.permission === 'granted' ? 'on' : 'off'))
+      .then((sub) => {
+        const on = !!sub && Notification.permission === 'granted';
+        setPushOnHere(on);
+        if (live) setState(Notification.permission === 'denied' ? 'denied' : on ? 'on' : 'off');
+      })
       .catch(() => live && setState('off'));
     // Fetched ahead of the tap: iOS shows the permission prompt only if nothing slow runs before it.
     fetchPushKey()
@@ -52,6 +57,7 @@ export function PushSettings() {
         throw e;
       }
       setState('on');
+      setPushOnHere(true);
       toast('Push notifications on', 'Send a test to check that they arrive.', 'success');
     });
 
@@ -86,8 +92,7 @@ export function PushSettings() {
         {state === 'on' && user && support === 'ok' && <span className="rounded bg-up/15 px-1.5 py-0.5 text-xs text-up">On for this device</span>}
       </div>
       <p className="mt-1 text-sm text-muted">
-        Reach this device even when StonksView is closed. For now you can send a test notification; price alerts will use push once the server checks
-        alerts itself.
+        Reach this device even when StonksView is closed. Choose what you’re told about below; it applies to every device where push is on.
       </p>
       {body ? (
         <p className="mt-2 text-sm">{body}</p>

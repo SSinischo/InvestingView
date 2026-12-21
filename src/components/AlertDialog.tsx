@@ -5,6 +5,7 @@ import { useQuoteStore, useSubscribe, useQuote } from '../lib/stream';
 import { displaySymbol, fmtPrice } from '../lib/format';
 import { Modal, toast, useToasts } from './ui';
 import { useSettings } from '../store/settings';
+import { pushOnHere, useNotifyPrefs } from '../store/notify';
 import { openSymbolSearch } from './SymbolSearch';
 import { SymbolLogo } from './SymbolLogo';
 
@@ -284,7 +285,9 @@ function fire(a: PriceAlert, price: number, record: (a: PriceAlert, p: number, m
   const s = useSettings.getState();
   useToasts.getState().push({ title: `Alert: ${displaySymbol(a.symbol)}`, body: `${msg} (price ${fmtPrice(price)})`, kind: 'alert' }, 15000);
   if (s.sound) beep();
-  if (s.notifications && 'Notification' in window && Notification.permission === 'granted') {
+  // With push on here, the server sends this alert as a push: don't show it twice.
+  const pushed = pushOnHere() && useNotifyPrefs.getState().enabled && useNotifyPrefs.getState().alerts;
+  if (s.notifications && !pushed && 'Notification' in window && Notification.permission === 'granted') {
     try {
       new Notification(`StonksView alert: ${displaySymbol(a.symbol)}`, { body: `${msg}\nPrice: ${fmtPrice(price)}`, tag: a.id });
     } catch {
