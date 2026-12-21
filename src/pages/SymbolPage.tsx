@@ -8,7 +8,7 @@ import { changeClass, displaySymbol, fmtChange, fmtCompact, fmtDate, fmtNum, fmt
 import { SymbolLogo } from '../components/SymbolLogo';
 import { Sparkline } from '../components/Sparkline';
 import { symbolName } from '../lib/symbols';
-import { ChartWidget, type RangeSpec } from '../components/chart/ChartWidget';
+import { ChartWidget, type ChartReadout, type RangeSpec } from '../components/chart/ChartWidget';
 import { MobileDrawingButton } from '../components/chart/DrawingToolbar';
 import { ChartSettingsDialog, ChartTypeIcon } from '../components/chart/ChartToolbar';
 import { openIndicatorPicker } from '../components/chart/IndicatorDialogs';
@@ -33,6 +33,14 @@ import { useOptions } from '../store/options';
 import { fmtEarnings, nextEarnings, NextEarningsLine, openSummaryCustomizer, SummaryCustomizer, UpcomingEarnings, useSummarySections } from '../components/symbol/SummaryLayout';
 
 const COMPARE_COLORS = ['#ff9800', '#9c27b0', '#00bcd4', '#e91e63', '#4caf50', '#795548', '#3f51b5'];
+
+/** Bar date for the header: time of day for intraday bars, the date otherwise. */
+function chartDate(t: number, interval: string, withTime = false) {
+  const intraday = parseInterval(interval).kind === 'intraday';
+  const d = new Date(t * 1000);
+  if (intraday && withTime) return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(intraday ? {} : { year: 'numeric', timeZone: 'UTC' }) });
+}
 
 const RANGES: { id: string; interval: string; range: RangeSpec }[] = [
   { id: '1D', interval: '2m', range: 'session' },
@@ -64,6 +72,9 @@ export default function SymbolPage() {
   const [rangeId, setRangeId] = useState<string>(() => localStorage.getItem('sv-detail-range') ?? '1D');
   const [rangeReq, setRangeReq] = useState<{ range: RangeSpec; nonce: number }>(() => ({ range: RANGES.find((r) => r.id === rangeId)?.range ?? 'session', nonce: 0 }));
   const [tool, setTool] = useState<DrawingType | null>(null);
+  // What the chart is showing: the header follows it off 1D and while scrubbing.
+  const [readout, setReadout] = useState<ChartReadout | null>(null);
+  const dayView = rangeId === '1D';
   const [tab, setTab] = useState<TabId>('overview');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const summary = useAsync(() => fetchSummary(symbol).catch(() => null), [symbol], 300_000);
@@ -214,15 +225,30 @@ export default function SymbolPage() {
               {q ? (
                 <>
                   <div className="flex flex-wrap items-baseline gap-x-3">
-                    <span
-                      key={q.tickAt}
-                      className={`tabular rounded text-[34px] font-bold leading-tight ${q.tickAt && Date.now() - q.tickAt < 1000 ? (q.dir === 1 ? 'flash-up' : q.dir === -1 ? 'flash-down' : '') : ''}`}
-                    >
-                      {fmtPrice(q.price, q.priceHint)}
-                    </span>
-                    <span className={`tabular text-lg font-semibold ${changeClass(q.change)}`}>
-                      {fmtChange(q.change, q.priceHint)} ({fmtPct(q.changePercent)})
-                    </span>
+                    {(() => {
+                      // Scrubbing shows the bar under the finger; off 1D the change covers the chart's window.
+                      const r = readout && (readout.hovering || readout.base === 'anchor' || (!dayView && readout.base === 'window')) ? readout : null;
+                      const scrubbing = !!r?.hovering;
+                      const price = scrubbing ? r!.price : q.price;
+                      const c = r ? r.change + (scrubbing ? 0 : (q.price ?? r.price) - r.price) : q.change;
+                      const cp = r && isNum(q.price) ? (c! / (r.price - r.change)) * 100 : q.changePercent;
+                      const since = (t?: number) => (t ? `since ${chartDate(t, detail.interval)}` : '');
+                      const label = scrubbing ? chartDate(r!.t, detail.interval, true) : r ? since(r.baseT) : dayView || !rangeId ? 'Today' : '';
+                      return (
+                        <>
+                          <span
+                            key={scrubbing ? 'scrub' : q.tickAt}
+                            className={`tabular rounded text-[34px] font-bold leading-tight ${!scrubbing && q.tickAt && Date.now() - q.tickAt < 1000 ? (q.dir === 1 ? 'flash-up' : q.dir === -1 ? 'flash-down' : '') : ''}`}
+                          >
+                            {fmtPrice(price, q.priceHint)}
+                          </span>
+                          <span className={`tabular text-lg font-semibold ${changeClass(c)}`}>
+                            {fmtChange(c, q.priceHint)} ({fmtPct(cp)})
+                          </span>
+                          {label && <span className="text-xs text-muted">{label}</span>}
+                        </>
+                      );
+                    })()}
                   </div>
                   <div className="text-xs text-muted">
                     {q.type === 'CRYPTOCURRENCY' ? (
@@ -270,7 +296,9 @@ export default function SymbolPage() {
                 setTool={setTool}
                 compact
                 hideLegendName
-                dayChange
+                dayChange={dayView}
+                windowChange={!dayView}
+                onReadout={setReadout}
                 scrub={mobile}
                 rangeRequest={rangeReq}
               />
