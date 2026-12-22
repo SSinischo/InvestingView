@@ -93,12 +93,17 @@ body {
  * No rubber-band past the top or bottom of any pane. `overscroll-contain` only stops scroll chaining; iOS still
  * bounces the pane itself, revealing a blank band above the first row. `none` stops the bounce too, and stops a
  * list that has hit its end from panning the visual viewport while the keyboard is up. Unlayered, so it wins over
- * the Tailwind utilities. Only scroll containers are affected.
+ * the Tailwind utilities.
+ *
+ * Touch only. `overflow: hidden` boxes (cards, truncated text) and sideways-scrolling strips count as scroll
+ * containers too, so with a mouse this rule would swallow the wheel over them instead of scrolling the page.
  */
-*,
-*::before,
-*::after {
-  overscroll-behavior: none;
+@media (pointer: coarse) {
+  *,
+  *::before,
+  *::after {
+    overscroll-behavior: none;
+  }
 }
 
 /*
