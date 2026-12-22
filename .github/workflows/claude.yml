@@ -56,6 +56,11 @@ jobs:
           git config user.email scott@sinischo.com
 
       - uses: anthropics/claude-code-action@v1
+        env:
+          GIT_AUTHOR_NAME: ssinischo
+          GIT_AUTHOR_EMAIL: scott@sinischo.com
+          GIT_COMMITTER_NAME: ssinischo
+          GIT_COMMITTER_EMAIL: scott@sinischo.com
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           settings: '{"includeCoAuthoredBy": false, "attribution": {"commit": "", "pr": ""}}'
@@ -69,10 +74,11 @@ jobs:
         if: env.PR != ''
         run: |
           b=$(gh pr view "$PR" --json headRefName -q .headRefName)
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           case "$b" in
             diag/*|claude/*)
-              git fetch origin "$b"
-              git push --force origin "FETCH_HEAD:refs/heads/staging"
+              git fetch "$remote" "$b"
+              git push --force "$remote" "FETCH_HEAD:refs/heads/staging"
               echo "Staging now runs $b";;
             *) echo "Not a fix branch ($b); staging unchanged";;
           esac

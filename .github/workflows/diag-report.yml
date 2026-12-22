@@ -68,6 +68,12 @@ jobs:
           git config user.email scott@sinischo.com
 
       - uses: anthropics/claude-code-action@v1
+        # The action sets its own git identity; these win over any git config, so commits are the owner's.
+        env:
+          GIT_AUTHOR_NAME: ssinischo
+          GIT_AUTHOR_EMAIL: scott@sinischo.com
+          GIT_COMMITTER_NAME: ssinischo
+          GIT_COMMITTER_EMAIL: scott@sinischo.com
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           settings: '{"includeCoAuthoredBy": false, "attribution": {"commit": "", "pr": ""}}'
@@ -100,6 +106,12 @@ jobs:
                (plainly, as you would to the owner), then gh issue close ${{ env.ISSUE }}.
             3. Unclear. Comment with what you looked at and the one question you need answered; leave it open.
 
+            Before changing behaviour that a test or a code comment describes as deliberate, read why with
+            `git log -p` on those lines: commit messages record the owner's decisions. Prices and percentage
+            changes must match what TradingView and Yahoo Finance show at the same moment. If the report seems to
+            ask for something a past decision ruled out, or the right fix needs data you can't check from here,
+            treat it as case 3 and explain what you found.
+
             Rules:
             - This repository is public. Never paste the note verbatim, report.json contents, screenshots, user ids,
               email addresses or symbols from their lists into commits, the pull request or comments: describe the
@@ -108,13 +120,20 @@ jobs:
             - Keep the change to what the report needs. If you notice something else, mention it in the comment.
             - Never print or commit anything under .diag/ or .secrets/.
 
-      - name: Put the fix on staging
+      # The action takes git's credentials away when it ends, so this step authenticates with the job's token itself.
+      # It can't push a branch that changes .github/workflows (GITHUB_TOKEN may not): staging then stays as it was.
+      - name: Put the fix on staging and ask the owner to review
         run: |
           b="diag/${{ steps.report.outputs.id }}"
-          if git ls-remote --exit-code --heads origin "$b" > /dev/null; then
-            git fetch origin "$b"
-            git push --force origin "FETCH_HEAD:refs/heads/staging"
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads "$remote" "$b" > /dev/null; then
+            git fetch "$remote" "$b"
+            git push --force "$remote" "FETCH_HEAD:refs/heads/staging"
             echo "Staging now runs $b"
+            pr=$(gh pr list --head "$b" --state open --json number -q '.[0].number')
+            if [ -n "$pr" ]; then
+              gh pr edit "$pr" --add-assignee "$GITHUB_REPOSITORY_OWNER" --add-reviewer "$GITHUB_REPOSITORY_OWNER" || true
+            fi
           else
             echo "No fix branch; staging unchanged"
           fi
