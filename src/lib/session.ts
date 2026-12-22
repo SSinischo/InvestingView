@@ -59,7 +59,8 @@ export function unroll<T extends Quote & Rolled>(q: T): T {
 
 /**
  * The quote as it should be shown at `nowMs`: once the next trading day has started, its price is the newest
- * overnight or pre-market trade and its change is measured from the last regular close (0 until something trades).
+ * overnight or pre-market trade and its change is measured from the last regular close (0 in pre-market until
+ * something trades; overnight, the last session's move stays until a trade arrives).
  * The regular session's figures move to `reg`. Accepts a quote that is already rolled.
  */
 export function roll<T extends Quote & Rolled>(input: T, nowMs = Date.now()): T {
@@ -80,8 +81,10 @@ export function roll<T extends Quote & Rolled>(input: T, nowMs = Date.now()): T 
   ]
     .filter((c) => isNum(c.p) && isNum(c.t) && c.t >= start)
     .sort((a, b) => b.t! - a.t!)[0];
-  // Without a trade or a pre-market state there's no sign the new day is trading (a holiday): keep the last move.
-  if (!ext && !q.marketState?.startsWith('PRE')) return q;
+  // Without a trade there's nothing to measure yet: keep the last move. Only once pre-market has opened (PRE,
+  // 04:00) does a quiet quote count as unchanged on the day. Overnight Yahoo reports PREPRE but carries no
+  // overnight trades, so rolling then would show a made-up 0.00% (and no volume) for stocks that are trading.
+  if (!ext && q.marketState !== 'PRE') return q;
   const base = q.price;
   const price = ext ? ext.p! : base;
   return {
