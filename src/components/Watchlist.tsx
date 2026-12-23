@@ -33,6 +33,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useQuoteStore, useSubscribe, visibleRef, type LiveQuote } from '../lib/stream';
+import { unroll } from '../lib/session';
 import { changeClass, displaySymbol, downloadFile, fmtCompact, fmtPct, fmtPrice, fmtChange } from '../lib/format';
 import { FLAG_COLORS, MATCH_HEADER, PIN_HEADER, isSection, sectionName, useActiveList, useWatchlists, exportListText } from '../store/watchlists';
 import { useDynamicRefresh } from '../lib/dynamicLists';
@@ -85,7 +86,7 @@ function sortValue(key: SortKey, s: string, q: LiveQuote | undefined, ext: RowVi
   if (key === 'symbol') return s;
   if (!q) return undefined;
   if (key === 'ext') return extInfo(q, ext.mode === 'off' ? 'column' : ext.mode, ext.afterClose)?.pct;
-  return COLUMNS[key]?.value(q);
+  return COLUMNS[key]?.value(unroll(q));
 }
 
 const BADGE_NAMES: Record<RowView['badge'], string> = { percent: '% change', change: 'change', marketCap: 'market cap' };
@@ -929,7 +930,8 @@ function DynamicSummary({ list, total, refreshed, every }: { list: string[]; tot
 }
 
 function RowMenuTitle({ symbol }: { symbol: string }) {
-  const q = useQuoteStore((st) => st.quotes[symbol]);
+  const live = useQuoteStore((st) => st.quotes[symbol]);
+  const q = live && unroll(live);
   return (
     <span className="flex items-center gap-2">
       <SymbolLogo symbol={symbol} size={22} />
@@ -967,7 +969,10 @@ interface RowProps {
 }
 
 const WatchRow = memo(function WatchRow(p: RowProps) {
-  const q = useQuoteStore((s) => s.quotes[p.symbol]) as LiveQuote | undefined;
+  const live = useQuoteStore((s) => s.quotes[p.symbol]) as LiveQuote | undefined;
+  // A row always shows the regular session's price and move. The pre-market, after-hours or overnight move has its own
+  // place beside them (extInfo), also after 20:00, when the symbol page and charts roll over to the next trading day.
+  const q = live && unroll(live);
   const setSettings = useSettings((s) => s.set);
   const v = p.view;
   const [swipe, setSwipe] = useState(0);
@@ -1000,7 +1005,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
   const flashCls = v.flash && q?.tickAt && Date.now() - q.tickAt < 1000 ? (q.dir === 1 ? 'flash-up' : q.dir === -1 ? 'flash-down' : '') : '';
   const priceCls = v.colorPrice ? changeClass(q?.change) : '';
   const hint = q?.priceHint;
-  const ext = extInfo(q, v.ext.mode, v.ext.afterClose);
+  const ext = extInfo(live, v.ext.mode, v.ext.afterClose);
   const extInline = v.ext.mode === 'inline' ? ext : null;
   const label = symbolLines(v.names, displaySymbol(p.symbol), symbolName(p.symbol) ?? q?.shortName ?? q?.name);
 
@@ -1129,7 +1134,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
       fill={v.spark.fill}
       baseline={v.spark.baseline}
       maxMove={v.spark.maxMove}
-      livePrice={v.spark.range === '1d' && !q?.reg ? q?.price : undefined}
+      livePrice={v.spark.range === '1d' && !live?.reg ? q?.price : undefined}
       className="shrink-0"
     />
   );
@@ -1191,7 +1196,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
                 fill={v.spark.fill}
                 baseline={v.spark.baseline}
                 maxMove={v.spark.maxMove}
-                livePrice={v.spark.range === '1d' && !q?.reg ? q?.price : undefined}
+                livePrice={v.spark.range === '1d' && !live?.reg ? q?.price : undefined}
                 className="block !w-full"
               />
             </div>

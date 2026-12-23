@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, EyeOff, LineChart, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { useQuoteStore, useSubscribe, visibleRef } from '../lib/stream';
+import { unroll } from '../lib/session';
 import { changeClass, displaySymbol, fmtPct, fmtPrice } from '../lib/format';
 import { symbolName } from '../lib/symbols';
 import { Sparkline } from './Sparkline';
@@ -137,7 +138,9 @@ const MarketCard = memo(function MarketCard({
   compact: boolean;
   onMenu?: (anchor: HTMLElement | { x: number; y: number }) => void;
 }) {
-  const q = useQuoteStore((s) => s.quotes[symbol]);
+  const live = useQuoteStore((s) => s.quotes[symbol]);
+  // The regular session's figures, like the watchlist rows below the strip.
+  const q = live && unroll(live);
   const nav = useNavigate();
   // Long-press (touch) opens the card's menu; a finger that moves is scrolling the strip, not pressing.
   const press = useRef<{ x: number; y: number; timer: number; fired: boolean } | null>(null);
@@ -211,9 +214,9 @@ const MarketCard = memo(function MarketCard({
       <div className={`tabular font-semibold ${compact ? 'text-[13px]' : 'mt-0.5 text-sm'}`}>{fmtPrice(q?.price, q?.priceHint)}</div>
       <div className="flex items-center justify-between gap-1">
         <span className={`tabular text-[11px] font-medium ${changeClass(q?.changePercent)}`}>{fmtPct(q?.changePercent)}</span>
-        {compact && <Sparkline symbol={symbol} width={44} height={16} livePrice={q?.reg ? undefined : q?.price} />}
+        {compact && <Sparkline symbol={symbol} width={44} height={16} livePrice={live?.reg ? undefined : q?.price} />}
       </div>
-      {!compact && <Sparkline symbol={symbol} width={124} height={26} className="mt-1" livePrice={q?.reg ? undefined : q?.price} />}
+      {!compact && <Sparkline symbol={symbol} width={124} height={26} className="mt-1" livePrice={live?.reg ? undefined : q?.price} />}
     </button>
   );
 });

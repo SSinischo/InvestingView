@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest';
+import { roll, unroll } from '../lib/session';
+import type { LiveQuote } from '../lib/stream';
+import { extInfo } from './watchlistDisplay';
+
+const CLOSE = Date.UTC(2026, 11, 22, 21, 0); // Tuesday 2026-12-22 16:00 ET
+const spy = (over: Partial<LiveQuote> = {}): LiveQuote => ({
+  symbol: 'SPY',
+  name: 'SPDR S&P 500',
+  type: 'ETF',
+  exchange: 'PCX',
+  exchangeName: 'NYSEArca',
+  currency: 'USD',
+  price: 728.7,
+  change: -2.78,
+  changePercent: -0.38,
+  prevClose: 731.48,
+  volume: 60_000_000,
+  timezone: 'America/New_York',
+  gmtOffset: -5 * 3600_000,
+  time: CLOSE,
+  marketState: 'POSTPOST',
+  ...over,
+});
+const post = { postMarketPrice: 729, postMarketChange: 0.3, postMarketChangePercent: 0.04, postMarketTime: CLOSE + 3 * 3600_000 };
+
+describe('extended-hours move beside the closing quote (extInfo)', () => {
+  it('shows pre-market apart from the close once the new day has started', () => {
+    const now = Date.UTC(2026, 11, 23, 9, 37); // 04:37 ET Wednesday
+    const q = roll(spy({ ...post, marketState: 'PRE', preMarketPrice: 729.28, preMarketChange: 0.58, preMarketChangePercent: 0.08, preMarketTime: now - 5000 }), now);
+    expect(q.rolled).toBe('pre');
+    expect(unroll(q)).toMatchObject({ price: 728.7, changePercent: -0.38, volume: 60_000_000 });
+    expect(extInfo(q, 'inline', false)).toEqual({ session: 'pre', price: 729.28, change: 0.58, pct: 0.08 });
+  });
+
+  it('shows an overnight trade as its own session, whatever the after-close setting', () => {
+    const now = Date.UTC(2026, 11, 23, 3, 0); // 22:00 ET Tuesday
+    const q = roll(spy({ ...post, postMarketTime: now - 5000 }), now);
+    expect(q.rolled).toBe('overnight');
+    expect(unroll(q).changePercent).toBe(-0.38);
+    expect(extInfo(q, 'inline', false)).toMatchObject({ session: 'overnight', price: 729 });
+  });
+
+  it('keeps the after-hours move until the new day trades, only with the after-close setting', () => {
+    const now = Date.UTC(2026, 11, 23, 9, 5); // 04:05 ET Wednesday, nothing traded yet
+    const q = roll(spy({ ...post, marketState: 'PRE' }), now);
+    expect(q.rolled).toBe('none');
+    expect(unroll(q).changePercent).toBe(-0.38);
+    expect(extInfo(q, 'inline', true)).toMatchObject({ session: 'post', price: 729 });
+    expect(extInfo(q, 'inline', false)).toBeNull();
+  });
+
+  it("ignores this morning's pre-market price after the close, and shows nothing while the market is open", () => {
+    const stale = { preMarketPrice: 730, preMarketChange: 1, preMarketChangePercent: 0.1, preMarketTime: CLOSE - 7 * 3600_000 };
+    expect(extInfo(spy({ ...stale, marketState: 'PREPRE' }), 'inline', true)).toBeNull();
+    expect(extInfo(spy({ ...stale, ...post, marketState: 'REGULAR' }), 'inline', true)).toBeNull();
+  });
+});

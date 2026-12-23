@@ -154,33 +154,48 @@ function RangeBar({ pos }: { pos?: number }) {
 // ------------------------------------------------------------------ Extended hours
 
 export interface ExtInfo {
-  session: 'pre' | 'post';
+  session: 'pre' | 'post' | 'overnight';
   price: number;
   change?: number;
   pct?: number;
 }
 
-/** The pre- or post-market move to show for a quote, if any. */
+/**
+ * The pre-market, after-hours or overnight move to show beside a quote's regular-session figures, if any. Takes the
+ * quote as stored: `rolled` says which session is trading once the next trading day has started (see session.ts).
+ */
 export function extInfo(q: LiveQuote | undefined, mode: ExtMode, afterClose: boolean): ExtInfo | null {
-  // Once the next trading day has started, the price and change already are its extended-hours move.
-  if (mode === 'off' || !q || q.type === 'CRYPTOCURRENCY' || q.reg) return null;
+  if (mode === 'off' || !q || q.type === 'CRYPTOCURRENCY') return null;
+  // A price from before the last regular trade is an earlier day's, or this morning's once the market has closed.
+  const current = (t: number | undefined) => !t || !q.time || t >= q.time;
+  const pre: ExtInfo | null =
+    isNum(q.preMarketPrice) && current(q.preMarketTime) ? { session: 'pre', price: q.preMarketPrice, change: q.preMarketChange, pct: q.preMarketChangePercent } : null;
+  const post: ExtInfo | null =
+    isNum(q.postMarketPrice) && current(q.postMarketTime) ? { session: 'post', price: q.postMarketPrice, change: q.postMarketChange, pct: q.postMarketChangePercent } : null;
+  if (q.rolled === 'pre') return pre;
+  if (q.rolled === 'overnight') return post && { ...post, session: 'overnight' };
   const st = q.marketState ?? '';
-  const pre = afterClose ? st.startsWith('PRE') : st === 'PRE';
-  const post = afterClose ? st.startsWith('POST') || st === 'CLOSED' : st === 'POST';
-  if (pre && isNum(q.preMarketPrice)) return { session: 'pre', price: q.preMarketPrice, change: q.preMarketChange, pct: q.preMarketChangePercent };
-  if (post && isNum(q.postMarketPrice)) return { session: 'post', price: q.postMarketPrice, change: q.postMarketChange, pct: q.postMarketChangePercent };
+  // Before the new day's first trade, last evening's after-hours move is still the newest there is.
+  if (st.startsWith('PRE')) return st === 'PRE' || afterClose ? (pre ?? (afterClose ? post : null)) : null;
+  if (st === 'POST' || (afterClose && (st.startsWith('POST') || st === 'CLOSED'))) return post;
   return null;
 }
 
-export function ExtTag({ session, label }: { session: 'pre' | 'post'; label: ExtLabel }) {
+const SESSION_NAMES: Record<ExtInfo['session'], { short: string; full: string }> = {
+  pre: { short: 'Pre', full: 'Pre-market' },
+  post: { short: 'Post', full: 'After hours' },
+  overnight: { short: 'Night', full: 'Overnight' },
+};
+
+export function ExtTag({ session, label }: { session: ExtInfo['session']; label: ExtLabel }) {
   if (label === 'none') return null;
   if (label === 'icon')
     return (
-      <span className="inline-flex shrink-0 text-muted" title={session === 'pre' ? 'Pre-market' : 'Post-market'}>
+      <span className="inline-flex shrink-0 text-muted" title={SESSION_NAMES[session].full}>
         {session === 'pre' ? <Sunrise size={11} /> : <Moon size={10} />}
       </span>
     );
-  return <span className="shrink-0 text-muted">{session === 'pre' ? 'Pre' : 'Post'}</span>;
+  return <span className="shrink-0 text-muted">{SESSION_NAMES[session].short}</span>;
 }
 
 /** The values for one extended-hours move: [first, second?] by format. */
