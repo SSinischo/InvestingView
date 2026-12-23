@@ -64,15 +64,18 @@ describe('trading day rollover (session.ts)', () => {
     expect(unroll(rolled).reg).toBeUndefined();
   });
 
-  it('keeps Friday figures on a holiday with no overnight trades, and shows 0.00% on PREPRE without trades', () => {
+  it('keeps Friday figures on a holiday or overnight with no trades, and shows 0.00% in pre-market without trades', () => {
     const monMorning = Date.UTC(2026, 11, 21, 9, 5); // 04:05 ET Monday
     // Holiday (POSTPOST, no trade since Sunday 20:00): stays unrolled
     expect(roll(equity({ marketState: 'POSTPOST' }), monMorning).reg).toBeUndefined();
-    // Active trading day PREPRE with no trade yet: rolls to 0% with rolled='none'
-    const prepre = roll(equity({ marketState: 'PREPRE' }), monMorning);
-    expect(prepre.rolled).toBe('none');
-    expect(prepre.change).toBe(0);
-    expect(prepre.changePercent).toBe(0);
+    // Overnight (PREPRE) with no overnight trade known: keeps the last session's move instead of a made-up 0%
+    const monNight = Date.UTC(2026, 11, 21, 7, 30); // 02:30 ET Monday
+    expect(roll(equity({ marketState: 'PREPRE' }), monNight).reg).toBeUndefined();
+    // Pre-market open with no trade yet: rolls to 0% with rolled='none'
+    const pre = roll(equity({ marketState: 'PRE' }), monMorning);
+    expect(pre.rolled).toBe('none');
+    expect(pre.change).toBe(0);
+    expect(pre.changePercent).toBe(0);
   });
 });
 
