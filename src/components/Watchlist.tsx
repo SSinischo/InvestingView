@@ -52,6 +52,7 @@ import {
   resetWatchlistDisplay,
   sparkSize,
   symbolLines,
+  twoValues,
 } from './watchlistDisplay';
 import { openSymbolSearch } from './SymbolSearch';
 import { useIsMobile, useScrollMemory } from '../hooks/common';
@@ -1196,12 +1197,20 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
             </div>
           )}
           {!p.editing && v.cols.length > 0 && (
-            <div className="flex min-w-0 shrink items-center gap-2 overflow-hidden">
+            // One line of fixed height: a stat that doesn't fit whole wraps below and is hidden, never cut mid-value.
+            <div
+              className={`flex min-w-0 shrink flex-wrap content-start items-center justify-end gap-x-2 gap-y-8 overflow-hidden ${
+                v.compact && !(v.cols.includes('ext') && v.ext.lines === 'two' && twoValues(v.ext.format)) ? 'h-3.5' : 'h-7'
+              }`}
+            >
               {v.cols.map((c) =>
                 c === 'ext' ? (
-                  <div key={c} className="flex shrink-0 justify-end text-[11px]" style={{ width: extColumn(v.ext.format, v.ext.lines).page }}>
-                    {ext ? <ExtValue e={ext} format={v.ext.format} label={v.ext.label} hint={hint} layout={v.ext.lines === 'one' ? 'inline' : 'stack'} /> : <span className="text-muted">—</span>}
-                  </div>
+                  // No label on a row, so outside pre/post sessions the column stays out of the way instead of showing a bare dash.
+                  ext && (
+                    <div key={c} className="flex shrink-0 justify-end text-[11px]" style={{ width: extColumn(v.ext.format, v.ext.lines).page }}>
+                      <ExtValue e={ext} format={v.ext.format} label={v.ext.label} hint={hint} layout={v.ext.lines === 'one' ? 'inline' : 'stack'} />
+                    </div>
+                  )
                 ) : (
                   <StatCell key={c} col={c} q={q} hint={hint} compact={v.compact} />
                 ),
