@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Quote } from '../../shared/types';
-import { roll, secondaryMove, tradingDay, tradingDayStart, unroll, type Rolled } from './session';
+import { alertFigures, markNextDay, secondaryMove, sessionState, tradingDay, tradingDayStart, type NextDay } from './session';
 import { useQuoteStore } from './stream';
 
-function equity(over: Partial<Quote & Rolled> = {}): Quote & Rolled {
+function equity(over: Partial<Quote & NextDay> = {}): Quote & NextDay {
   return {
     symbol: 'AAPL',
     name: 'Apple Inc.',
@@ -28,7 +28,7 @@ function equity(over: Partial<Quote & Rolled> = {}): Quote & Rolled {
   };
 }
 
-describe('trading day rollover (session.ts)', () => {
+describe('next trading day (session.ts)', () => {
   it('rolls the trading day over at 20:00 New York time', () => {
     // 2026-12-15 19:59 ET (2026-12-16 00:59 UTC) -> Tuesday
     const before = Date.UTC(2026, 11, 16, 0, 59) / 1000;
@@ -38,44 +38,47 @@ describe('trading day rollover (session.ts)', () => {
     expect(tradingDayStart(tradingDay(at, 'America/New_York'), 'America/New_York')).toBe(at);
   });
 
-  it('keeps Friday figures on Saturday and Sunday afternoon, then rolls Sunday 20:00 ET for Monday overnight', () => {
-    const fri = equity();
-    // Saturday noon ET
-    const sat = Date.UTC(2026, 11, 19, 17, 0);
-    expect(roll(fri, sat).reg).toBeUndefined();
-    // Sunday 19:30 ET (still weekend)
-    const sunBefore = Date.UTC(2026, 11, 21, 0, 30);
-    expect(roll(fri, sunBefore).reg).toBeUndefined();
+  it('starts the next trading day on Sunday at 20:00 ET, not over the weekend, and leaves the closing figures alone', () => {
+    const fri = equity({ postMarketPrice: 203, postMarketChange: 3, postMarketChangePercent: 1.5, postMarketTime: Date.UTC(2026, 11, 19, 0, 30) });
+    // Saturday noon and Sunday 19:30 ET: Friday's after-hours move is the newest
+    for (const t of [Date.UTC(2026, 11, 19, 17, 0), Date.UTC(2026, 11, 21, 0, 30)]) {
+      const q = markNextDay(fri, t);
+      expect(q.nextDay).toBeUndefined();
+      expect(secondaryMove(q)).toMatchObject({ label: 'After hours', price: 203 });
+    }
     // Sunday 20:05 ET with an overnight trade
-    const sunOvernight = Date.UTC(2026, 11, 21, 1, 5);
-    const withTrade = equity({ postMarketPrice: 202, postMarketTime: sunOvernight - 10_000 });
-    const rolled = roll(withTrade, sunOvernight);
-    expect(rolled.rolled).toBe('overnight');
-    expect(rolled.price).toBe(202);
-    expect(rolled.change).toBe(2);
-    expect(rolled.changePercent).toBeCloseTo(1, 5);
-    expect(rolled.prevClose).toBe(200);
-    expect(rolled.reg?.price).toBe(200);
-    expect(rolled.reg?.prevClose).toBe(196);
-    expect(secondaryMove(rolled)).toMatchObject({ label: 'At close', p: 200, cp: 2.04 });
-    // Roll is idempotent and unroll restores regular figures
-    expect(roll(rolled, sunOvernight).price).toBe(202);
-    expect(unroll(rolled).price).toBe(200);
-    expect(unroll(rolled).reg).toBeUndefined();
+    const sun = Date.UTC(2026, 11, 21, 1, 5);
+    const q = markNextDay(equity({ postMarketPrice: 202, postMarketChange: 2, postMarketChangePercent: 1, postMarketTime: sun - 10_000 }), sun);
+    expect(q.nextDay).toBe('overnight');
+    expect(q).toMatchObject({ price: 200, change: 4, changePercent: 2.04, prevClose: 196, volume: 50_000_000 });
+    expect(secondaryMove(q)).toMatchObject({ label: 'Overnight', price: 202, change: 2, pct: 1, time: sun - 10_000 });
+    expect(sessionState(q).label).toBe('Overnight');
+    // Back to the regular session: nothing beside the price
+    const open = markNextDay({ ...q, marketState: 'REGULAR' }, sun + 14 * 3600_000);
+    expect(open.nextDay).toBeUndefined();
+    expect(secondaryMove(open)).toBeNull();
   });
 
-  it('keeps Friday figures on a holiday or overnight with no trades, and shows 0.00% in pre-market without trades', () => {
+  it('keeps the closing figures on a holiday, overnight and in pre-market without trades', () => {
     const monMorning = Date.UTC(2026, 11, 21, 9, 5); // 04:05 ET Monday
-    // Holiday (POSTPOST, no trade since Sunday 20:00): stays unrolled
-    expect(roll(equity({ marketState: 'POSTPOST' }), monMorning).reg).toBeUndefined();
-    // Overnight (PREPRE) with no overnight trade known: keeps the last session's move instead of a made-up 0%
     const monNight = Date.UTC(2026, 11, 21, 7, 30); // 02:30 ET Monday
-    expect(roll(equity({ marketState: 'PREPRE' }), monNight).reg).toBeUndefined();
-    // Pre-market open with no trade yet: rolls to 0% with rolled='none'
-    const pre = roll(equity({ marketState: 'PRE' }), monMorning);
-    expect(pre.rolled).toBe('none');
-    expect(pre.change).toBe(0);
-    expect(pre.changePercent).toBe(0);
+    expect(markNextDay(equity({ marketState: 'POSTPOST' }), monMorning).nextDay).toBeUndefined();
+    expect(markNextDay(equity({ marketState: 'PREPRE' }), monNight).nextDay).toBeUndefined();
+    const pre = markNextDay(equity({ marketState: 'PRE' }), monMorning);
+    expect(pre.nextDay).toBe('none');
+    expect(pre).toMatchObject({ price: 200, changePercent: 2.04 });
+    expect(secondaryMove(pre)).toBeNull();
+  });
+
+  it('checks alerts against the extended-hours trade, starting the next trading day from 0%', () => {
+    const now = Date.UTC(2026, 11, 21, 9, 5);
+    const none = markNextDay(equity({ marketState: 'PRE' }), now);
+    expect(alertFigures(none, true)).toEqual({ price: 200, pct: 0 });
+    expect(alertFigures(none, false)).toEqual({ price: 200, pct: 2.04, volume: 50_000_000 });
+    const pre = markNextDay(equity({ marketState: 'PRE', preMarketPrice: 210, preMarketTime: now }), now);
+    expect(alertFigures(pre, true)).toEqual({ price: 210, pct: 5 });
+    const post = equity({ marketState: 'POST', postMarketPrice: 204, postMarketChangePercent: 2 });
+    expect(alertFigures(post, true)).toEqual({ price: 204, pct: 2, volume: 50_000_000 });
   });
 });
 

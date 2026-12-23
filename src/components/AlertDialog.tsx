@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { useEffect, useRef, useState } from 'react';
 import { CONDITION_LABELS, evaluateAlert, useAlerts, type AlertCondition, type PriceAlert } from '../store/alerts';
 import { useQuoteStore, useSubscribe, useQuote } from '../lib/stream';
+import { alertFigures } from '../lib/session';
 import { displaySymbol, fmtPrice, priceDecimals } from '../lib/format';
 import { Modal, toast, useToasts } from './ui';
 import { useSettings } from '../store/settings';
@@ -229,15 +230,7 @@ export function AlertEngine() {
       if (cur && cur.sym === a.symbol) continue;
       const q = quotes[a.symbol];
       if (!q?.price || q.stale) continue;
-      const px = q.reg
-        ? ext
-          ? q.price
-          : q.reg.price
-        : ext && q.marketState === 'PRE' && q.preMarketPrice
-          ? q.preMarketPrice
-          : ext && (q.marketState === 'POST' || q.marketState === 'POSTPOST') && q.postMarketPrice
-            ? q.postMarketPrice
-            : q.price;
+      const px = alertFigures(q, ext).price;
       last.current.set(a.id, { sym: a.symbol, price: px });
     }
   }, [active]);
@@ -278,16 +271,7 @@ export function AlertEngine() {
         const q = state.quotes[a.symbol];
         // Last session's cached price isn't a market move: wait for a fresh one.
         if (!q?.price || q.stale) continue;
-        // Once the next trading day has rolled, the quote's price already is the extended-hours trade.
-        const px = q.reg
-          ? ext
-            ? q.price
-            : q.reg.price
-          : ext && q.marketState === 'PRE' && q.preMarketPrice
-            ? q.preMarketPrice
-            : ext && (q.marketState === 'POST' || q.marketState === 'POSTPOST') && q.postMarketPrice
-              ? q.postMarketPrice
-              : q.price;
+        const { price: px, pct, volume: vol } = alertFigures(q, ext);
         const rec = last.current.get(a.id);
         // Reset baseline if the alert's symbol was edited.
         const prev = rec && rec.sym === a.symbol ? rec.price : undefined;
@@ -297,16 +281,6 @@ export function AlertEngine() {
         persistLast();
         // Rate-limit repeating alerts (60s for level conditions, 30s for crossings to prevent bid/ask bounce storms).
         if (a.triggeredAt && now - a.triggeredAt < (level ? 60_000 : 30_000)) continue;
-        const pct = q.reg
-          ? ext
-            ? q.changePercent
-            : q.reg.changePercent
-          : ext && q.marketState === 'PRE' && q.preMarketChangePercent !== undefined
-            ? q.preMarketChangePercent
-            : ext && (q.marketState === 'POST' || q.marketState === 'POSTPOST') && q.postMarketChangePercent !== undefined
-              ? q.postMarketChangePercent
-              : q.changePercent;
-        const vol = q.reg && !ext ? q.reg.volume : q.volume;
         if (evaluateAlert(a, prev, px, pct, vol)) fire(a, px, record);
       }
       // Prune deleted/inactive alert baselines so re-activating later doesn't falsely cross stale prices.

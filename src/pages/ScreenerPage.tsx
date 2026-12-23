@@ -233,9 +233,7 @@ export default function ScreenerPage() {
     const merged = rows.map((r) => {
       const live = quotes[r.symbol];
       if (!live) return r;
-      // Use regular-session figures when rolled overnight so Day Losers / filters don't collapse to 0.00%.
-      const reg = live.reg ?? live;
-      return { ...r, price: reg.price, change: reg.change, changePercent: reg.changePercent, volume: reg.volume ?? r.volume };
+      return { ...r, price: live.price, change: live.change, changePercent: live.changePercent, volume: live.volume ?? r.volume };
     });
     // Preserve Yahoo's server order for Pre-built screens (e.g. Day losers, Most active) until the user picks a sort.
     if ((!serverSort && asset !== 'PREDEFINED') || (asset === 'PREDEFINED' && userSorted) || asset === 'CRYPTO') {

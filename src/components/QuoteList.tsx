@@ -14,21 +14,18 @@ export function QuoteList({
   showVolume,
   showCap,
   spark = true,
-  regularSession = false,
 }: {
   symbols: string[];
   names?: Record<string, string>;
   showVolume?: boolean;
   showCap?: boolean;
   spark?: boolean;
-  /** When true, show the last regular session's price/change/volume even after overnight rollover (e.g. Day Gainers/Losers). */
-  regularSession?: boolean;
 }) {
   useSubscribe(symbols, 'list');
   return (
     <div>
       {symbols.map((s) => (
-        <QuoteRow key={s} symbol={s} name={names?.[s]} showVolume={showVolume} showCap={showCap} spark={spark} regularSession={regularSession} />
+        <QuoteRow key={s} symbol={s} name={names?.[s]} showVolume={showVolume} showCap={showCap} spark={spark} />
       ))}
     </div>
   );
@@ -40,14 +37,12 @@ const QuoteRow = memo(function QuoteRow({
   showVolume,
   showCap,
   spark,
-  regularSession,
 }: {
   symbol: string;
   name?: string;
   showVolume?: boolean;
   showCap?: boolean;
   spark: boolean;
-  regularSession: boolean;
 }) {
   const q = useQuoteStore((s) => s.quotes[symbol]);
   const nav = useNavigate();
@@ -55,9 +50,6 @@ const QuoteRow = memo(function QuoteRow({
   const flashOn = useSettings((s) => s.wlFlash);
   const ticker = displaySymbol(symbol);
   const label = name ?? symbolName(symbol);
-  const price = regularSession && q?.reg ? q.reg.price : q?.price;
-  const changePct = regularSession && q?.reg ? q.reg.changePercent : q?.changePercent;
-  const vol = regularSession && q?.reg ? q.reg.volume : q?.volume;
   // Indices already display by name ("S&P 500"), so they keep it as the title and show the full name below.
   const [title, subtitle] = indexName(symbol)
     ? [ticker, label ?? q?.name ?? '']
@@ -71,14 +63,14 @@ const QuoteRow = memo(function QuoteRow({
         <div className="truncate text-[13px] font-semibold">{title}</div>
         <div className="truncate text-[11px] text-muted">{subtitle}</div>
       </div>
-      {showSpark && <Sparkline symbol={symbol} width={64} height={26} livePrice={q?.reg ? undefined : q?.price} className="hidden sm:block" />}
-      {showVolume && <span className="tabular hidden w-16 text-right text-xs text-muted sm:inline">{fmtCompact(vol)}</span>}
+      {showSpark && <Sparkline symbol={symbol} width={64} height={26} livePrice={q?.price} className="hidden sm:block" />}
+      {showVolume && <span className="tabular hidden w-16 text-right text-xs text-muted sm:inline">{fmtCompact(q?.volume)}</span>}
       {showCap && <span className="tabular hidden w-16 text-right text-xs text-muted sm:inline">{fmtCompact(q?.marketCap)}</span>}
       <div className="w-[92px] text-right">
         <div key={flashOn ? q?.tickAt : undefined} className={`tabular text-[13px] font-medium ${flashOn && q?.tickAt && Date.now() - q.tickAt < 1000 ? (q.dir === 1 ? 'flash-up' : q.dir === -1 ? 'flash-down' : '') : ''}`}>
-          {fmtPrice(price, q?.priceHint)}
+          {fmtPrice(q?.price, q?.priceHint)}
         </div>
-        <div className={`tabular text-[12px] ${changeClass(changePct)}`}>{fmtPct(changePct)}</div>
+        <div className={`tabular text-[12px] ${changeClass(q?.changePercent)}`}>{fmtPct(q?.changePercent)}</div>
       </div>
     </button>
   );

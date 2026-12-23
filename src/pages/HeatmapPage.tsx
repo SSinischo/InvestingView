@@ -105,18 +105,15 @@ export default function HeatmapPage() {
   useSubscribe(items.map((i) => i.symbol));
   const quotes = useQuoteStore((s) => s.quotes);
 
-  // Regular-session day change: during overnight/pre-market rollover, most stocks haven't traded yet and rolled
-  // quotes would turn the entire heatmap gray 0.00%.
   const regChangePct = (it: HeatmapItem) => {
     const q = quotes[it.symbol];
-    if (!q) return it.changePercent;
-    return q.reg ? q.reg.changePercent : q.changePercent;
+    return q ? q.changePercent : it.changePercent;
   };
   const metric = (it: HeatmapItem) => {
     const q = quotes[it.symbol];
     if (colorBy === 'w52') return q?.fiftyTwoWeekChangePercent;
     if (colorBy === 'hi52') {
-      const p = q?.reg ? q.reg.price : (q?.price ?? it.price);
+      const p = q?.price ?? it.price;
       return q?.fiftyTwoWeekHigh ? ((p - q.fiftyTwoWeekHigh) / q.fiftyTwoWeekHigh) * 100 : undefined;
     }
     return regChangePct(it);
@@ -155,8 +152,8 @@ export default function HeatmapPage() {
     }
     const weight = (it: HeatmapItem) => {
       const q = quotes[it.symbol];
-      const vol = q?.reg ? q.reg.volume : q?.volume;
-      const px = q?.reg ? q.reg.price : (q?.price ?? it.price);
+      const vol = q?.volume;
+      const px = q?.price ?? it.price;
       return sizeBy === 'equal' ? 1 : sizeBy === 'volume' ? (vol ?? 0) * px : it.marketCap;
     };
     type Node = { name: string; children?: Node[]; item?: HeatmapItem; value?: number };

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, Moon, Sunrise } from 'lucide-react';
 import type { LiveQuote } from '../lib/stream';
+import { extMove, type ExtMove } from '../lib/session';
 import { changeClass, fmtChange, fmtCompact, fmtDate, fmtNum, fmtPct, fmtPrice, isNum, priceDecimals } from '../lib/format';
 import {
   useSettings,
@@ -153,41 +154,22 @@ function RangeBar({ pos }: { pos?: number }) {
 
 // ------------------------------------------------------------------ Extended hours
 
-export interface ExtInfo {
-  session: 'pre' | 'post' | 'overnight';
-  price: number;
-  change?: number;
-  pct?: number;
+/** The extended-hours move to show beside a quote's regular-session figures, if any, given the display settings. */
+export function extInfo(q: LiveQuote | undefined, mode: ExtMode, afterClose: boolean): ExtMove | null {
+  const m = mode === 'off' || !q ? null : extMove(q);
+  if (!m || afterClose) return m;
+  // Only while its session is running.
+  const running = m.session === 'overnight' || q!.marketState === (m.session === 'pre' ? 'PRE' : 'POST');
+  return running ? m : null;
 }
 
-/**
- * The pre-market, after-hours or overnight move to show beside a quote's regular-session figures, if any. Takes the
- * quote as stored: `rolled` says which session is trading once the next trading day has started (see session.ts).
- */
-export function extInfo(q: LiveQuote | undefined, mode: ExtMode, afterClose: boolean): ExtInfo | null {
-  if (mode === 'off' || !q || q.type === 'CRYPTOCURRENCY') return null;
-  // A price from before the last regular trade is an earlier day's, or this morning's once the market has closed.
-  const current = (t: number | undefined) => !t || !q.time || t >= q.time;
-  const pre: ExtInfo | null =
-    isNum(q.preMarketPrice) && current(q.preMarketTime) ? { session: 'pre', price: q.preMarketPrice, change: q.preMarketChange, pct: q.preMarketChangePercent } : null;
-  const post: ExtInfo | null =
-    isNum(q.postMarketPrice) && current(q.postMarketTime) ? { session: 'post', price: q.postMarketPrice, change: q.postMarketChange, pct: q.postMarketChangePercent } : null;
-  if (q.rolled === 'pre') return pre;
-  if (q.rolled === 'overnight') return post && { ...post, session: 'overnight' };
-  const st = q.marketState ?? '';
-  // Before the new day's first trade, last evening's after-hours move is still the newest there is.
-  if (st.startsWith('PRE')) return st === 'PRE' || afterClose ? (pre ?? (afterClose ? post : null)) : null;
-  if (st === 'POST' || (afterClose && (st.startsWith('POST') || st === 'CLOSED'))) return post;
-  return null;
-}
-
-const SESSION_NAMES: Record<ExtInfo['session'], { short: string; full: string }> = {
+const SESSION_NAMES: Record<ExtMove['session'], { short: string; full: string }> = {
   pre: { short: 'Pre', full: 'Pre-market' },
   post: { short: 'Post', full: 'After hours' },
   overnight: { short: 'Night', full: 'Overnight' },
 };
 
-export function ExtTag({ session, label }: { session: ExtInfo['session']; label: ExtLabel }) {
+export function ExtTag({ session, label }: { session: ExtMove['session']; label: ExtLabel }) {
   if (label === 'none') return null;
   if (label === 'icon')
     return (
@@ -199,7 +181,7 @@ export function ExtTag({ session, label }: { session: ExtInfo['session']; label:
 }
 
 /** The values for one extended-hours move: [first, second?] by format. */
-function extParts(e: ExtInfo, format: ExtFormat, hint?: number): { text: string; cls: string }[] {
+function extParts(e: ExtMove, format: ExtFormat, hint?: number): { text: string; cls: string }[] {
   const pct = { text: fmtPct(e.pct), cls: changeClass(e.pct) };
   const chg = { text: fmtChange(e.change, hint, e.price), cls: changeClass(e.change ?? e.pct) };
   const price = { text: fmtPrice(e.price, hint), cls: '' };
@@ -221,7 +203,7 @@ function extParts(e: ExtInfo, format: ExtFormat, hint?: number): { text: string;
  * One extended-hours move. `inline` puts everything on one line; `stack` puts the label and first value on
  * one line and the second value under it (for a column).
  */
-export function ExtValue({ e, format, label, hint, layout, className = '' }: { e: ExtInfo; format: ExtFormat; label: ExtLabel; hint?: number; layout: 'inline' | 'stack'; className?: string }) {
+export function ExtValue({ e, format, label, hint, layout, className = '' }: { e: ExtMove; format: ExtFormat; label: ExtLabel; hint?: number; layout: 'inline' | 'stack'; className?: string }) {
   const [a, b] = extParts(e, format, hint);
   if (layout === 'inline')
     return (

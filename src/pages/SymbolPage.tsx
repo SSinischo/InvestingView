@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Bell, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FlaskConical, LayoutList, Maximize2, MoreHorizontal, Plus, Settings, Share2, ShoppingCart, Star } from 'lucide-react';
 import { useQuote, useQuoteStore } from '../lib/stream';
-import { priceTime, secondaryMove, sessionState } from '../lib/session';
+import { secondaryMove, sessionState } from '../lib/session';
 import { useAsync, useIsMobile, useMediaQuery } from '../hooks/common';
 import { fetchRecommendations, fetchSpark, fetchSummary } from '../lib/api';
 import { changeClass, displaySymbol, fmtChange, fmtCompact, fmtDate, fmtNum, fmtPct, fmtPrice, fmtTime, isNum, typeLabel } from '../lib/format';
@@ -290,21 +290,21 @@ export default function SymbolPage() {
                       : r
                         ? since(r.baseT)
                         : dayView || !rangeId
-                          ? 'Today'
+                          ? (q.nextDay ? '' : 'Today')
                           : '';
                     const status = (
                       <>
                         {(() => {
                           const st = sessionState(q);
-                          const t = priceTime(q);
+                          const t = q.time;
+                          // The price above is the closing one; an extended-hours trade has its own line below.
+                          const closed = isEquity || isFund ? q.marketState !== 'REGULAR' && st.label !== 'At close' : false;
                           return (
                             <>
                               <span className={st.tone === 'up' ? 'text-up' : st.tone === 'pre' ? 'text-[#ff9800]' : st.tone === 'accent' ? 'text-accent' : ''}>● {st.label}</span>
-                              {q.rolled === 'none'
-                                ? ' · no trades yet'
-                                : t
-                                  ? ` · ${fmtDate(t, { month: 'short', day: 'numeric', timeZone: q.timezone })} ${fmtTime(t, q.timezone)} ${q.timezoneShort ?? ''}`
-                                  : ''}
+                              {t
+                                ? ` · ${closed ? 'At close ' : ''}${fmtDate(t, { month: 'short', day: 'numeric', timeZone: q.timezone })} ${fmtTime(t, q.timezone)} ${q.timezoneShort ?? ''}`
+                                : ''}
                             </>
                           );
                         })()}
@@ -341,11 +341,14 @@ export default function SymbolPage() {
                   })()}
                   {ext && (
                     <div className="tabular mt-1 text-sm">
-                      <span className="font-semibold">{fmtPrice(ext.p, q.priceHint)}</span>{' '}
-                      <span className={changeClass(ext.c)}>
-                        {fmtChange(ext.c, q.priceHint, ext.p)} ({fmtPct(ext.cp)})
+                      <span className="font-semibold">{fmtPrice(ext.price, q.priceHint)}</span>{' '}
+                      <span className={changeClass(ext.change)}>
+                        {fmtChange(ext.change, q.priceHint, ext.price)} ({fmtPct(ext.pct)})
                       </span>{' '}
-                      <span className="text-xs text-muted">{ext.label}</span>
+                      <span className="text-xs text-muted">
+                        {ext.label}
+                        {ext.time ? ` · ${fmtTime(ext.time, q.timezone)}` : ''}
+                      </span>
                     </div>
                   )}
                   {isEquity && <NextEarningsLine q={q} sum={sum} loading={summary.loading} />}

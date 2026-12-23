@@ -4,10 +4,10 @@ import type { Quote, Tick } from '../../shared/types';
 import { ApiError, fetchQuotes, TOKEN_KEY } from './api';
 import { BrowserFeeds } from './feeds';
 import { useFeedSettings } from '../store/feeds';
-import { roll, tradingDay, unroll, type Rolled } from './session';
+import { markNextDay, tradingDay, type NextDay } from './session';
 
 export type LiveQuote = Quote &
-  Rolled & {
+  NextDay & {
   dir?: 1 | -1;
   tickAt?: number;
   /** Last session's quote, loaded from this device at startup and not refreshed yet: show it, but don't act on it. */
@@ -19,6 +19,12 @@ const CACHE_KEY = 'sv-quotes';
 const CACHE_MAX = 300;
 const CACHE_MAX_AGE = 7 * 86400_000;
 
+/** Quotes cached by versions that showed the overnight trade as the price kept the closing figures in `reg`: put them back. */
+function closing(x: Quote): Quote {
+  const { reg, rolled: _, ...q } = x as Quote & { reg?: Partial<Quote>; rolled?: string };
+  return { ...q, ...reg };
+}
+
 function loadCachedQuotes(): Record<string, LiveQuote> {
   try {
     if (typeof window === 'undefined') return {};
@@ -27,7 +33,7 @@ function loadCachedQuotes(): Record<string, LiveQuote> {
     const { at, q } = JSON.parse(raw) as { at?: number; q?: Quote[] };
     if (!Array.isArray(q) || !at || !(Date.now() - at < CACHE_MAX_AGE)) return {};
     const out: Record<string, LiveQuote> = {};
-    for (const x of q) if (x && typeof x.symbol === 'string' && typeof x.price === 'number') out[x.symbol] = roll({ ...x, stale: true } as LiveQuote);
+    for (const x of q) if (x && typeof x.symbol === 'string' && typeof x.price === 'number') out[x.symbol] = markNextDay({ ...closing(x), stale: true } as LiveQuote);
     return out;
   } catch {
     return {};
@@ -51,8 +57,7 @@ export const useQuoteStore = create<QuoteState>((set) => ({
     set((s) => {
       const next = { ...s.quotes };
       for (const q of qs) {
-        // Merging works on the regular-session figures; the day's displayed move is derived again at the end.
-        const prev = next[q.symbol] ? unroll(next[q.symbol]) : undefined;
+        const prev = next[q.symbol] as LiveQuote | undefined;
         // Keep the streamed (fresher) price if the REST snapshot is older, without blocking newer REST extended-hours updates.
         const prevRecent = prev?.time && q.time && prev.time > q.time && prev.tickAt && prev.time - q.time < 4 * 3600_000;
         let m: LiveQuote;
@@ -68,7 +73,7 @@ export const useQuoteStore = create<QuoteState>((set) => ({
             tickAt: prev.tickAt,
           };
         } else m = { ...prev, ...q, dir: prev?.dir, tickAt: prev?.tickAt, stale: undefined };
-        next[q.symbol] = roll(keepNewerExt(m, prev));
+        next[q.symbol] = markNextDay(keepNewerExt(m, prev));
       }
       return { quotes: next };
     }),
@@ -76,7 +81,7 @@ export const useQuoteStore = create<QuoteState>((set) => ({
     set((s) => {
       const next = { ...s.quotes };
       for (const t of ts) {
-        const prev = next[t.s] ? unroll(next[t.s]) : undefined;
+        const prev = next[t.s] as LiveQuote | undefined;
         if (!prev) continue;
         const q: LiveQuote = { ...prev, stale: undefined };
         const isCryptoLike = prev.type === 'CRYPTOCURRENCY' || prev.type === 'CURRENCY' || prev.type === 'FUTURE';
@@ -87,16 +92,14 @@ export const useQuoteStore = create<QuoteState>((set) => ({
           else if (t.mh === 2) q.marketState = 'POST';
           else if (t.mh === 4) q.marketState = 'POSTPOST';
           const base = prev.price;
+          // The price shown is the closing one, which this trade doesn't change: nothing to flash.
+          q.dir = undefined;
           if (t.mh === 0 || (t.mh === undefined && prev.marketState === 'PRE')) {
-            const old = prev.preMarketPrice ?? base;
-            q.dir = t.p > old ? 1 : t.p < old ? -1 : prev.dir;
             q.preMarketPrice = t.p;
             q.preMarketChange = t.p - base;
             q.preMarketChangePercent = base ? ((t.p - base) / base) * 100 : undefined;
             q.preMarketTime = Math.max(prev.preMarketTime ?? 0, t.t);
           } else {
-            const old = prev.postMarketPrice ?? base;
-            q.dir = t.p > old ? 1 : t.p < old ? -1 : prev.dir;
             q.postMarketPrice = t.p;
             q.postMarketChange = t.p - base;
             q.postMarketChangePercent = base ? ((t.p - base) / base) * 100 : undefined;
@@ -134,7 +137,7 @@ export const useQuoteStore = create<QuoteState>((set) => ({
         // trade's, so the new trading day can be told apart (see session.ts).
         if (isCryptoLike) q.time = Math.max(prev.time ?? 0, t.t);
         q.tickAt = Date.now();
-        next[t.s] = roll(q);
+        next[t.s] = markNextDay(q);
       }
       return { quotes: next };
     }),
@@ -518,7 +521,7 @@ class StreamClient {
       if (!feedsLive && !this.streaming)
         for (const q of qs) {
           const prev = before[q.symbol];
-          if (prev && !prev.stale && q.price && q.time && q.price !== (prev.reg?.price ?? prev.price) && q.time > (prev.time ?? 0))
+          if (prev && !prev.stale && q.price && q.time && q.price !== prev.price && q.time > (prev.time ?? 0))
             ticks.push({ s: q.symbol, p: q.price, t: q.time, v: q.volume, mh: 1 });
         }
       useQuoteStore.getState().applyQuotes(qs);

@@ -132,7 +132,7 @@ export function SymbolDetails({ symbol }: { symbol: string }) {
         </div>
         {ext && (
           <div className="tabular mt-1 text-xs">
-            <span className="text-muted">{ext.label}:</span> {fmtPrice(ext.p, q.priceHint)} <span className={changeClass(ext.c)}>{fmtChange(ext.c, q.priceHint, ext.p)} ({fmtPct(ext.cp)})</span>
+            <span className="text-muted">{ext.label}:</span> {fmtPrice(ext.price, q.priceHint)} <span className={changeClass(ext.change)}>{fmtChange(ext.change, q.priceHint, ext.price)} ({fmtPct(ext.pct)})</span>
           </div>
         )}
       </div>

@@ -195,15 +195,15 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
 
   useEffect(() => {
     if (!engine) return;
-    // When the quote rolled to the next trading day (overnight/pre-market), only use the rolled prevClose if
-    // the chart actually contains bars from that new day; otherwise show the prior regular day's prevClose.
+    // Once the next trading day has bars (overnight/pre-market), its previous close is the quote's price, the last
+    // regular close; until then it's the close before that.
     const lastBar = shownBars[shownBars.length - 1];
-    const barsRolled =
-      !!quote?.reg &&
+    const newDayBars =
+      !!quote?.nextDay &&
       !!lastBar &&
       data.iv.kind === 'intraday' &&
       tradingDay(lastBar.t, data.meta.timezone, data.meta.gmtOffset) >= tradingDay(Date.now() / 1000, data.meta.timezone, data.meta.gmtOffset);
-    const prevClose = quote?.reg && !barsRolled ? quote.reg.prevClose : quote?.prevClose;
+    const prevClose = newDayBars ? quote?.price : quote?.prevClose;
     engine.setData({
       symbol: chart.symbol,
       bars: shownBars,
@@ -229,7 +229,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
     }
     setVersion((v) => v + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, shownBars, data.iv, data.meta, data.rev, quote?.prevClose, quote?.reg?.prevClose, quote?.priceHint, quote?.type, regular, settings.extendedHours]);
+  }, [engine, shownBars, data.iv, data.meta, data.rev, quote?.prevClose, quote?.nextDay ? quote.price : undefined, quote?.priceHint, quote?.type, regular, settings.extendedHours]);
 
   useEffect(() => {
     engine?.setIndicators(chart.indicators);
@@ -459,23 +459,20 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   // ---------------------------------------------------------------- legend values
   const isEq = quote?.type === 'EQUITY' || quote?.type === 'ETF';
   const preMkt = !!quote?.marketState?.startsWith('PRE');
-  // Once the next trading day has rolled, the quote's price is the overnight or pre-market trade: the day's
-  // baseline is the last regular close kept in reg.
-  const lastClose = quote?.reg ? quote.reg.price : preMkt ? quote?.price : undefined;
-  const newDay = preMkt || !!quote?.reg;
+  // Until the regular session opens, the new trading day's baseline is the quote's price: the last regular close.
+  const newDay = preMkt || !!quote?.nextDay;
+  const lastClose = newDay ? quote?.price : undefined;
   const dayBase = useMemo(() => {
     if (!(props.dayChange || props.windowChange) || data.iv.kind !== 'intraday' || replay?.active) return null;
     return dayBaselines(shownBars, {
       tz: data.meta.timezone,
       gmtOffset: data.meta.gmtOffset,
       regular: isEq ? regular : undefined,
-      // While the quote shows the next day's move, its prevClose is the last close: the latest regular day's own
-      // baseline is the close before it.
-      prevClose: quote?.reg ? quote.reg.prevClose : quote?.prevClose,
+      prevClose: quote?.prevClose,
       lastClose,
       preMarket: newDay,
     });
-  }, [props.dayChange, props.windowChange, data.iv.kind, replay?.active, shownBars, data.meta.timezone, data.meta.gmtOffset, isEq, regular, quote?.prevClose, quote?.reg?.prevClose, lastClose, newDay]);
+  }, [props.dayChange, props.windowChange, data.iv.kind, replay?.active, shownBars, data.meta.timezone, data.meta.gmtOffset, isEq, regular, quote?.prevClose, lastClose, newDay]);
   const fmtBarTime = (t: number, withDate = true) =>
     data.iv.kind === 'intraday'
       ? new Date(t * 1000).toLocaleString('en-US', { ...(withDate ? { month: 'short', day: 'numeric' } : {}), hour: 'numeric', minute: '2-digit', timeZone: tz })
@@ -622,7 +619,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   const limitNote = data.noOlder ? providerLimitNote(data.iv.base) : null;
   const sec = quote && (quote.type === 'EQUITY' || quote.type === 'ETF') ? secondaryMove(quote) : null;
   const extQuote = sec
-    ? { label: sec.label === 'Pre-market' ? 'Pre' : sec.label === 'After hours' ? 'Post' : sec.label, price: sec.p, pct: sec.cp }
+    ? { label: sec.label === 'Pre-market' ? 'Pre' : sec.label === 'After hours' ? 'Post' : sec.label, price: sec.price, pct: sec.pct }
     : null;
 
   return (

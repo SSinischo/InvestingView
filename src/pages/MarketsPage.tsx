@@ -101,7 +101,7 @@ function Movers({ mobile }: { mobile: boolean }) {
         ]}
       />
       {data.data ? (
-        <QuoteList symbols={data.data} showVolume regularSession={tab !== 'trending'} />
+        <QuoteList symbols={data.data} showVolume />
       ) : data.error ? (
         <div className="flex flex-col items-center gap-2 py-8 text-sm text-muted">
           <span>Could not load movers</span>
@@ -182,7 +182,7 @@ const SECTIONS: [string, string][] = [
 function SectorPerformance({ mobile }: { mobile: boolean }) {
   const quotes = useQuotesMap(SECTORS.map((s) => s[0]));
   const nav = useNavigate();
-  const rows = SECTORS.map(([s, n]) => ({ s, n, v: quotes[s]?.reg ? quotes[s].reg!.changePercent : quotes[s]?.changePercent })).sort((a, b) => (b.v ?? -99) - (a.v ?? -99));
+  const rows = SECTORS.map(([s, n]) => ({ s, n, v: quotes[s]?.changePercent })).sort((a, b) => (b.v ?? -99) - (a.v ?? -99));
   const max = Math.max(0.5, ...rows.map((r) => Math.abs(r.v ?? 0)));
   return (
     <Card id="mk-sectors" title="Sector performance" mobile={mobile}>
