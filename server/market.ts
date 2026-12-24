@@ -396,7 +396,7 @@ export async function getSpark(
   symbols: string[],
   range = '1d',
   interval = '5m',
-): Promise<Record<string, { t: number[]; c: number[]; prevClose?: number }>> {
+): Promise<Record<string, { t: number[]; c: number[]; prevClose?: number; sessionLen?: number }>> {
   const uniq = [...new Set(symbols.map((s) => s.toUpperCase()))];
   const chunks: string[][] = [];
   for (let i = 0; i < uniq.length; i += 20) chunks.push(uniq.slice(i, i + 20));
@@ -406,7 +406,7 @@ export async function getSpark(
         const j = await yahoo.request('/v7/finance/spark', {
           params: { symbols: chunk.join(','), range, interval, includePrePost: false },
         });
-        const out: Record<string, { t: number[]; c: number[]; prevClose?: number }> = {};
+        const out: Record<string, { t: number[]; c: number[]; prevClose?: number; sessionLen?: number }> = {};
         for (const r of j?.spark?.result ?? []) {
           const resp = r.response?.[0];
           if (!resp) continue;
@@ -419,7 +419,10 @@ export async function getSpark(
               c.push(closes[i]);
             }
           });
-          out[r.symbol] = { t, c, prevClose: resp.meta?.chartPreviousClose ?? resp.meta?.previousClose };
+          // The regular hours of the last day shown, which are shorter on half days.
+          const session = resp.meta?.tradingPeriods?.at?.(-1)?.[0];
+          const sessionLen = session?.end > session?.start ? session.end - session.start : undefined;
+          out[r.symbol] = { t, c, prevClose: resp.meta?.chartPreviousClose ?? resp.meta?.previousClose, sessionLen };
         }
         return out;
       }),

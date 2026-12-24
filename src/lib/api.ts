@@ -70,7 +70,8 @@ export const fetchHistory = (p: { symbol: string; interval: string; period1?: nu
 export const searchSymbols = (query: string, count = 20) =>
   api<{ quotes: SearchResult[] }>(`/search?${q({ q: query, count })}`).then((r) => r.quotes);
 
-export type SparkData = Record<string, { t: number[]; c: number[]; prevClose?: number }>;
+/** `sessionLen`: seconds of regular trading in the last day shown (shorter on half days). */
+export type SparkData = Record<string, { t: number[]; c: number[]; prevClose?: number; sessionLen?: number }>;
 export const fetchSpark = (symbols: string[], range = '1d', interval = '5m') =>
   api<SparkData>(`/spark?${q({ symbols: symbols.join(','), range, interval })}`);
 

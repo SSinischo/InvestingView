@@ -28,6 +28,16 @@ export function tradingDayStart(d: number, tz: string | undefined, gmt = 0): num
 /** Start of the trading day containing `t` (seconds). */
 export const tradingDayStartOf = (t: number, tz: string | undefined, gmt = 0) => tradingDayStart(tradingDay(t, tz, gmt), tz, gmt);
 
+const FULL_SESSION = 6.5 * 3600;
+
+/**
+ * Seconds a 1-day preview's width stands for: a full session, or the day's own hours when they are shorter, so a half
+ * day fills the chart too. Longer data (crypto, currencies) always fits.
+ */
+export function previewSpan(t: number[], sessionLen?: number): number {
+  return Math.max(Math.min(FULL_SESSION, sessionLen || FULL_SESSION), t[t.length - 1] - t[0]);
+}
+
 export type NextDay = {
   /**
    * Set from the start of the next trading day until its regular session opens: the extended session its newest trade

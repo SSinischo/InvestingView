@@ -1,5 +1,6 @@
 import { memo, useEffect, useId, useState } from 'react';
 import { fetchSpark, type SparkData } from '../lib/api';
+import { previewSpan } from '../lib/session';
 
 // Batches spark requests from many components into a few network calls.
 type Entry = SparkData[string];
@@ -123,12 +124,11 @@ export const Sparkline = memo(function Sparkline({
   const span = max - min || 1;
   const pad = 2;
   const y = (v: number) => pad + (height - pad * 2) * (1 - (Math.min(max, Math.max(min, v)) - min) / span);
-  // For the 1-day view, scale x across the full session so partial days look partial (like Yahoo).
+  // For the 1-day view, scale x across the day's session so a day in progress looks partial (like Yahoo).
   let xs: number[];
   if (range === '1d' && data.t.length > 1) {
     const start = data.t[0];
-    const sessionLen = Math.max(6.5 * 3600, data.t[data.t.length - 1] - start);
-    const full = Math.max(sessionLen, 6.5 * 3600);
+    const full = previewSpan(data.t, data.sessionLen);
     xs = closes.map((_, i) => ((Math.min(data.t[i] ?? data.t[data.t.length - 1], start + full) - start) / full) * width);
     if (livePrice !== undefined) xs[xs.length - 1] = xs[xs.length - 2];
   } else xs = closes.map((_, i) => (i / (closes.length - 1)) * width);

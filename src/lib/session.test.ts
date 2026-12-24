@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Quote } from '../../shared/types';
-import { alertFigures, markNextDay, secondaryMove, sessionState, tradingDay, tradingDayStart, type NextDay } from './session';
+import { alertFigures, markNextDay, previewSpan, secondaryMove, sessionState, tradingDay, tradingDayStart, type NextDay } from './session';
 import { useQuoteStore } from './stream';
 
 function equity(over: Partial<Quote & NextDay> = {}): Quote & NextDay {
@@ -118,5 +118,20 @@ describe('useQuoteStore.applyTicks', () => {
     expect(q.change).toBe(4);
     expect(q.changePercent).toBeCloseTo(2, 5);
     expect(q.volume).toBeUndefined();
+  });
+});
+
+describe('1-day preview width', () => {
+  const H = 3600;
+  it('fills the chart on a half day, and only as far as the day has got', () => {
+    expect(previewSpan([0, 3.5 * H], 3.5 * H)).toBe(3.5 * H);
+    expect(previewSpan([0, 1 * H], 3.5 * H)).toBe(3.5 * H);
+  });
+  it('keeps the full session on normal days and when the hours are unknown', () => {
+    expect(previewSpan([0, 3.5 * H], 6.5 * H)).toBe(6.5 * H);
+    expect(previewSpan([0, 3.5 * H])).toBe(6.5 * H);
+  });
+  it('fits data longer than a session', () => {
+    expect(previewSpan([0, 19 * H], 24 * H)).toBe(19 * H);
   });
 });
