@@ -154,13 +154,26 @@ function RangeBar({ pos }: { pos?: number }) {
 
 // ------------------------------------------------------------------ Extended hours
 
+/** What the change badge on list rows shows. */
+export type BadgeValue = SettingsState['watchlistDisplay'];
+
+/** Market cap, or net assets for a fund. */
+export const capOf = (q: LiveQuote | undefined) => q?.marketCap ?? q?.netAssets;
+
+export interface ExtQuote extends ExtMove {
+  /** Market cap (or net assets) at the extended-hours price. */
+  cap?: number;
+}
+
 /** The extended-hours move to show beside a quote's regular-session figures, if any, given the display settings. */
-export function extInfo(q: LiveQuote | undefined, mode: ExtMode, afterClose: boolean): ExtMove | null {
+export function extInfo(q: LiveQuote | undefined, mode: ExtMode, afterClose: boolean): ExtQuote | null {
   const m = mode === 'off' || !q ? null : extMove(q);
-  if (!m || afterClose) return m;
-  // Only while its session is running.
-  const running = m.session === 'overnight' || q!.marketState === (m.session === 'pre' ? 'PRE' : 'POST');
-  return running ? m : null;
+  if (!m || !q) return null;
+  // Without the after-close setting, only while its session is running.
+  const running = m.session === 'overnight' || q.marketState === (m.session === 'pre' ? 'PRE' : 'POST');
+  if (!afterClose && !running) return null;
+  const cap = capOf(q);
+  return { ...m, cap: cap && q.price ? (cap * m.price) / q.price : undefined };
 }
 
 const SESSION_NAMES: Record<ExtMove['session'], { short: string; full: string }> = {
@@ -180,11 +193,20 @@ export function ExtTag({ session, label }: { session: ExtMove['session']; label:
   return <span className="shrink-0 text-muted">{SESSION_NAMES[session].short}</span>;
 }
 
-/** The values for one extended-hours move: [first, second?] by format. */
-function extParts(e: ExtMove, format: ExtFormat, hint?: number): { text: string; cls: string }[] {
+/**
+ * The values for one extended-hours move: [first, second?] by format. `badge` is what the row's change badge shows:
+ * the move is then given the same way, last, whichever of % and Chg the format names. The desktop sidebar has no badge.
+ */
+export function extParts(e: ExtQuote, format: ExtFormat, hint?: number, badge?: BadgeValue): { text: string; cls: string }[] {
   const pct = { text: fmtPct(e.pct), cls: changeClass(e.pct) };
   const chg = { text: fmtChange(e.change, hint, e.price), cls: changeClass(e.change ?? e.pct) };
   const price = { text: fmtPrice(e.price, hint), cls: '' };
+  if (badge && format !== 'price') {
+    const cap = { text: e.cap ? fmtCompact(e.cap) : '—', cls: 'text-muted' };
+    const same = badge === 'change' ? chg : badge === 'marketCap' ? cap : pct;
+    if (format === 'pricePct') return [price, same];
+    return format === 'changePct' ? [badge === 'percent' ? chg : pct, same] : [same];
+  }
   switch (format) {
     case 'pct':
       return [pct];
@@ -203,8 +225,8 @@ function extParts(e: ExtMove, format: ExtFormat, hint?: number): { text: string;
  * One extended-hours move. `inline` puts everything on one line; `stack` puts the label and first value on
  * one line and the second value under it (for a column).
  */
-export function ExtValue({ e, format, label, hint, layout, className = '' }: { e: ExtMove; format: ExtFormat; label: ExtLabel; hint?: number; layout: 'inline' | 'stack'; className?: string }) {
-  const [a, b] = extParts(e, format, hint);
+export function ExtValue({ e, format, badge, label, hint, layout, className = '' }: { e: ExtQuote; format: ExtFormat; badge?: BadgeValue; label: ExtLabel; hint?: number; layout: 'inline' | 'stack'; className?: string }) {
+  const [a, b] = extParts(e, format, hint, badge);
   if (layout === 'inline')
     return (
       <span className={`tabular inline-flex min-w-0 items-center gap-1 truncate ${className}`}>
@@ -233,17 +255,17 @@ export interface RowWidths {
   ext: { session: ExtMove['session']; values: string[] } | null;
 }
 
-// Tabular digits are all one width, so 0 stands for any of them; + is at least as wide as -.
-const standIn = (s: string) => s.replace(/\d/g, '0').replace(/^-/, '+');
+// Tabular digits are all one width, so 0 stands for any of them; + is at least as wide as -, and M as K, B and T.
+const standIn = (s: string) => s.replace(/\d/g, '0').replace(/^-/, '+').replace(/[KBT]$/, 'M');
 /** Rough text width: a digit or sign counts about double a comma or point. */
 const roughWidth = (s: string) => s.length * 2 - (s.match(/[.,]/g)?.length ?? 0);
 
 /** One quote's part in RowWidths. */
-export function quoteWidths(q: LiveQuote, mode: ExtMode, format: ExtFormat, afterClose: boolean): RowWidths {
+export function quoteWidths(q: LiveQuote, mode: ExtMode, format: ExtFormat, afterClose: boolean, badge?: BadgeValue): RowWidths {
   const e = extInfo(q, mode, afterClose);
   return {
     price: standIn(fmtPrice(q.price, q.priceHint)),
-    ext: e && { session: e.session, values: extParts(e, format, q.priceHint).map((x) => standIn(x.text)) },
+    ext: e && { session: e.session, values: extParts(e, format, q.priceHint, badge).map((x) => standIn(x.text)) },
   };
 }
 
@@ -467,7 +489,7 @@ export function WatchlistDisplayOptions({ scope }: { scope: 'page' | 'sidebar' |
             onChange={(v) => s.set({ extMode: v })}
           />
         </Row>
-        <Row label="Values" disabled={!ext}>
+        <Row label="Values" hint={pageish ? 'On list rows, % and Chg follow what the change shows' : undefined} disabled={!ext}>
           <Seg
             value={s.extFormat}
             options={[
@@ -567,7 +589,7 @@ export function WatchlistDisplayOptions({ scope }: { scope: 'page' | 'sidebar' |
         <Toggle label="Color the price by the day's move" checked={s.wlColorPrice} onChange={(v) => s.set({ wlColorPrice: v })} />
         {pageish && (
           <>
-            <Row label="Change shows" hint="Tap the change on a row to cycle">
+            <Row label="Change shows" hint="Tap the change on a row to cycle; the extended-hours quote follows">
               <Seg
                 value={s.watchlistDisplay}
                 options={[

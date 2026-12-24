@@ -47,6 +47,7 @@ import {
   ExtValue,
   PAGE_FIXED,
   WatchlistDisplayOptions,
+  capOf,
   cleanColumns,
   extInfo,
   ExtSizer,
@@ -56,6 +57,7 @@ import {
   symbolLines,
   twoValues,
   widestOf,
+  type BadgeValue,
   type RowWidths,
 } from './watchlistDisplay';
 import { openSymbolSearch } from './SymbolSearch';
@@ -78,7 +80,7 @@ interface RowView {
   flash: boolean;
   colorPrice: boolean;
   badgeStyle: 'badge' | 'text';
-  badge: 'change' | 'percent' | 'marketCap';
+  badge: BadgeValue;
   spark: { range: string; width: number; height: number; fill: boolean; baseline: boolean; maxMove: number } | null;
   compact: boolean;
   /** List rows: the widest figures in the list, which every row makes room for. */
@@ -94,11 +96,9 @@ function sortValue(key: SortKey, s: string, q: LiveQuote | undefined, ext: RowVi
   return COLUMNS[key]?.value(q);
 }
 
-const BADGE_NAMES: Record<RowView['badge'], string> = { percent: '% change', change: 'change', marketCap: 'market cap' };
-
 /** Market cap, or net assets for a fund; indices and crypto pairs without either show a dash, never a stray %. */
 function capText(q: LiveQuote | undefined): string {
-  const cap = q?.marketCap ?? q?.netAssets;
+  const cap = capOf(q);
   return cap ? fmtCompact(cap) : '—';
 }
 
@@ -179,7 +179,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
   const compactRows = settings.compactRows && !settings.showSparklines;
   const spark = sparkSize(settings, page);
   // Quotes are replaced, never changed in place, so each one is only measured once.
-  const measured = useMemo(() => new WeakMap<LiveQuote, RowWidths>(), [extCfg]);
+  const measured = useMemo(() => new WeakMap<LiveQuote, RowWidths>(), [extCfg, settings.watchlistDisplay]);
   const widthsKey = useQuoteStore((s) => {
     if (!page) return '';
     const all: RowWidths[] = [];
@@ -187,7 +187,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
       const q = s.quotes[sym] as LiveQuote | undefined;
       if (!q) continue;
       let w = measured.get(q);
-      if (!w) measured.set(q, (w = quoteWidths(q, extCfg.mode, extCfg.format, extCfg.afterClose)));
+      if (!w) measured.set(q, (w = quoteWidths(q, extCfg.mode, extCfg.format, extCfg.afterClose, settings.watchlistDisplay)));
       all.push(w);
     }
     return JSON.stringify(widestOf(all));
@@ -1235,7 +1235,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
                       <span aria-hidden className="invisible flex h-0 flex-col items-end overflow-hidden">
                         <ExtSizer ext={v.widths.ext} label={v.ext.label} stack={v.ext.lines !== 'one'} />
                       </span>
-                      {ext && <ExtValue e={ext} format={v.ext.format} label={v.ext.label} hint={hint} layout={v.ext.lines === 'one' ? 'inline' : 'stack'} />}
+                      {ext && <ExtValue e={ext} format={v.ext.format} badge={v.badge} label={v.ext.label} hint={hint} layout={v.ext.lines === 'one' ? 'inline' : 'stack'} />}
                     </div>
                   )
                 ) : (
@@ -1267,9 +1267,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
                   }`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    const next = v.badge === 'percent' ? 'change' : v.badge === 'change' ? 'marketCap' : 'percent';
-                    setSettings({ watchlistDisplay: next });
-                    toast(`Showing ${BADGE_NAMES[next]}`, 'Tap the value on any row to switch', 'info', 1800);
+                    setSettings({ watchlistDisplay: v.badge === 'percent' ? 'change' : v.badge === 'change' ? 'marketCap' : 'percent' });
                   }}
                   title="Tap to switch between % change, change and market cap"
                 >
@@ -1277,7 +1275,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
                 </button>
               </div>
               {extInline && (
-                <ExtValue e={extInline} format={v.ext.format} label={v.ext.label} hint={hint} layout="inline" className={extLineCls} />
+                <ExtValue e={extInline} format={v.ext.format} badge={v.badge} label={v.ext.label} hint={hint} layout="inline" className={extLineCls} />
               )}
             </div>
           ) : p.onHandleDown ? (
