@@ -80,7 +80,10 @@ export function cleanSummaryOrder(order: unknown): SummarySectionId[] {
 
 export type SparkSize = 'sm' | 'md' | 'lg' | 'xl' | 'xxl';
 
-/** Where pre/post-market moves appear: hidden, under the price (or symbol), or in their own column. */
+/**
+ * Where the extended-hours quote (pre-market, after hours, overnight) appears in watchlists: hidden, "Below" (one line
+ * under the change badge; under the symbol in the desktop sidebar) or "Beside" (its own column).
+ */
 export type ExtMode = 'off' | 'inline' | 'column';
 /** Which extended-hours values to show. */
 export type ExtFormat = 'pricePct' | 'pct' | 'changePct' | 'change' | 'price';
@@ -209,6 +212,9 @@ export const WATCHLIST_DISPLAY_DEFAULTS = {
   watchlistDisplay: 'percent',
 } satisfies Partial<SettingsState>;
 
+/** Bump with a step in migrateSettings; synced copies carry it as `_v`. */
+export const SETTINGS_VERSION = 4;
+
 export const useSettings = create<SettingsState>()(
   persist(
     (set) => ({
@@ -258,17 +264,20 @@ export const useSettings = create<SettingsState>()(
       updatedAt: 0,
       set: (patch) => set({ ...patch, updatedAt: Date.now() }),
     }),
-    { name: 'sv-settings', version: 3, migrate: (p, v) => migrateSettings(p as Record<string, unknown>, v) as unknown as SettingsState },
+    { name: 'sv-settings', version: SETTINGS_VERSION, migrate: (p, v) => migrateSettings(p as Record<string, unknown>, v) as unknown as SettingsState },
   ),
 );
 
 /**
  * v1 kept watchlist columns as fixed on/off flags; v2 has an ordered list and a separate extended-hours mode.
  * v3 labels the pre/post session with an icon instead of text, to save space.
+ * v4 moves the extended-hours quote from its own column to the line below the change, the new default (once: it can be
+ * switched back).
  */
 export function migrateSettings(p: Record<string, unknown>, version: number) {
   if (!p) return p;
   if (version < 3 && p.extLabel === 'text') p.extLabel = 'icon';
+  if (version < 4 && p.extMode === 'column') p.extMode = 'inline';
   if (version >= 2) return p;
   const c = p.watchlistColumns as Partial<Record<'change' | 'volume' | 'marketCap' | 'extended', boolean>> | undefined;
   if (c && !Array.isArray(p.wlColumns)) {

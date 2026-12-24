@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { markNextDay } from '../lib/session';
 import type { LiveQuote } from '../lib/stream';
-import { extInfo } from './watchlistDisplay';
+import { extInfo, quoteWidths, widestOf } from './watchlistDisplay';
 
 const CLOSE = Date.UTC(2026, 11, 22, 21, 0); // Tuesday 2026-12-22 16:00 ET
 const spy = (over: Partial<LiveQuote> = {}): LiveQuote => ({
@@ -54,5 +54,27 @@ describe('extended-hours move beside the closing quote (extInfo)', () => {
     const stale = { preMarketPrice: 730, preMarketChange: 1, preMarketChangePercent: 0.1, preMarketTime: CLOSE - 7 * 3600_000 };
     expect(extInfo(spy({ ...stale, marketState: 'PREPRE' }), 'inline', true)).toBeNull();
     expect(extInfo(spy({ ...stale, ...post, marketState: 'REGULAR' }), 'inline', true)).toBeNull();
+  });
+});
+
+describe('widths shared by every row of a list (widestOf)', () => {
+  const now = Date.UTC(2026, 11, 22, 22, 30); // 17:30 ET Tuesday
+  const after = markNextDay(spy({ ...post, marketState: 'POST', postMarketTime: now - 5000 }), now);
+  const peso = spy({ symbol: 'MXN=X', type: 'CURRENCY', price: 19.8938, priceHint: 4, marketState: 'REGULAR' });
+  const widths = (...qs: LiveQuote[]) => widestOf(qs.map((q) => quoteWidths(q, 'inline', 'pricePct', true)));
+
+  it('makes room for the extended-hours quote when any symbol has one, whatever the order', () => {
+    expect(widths(peso, after)).toEqual({ price: '00.0000', ext: { session: 'post', values: ['000.00', '+0.00%'] } });
+    expect(widths(after, peso)).toEqual(widths(peso, after));
+  });
+
+  it('takes the widest price and the widest move even from different symbols', () => {
+    const dear = { ...after, price: 880_000, postMarketPrice: 880_835.15, postMarketChangePercent: 0.09 };
+    const wild = { ...after, postMarketPrice: 1764.1, postMarketChangePercent: 131 };
+    expect(widths(wild, dear).ext?.values).toEqual(['000,000.00', '+000.00%']);
+  });
+
+  it('makes no room when none has one', () => {
+    expect(widths(peso)).toEqual({ price: '00.0000', ext: null });
   });
 });

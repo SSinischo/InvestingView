@@ -174,7 +174,7 @@ export function ExtTag({ session, label }: { session: ExtMove['session']; label:
   if (label === 'icon')
     return (
       <span className="inline-flex shrink-0 text-muted" title={SESSION_NAMES[session].full}>
-        {session === 'pre' ? <Sunrise size={11} /> : <Moon size={10} />}
+        {session === 'pre' ? <Sunrise size={11} /> : <Moon size={11} />}
       </span>
     );
   return <span className="shrink-0 text-muted">{SESSION_NAMES[session].short}</span>;
@@ -224,10 +224,66 @@ export function ExtValue({ e, format, label, hint, layout, className = '' }: { e
   );
 }
 
+// ------------------------------------------------------------------ Equal widths across a list
+
+/** The widest figures on a list's rows, as stand-in text. Every row reserves this room, so the chart previews line up. */
+export interface RowWidths {
+  price: string;
+  /** Null while no symbol in the list has an extended-hours quote. */
+  ext: { session: ExtMove['session']; values: string[] } | null;
+}
+
+// Tabular digits are all one width, so 0 stands for any of them; + is at least as wide as -.
+const standIn = (s: string) => s.replace(/\d/g, '0').replace(/^-/, '+');
+/** Rough text width: a digit or sign counts about double a comma or point. */
+const roughWidth = (s: string) => s.length * 2 - (s.match(/[.,]/g)?.length ?? 0);
+
+/** One quote's part in RowWidths. */
+export function quoteWidths(q: LiveQuote, mode: ExtMode, format: ExtFormat, afterClose: boolean): RowWidths {
+  const e = extInfo(q, mode, afterClose);
+  return {
+    price: standIn(fmtPrice(q.price, q.priceHint)),
+    ext: e && { session: e.session, values: extParts(e, format, q.priceHint).map((x) => standIn(x.text)) },
+  };
+}
+
+/** The widest of each figure on its own: the widest price and the widest % may be different symbols'. */
+export function widestOf(all: Iterable<RowWidths>): RowWidths {
+  const wider = (a: string, b: string | undefined) => (b === undefined || roughWidth(a) > roughWidth(b) ? a : b);
+  const out: RowWidths = { price: '', ext: null };
+  for (const { price, ext } of all) {
+    out.price = wider(price, out.price);
+    if (!ext) continue;
+    const cur = out.ext;
+    const longer = cur && SESSION_NAMES[cur.session].short.length >= SESSION_NAMES[ext.session].short.length;
+    out.ext = { session: longer ? cur.session : ext.session, values: ext.values.map((v, i) => wider(v, cur?.values[i])) };
+  }
+  return out;
+}
+
+/** Stand-in for the list's widest extended-hours quote, as wide as ExtValue draws it (inline, or stacked on two lines). */
+export function ExtSizer({ ext, label, stack, className = '' }: { ext: NonNullable<RowWidths['ext']>; label: ExtLabel; stack?: boolean; className?: string }) {
+  if (stack && ext.values.length > 1)
+    return (
+      <>
+        <ExtSizer ext={{ ...ext, values: ext.values.slice(0, 1) }} label={label} className={className} />
+        <ExtSizer ext={{ ...ext, values: ext.values.slice(1) }} label="none" className={className} />
+      </>
+    );
+  return (
+    <span className={`tabular inline-flex min-w-0 items-center gap-1 truncate ${className}`}>
+      <ExtTag session={ext.session} label={label} />
+      {ext.values.map((t, i) => (
+        <span key={i}>{t}</span>
+      ))}
+    </span>
+  );
+}
+
 /** Formats that show two values (and so can go on one line or two). */
 export const twoValues = (f: ExtFormat) => f === 'pricePct' || f === 'changePct';
 
-/** The pre/post column's size: wider when two values share one line. */
+/** The extended-hours column's size: wider when two values share one line. */
 export function extColumn(format: ExtFormat, lines: 'one' | 'two') {
   const wide = lines === 'one' && twoValues(format);
   return { head: 'Ext', min: wide ? 100 : 60, fr: wide ? 1.4 : 0.9, page: wide ? 112 : 64 };
@@ -385,14 +441,28 @@ export function WatchlistDisplayOptions({ scope }: { scope: 'page' | 'sidebar' |
         </div>
       </Section>
 
-      <Section title="Pre/post-market">
-        <Row label="Show" hint={s.extMode === 'column' ? 'In its own column, sortable' : s.extMode === 'inline' ? (scope === 'page' ? 'Under the price' : scope === 'sidebar' ? 'Under the symbol' : 'Under the price (sidebar: under the symbol)') : undefined}>
+      <Section title="Extended-hours quote">
+        <div className="mb-1 text-xs text-muted">The pre-market, after-hours or overnight price, shown apart from the closing quote.</div>
+        <Row
+          label="Position"
+          hint={
+            s.extMode === 'column'
+              ? 'In its own column, sortable'
+              : s.extMode === 'inline'
+                ? scope === 'page'
+                  ? 'One line under the change'
+                  : scope === 'sidebar'
+                    ? 'One line under the symbol'
+                    : 'One line under the change (desktop sidebar: under the symbol)'
+                : undefined
+          }
+        >
           <Seg
             value={s.extMode}
             options={[
               ['off', 'Off'],
-              ['inline', 'With price'],
-              ['column', 'Own column'],
+              ['inline', 'Below'],
+              ['column', 'Beside'],
             ]}
             onChange={(v) => s.set({ extMode: v })}
           />
@@ -412,7 +482,7 @@ export function WatchlistDisplayOptions({ scope }: { scope: 'page' | 'sidebar' |
         </Row>
         <Row
           label="Column layout"
-          hint={s.extMode !== 'column' ? 'For the own-column setting' : !twoValues(s.extFormat) ? 'For two values (price & %, chg & %)' : undefined}
+          hint={s.extMode !== 'column' ? 'For the Beside position' : !twoValues(s.extFormat) ? 'For two values (price & %, chg & %)' : undefined}
           disabled={s.extMode !== 'column' || !twoValues(s.extFormat)}
         >
           <Seg

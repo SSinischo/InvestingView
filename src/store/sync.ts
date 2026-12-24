@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { useEffect } from 'react';
 import { api, ApiError, TOKEN_KEY } from '../lib/api';
 import { stream } from '../lib/stream';
-import { migrateSettings, useSettings } from './settings';
+import { migrateSettings, SETTINGS_VERSION, useSettings } from './settings';
 import { useWatchlists } from './watchlists';
 import { useAlerts } from './alerts';
 import { useCharts } from './charts';
@@ -38,7 +38,7 @@ const strip = (state: object, key: Key) => {
     delete plain.past;
     delete plain.future;
   }
-  if (key === 'settings') plain._v = 3;
+  if (key === 'settings') plain._v = SETTINGS_VERSION;
   return plain;
 };
 

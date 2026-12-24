@@ -49,10 +49,14 @@ import {
   WatchlistDisplayOptions,
   cleanColumns,
   extInfo,
+  ExtSizer,
+  quoteWidths,
   resetWatchlistDisplay,
   sparkSize,
   symbolLines,
   twoValues,
+  widestOf,
+  type RowWidths,
 } from './watchlistDisplay';
 import { openSymbolSearch } from './SymbolSearch';
 import { useIsMobile, useScrollMemory } from '../hooks/common';
@@ -61,7 +65,7 @@ import { openOrderTicket } from './OrderTicket';
 import { symbolName } from '../lib/symbols';
 
 type SortKey = 'symbol' | 'ext' | WlColumnId;
-/** A desktop grid column: a data column or the pre/post-market column. */
+/** A desktop grid column: a data column or the extended-hours quote's column. */
 type GridCol = WlColumnId | 'ext';
 
 /** Everything a row needs to know about how to draw itself (one stable object, so rows stay memoized). */
@@ -77,6 +81,8 @@ interface RowView {
   badge: 'change' | 'percent' | 'marketCap';
   spark: { range: string; width: number; height: number; fill: boolean; baseline: boolean; maxMove: number } | null;
   compact: boolean;
+  /** List rows: the widest figures in the list, which every row makes room for. */
+  widths: RowWidths | null;
   grid?: CSSProperties;
 }
 
@@ -172,10 +178,24 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
   // Compact rows only apply with the previews hidden: a preview needs the row height.
   const compactRows = settings.compactRows && !settings.showSparklines;
   const spark = sparkSize(settings, page);
+  // Quotes are replaced, never changed in place, so each one is only measured once.
+  const measured = useMemo(() => new WeakMap<LiveQuote, RowWidths>(), [extCfg]);
+  const widthsKey = useQuoteStore((s) => {
+    if (!page) return '';
+    const all: RowWidths[] = [];
+    for (const sym of symbols) {
+      const q = s.quotes[sym] as LiveQuote | undefined;
+      if (!q) continue;
+      let w = measured.get(q);
+      if (!w) measured.set(q, (w = quoteWidths(q, extCfg.mode, extCfg.format, extCfg.afterClose)));
+      all.push(w);
+    }
+    return JSON.stringify(widestOf(all));
+  });
   const { view, gridMinWidth } = useMemo(() => {
     const base = colsKey ? (colsKey.split(',') as WlColumnId[]) : [];
     const cols: GridCol[] = page ? base.filter((c) => !PAGE_FIXED.includes(c)) : [...base];
-    // The pre/post-market column sits after the change columns, or at the end.
+    // The extended-hours column sits after the change columns, or at the end.
     if (extCfg.mode === 'column') {
       const after = Math.max(cols.indexOf('changePct'), cols.indexOf('change'), cols.indexOf('last'));
       cols.splice(after >= 0 ? after + 1 : page ? 0 : cols.length, 0, 'ext');
@@ -192,6 +212,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
       badge: settings.watchlistDisplay,
       spark: settings.showSparklines ? { range: settings.sparkRange, width: spark.width, height: spark.height, fill: settings.sparkStyle !== 'line', baseline: settings.sparkBaseline, maxMove: settings.sparkMaxMove } : null,
       compact: compactRows,
+      widths: widthsKey ? JSON.parse(widthsKey) : null,
       grid: grid?.style,
     };
     return { view: v, gridMinWidth: grid?.minWidth ?? 0 };
@@ -201,6 +222,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
     extCfg,
     names,
     compactRows,
+    widthsKey,
     spark.width,
     spark.height,
     settings.showSparklines,
@@ -324,9 +346,9 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
     { label: 'Display options…', icon: <SlidersHorizontal size={16} />, onClick: () => setDisplayOpen(true) },
     { label: 'Show chart preview', checked: settings.showSparklines, icon: <LineChart size={16} />, onClick: () => settings.set({ showSparklines: !settings.showSparklines }) },
     {
-      label: 'Pre/post-market',
+      label: 'Extended-hours quote',
       icon: <Moon size={16} />,
-      right: { off: 'Off', inline: 'With price', column: 'Column' }[settings.extMode],
+      right: { off: 'Off', inline: 'Below', column: 'Beside' }[settings.extMode],
       onClick: () => settings.set({ extMode: settings.extMode === 'off' ? 'inline' : settings.extMode === 'inline' ? 'column' : 'off' }),
     },
     { divider: true },
@@ -678,7 +700,7 @@ export function Watchlist({ variant = 'sidebar', activeSymbol, onOpen, onOpenCha
           )}
           {[...new Set<SortKey>(['symbol', 'changePct', 'last', ...view.cols, 'marketCap', 'volume'])].map((k) => (
             <button key={k} className={`chip ${sort?.key === k ? 'active' : ''}`} onClick={() => toggleSort(k)}>
-              {k === 'symbol' ? 'A–Z' : k === 'ext' ? 'Pre/post %' : k === 'last' ? 'Price' : k === 'changePct' ? '% Chg' : COLUMNS[k].head}
+              {k === 'symbol' ? 'A–Z' : k === 'ext' ? 'Ext. hours %' : k === 'last' ? 'Price' : k === 'changePct' ? '% Chg' : COLUMNS[k].head}
               {sort?.key === k && (sort.dir === 1 ? ' ↑' : ' ↓')}
             </button>
           ))}
@@ -1140,6 +1162,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
     const badge = v.badgeStyle === 'badge';
     // Market cap isn't a move, so it never wears the up/down colours.
     const capMode = v.badge === 'marketCap';
+    const extLineCls = `max-w-[160px] px-1 ${v.compact ? 'text-[10px]' : 'text-[11px]'} leading-tight`;
     return (
       <div className={`relative overflow-hidden border-b border-line ${p.dropTarget ? 'border-t-2 border-t-accent' : ''}`} {...common}>
         {swipe < 0 && (
@@ -1205,10 +1228,14 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
             >
               {v.cols.map((c) =>
                 c === 'ext' ? (
-                  // No label on a row, so outside pre/post sessions the column stays out of the way instead of showing a bare dash.
-                  ext && (
-                    <div key={c} className="flex shrink-0 justify-end text-[11px]" style={{ width: extColumn(v.ext.format, v.ext.lines).page }}>
-                      <ExtValue e={ext} format={v.ext.format} label={v.ext.label} hint={hint} layout={v.ext.lines === 'one' ? 'inline' : 'stack'} />
+                  // Takes no room while nothing in the list has an extended-hours quote. Once something does, rows without
+                  // one (currencies, crypto) leave the space blank, so the chart previews line up.
+                  v.widths?.ext && (
+                    <div key={c} className="flex shrink-0 flex-col items-end text-[11px]" style={{ minWidth: extColumn(v.ext.format, v.ext.lines).page }}>
+                      <span aria-hidden className="invisible flex h-0 flex-col items-end overflow-hidden">
+                        <ExtSizer ext={v.widths.ext} label={v.ext.label} stack={v.ext.lines !== 'one'} />
+                      </span>
+                      {ext && <ExtValue e={ext} format={v.ext.format} label={v.ext.label} hint={hint} layout={v.ext.lines === 'one' ? 'inline' : 'stack'} />}
                     </div>
                   )
                 ) : (
@@ -1219,6 +1246,16 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
           )}
           {!p.editing ? (
             <div className={`flex shrink-0 flex-col items-end ${v.compact ? '' : 'min-w-[90px] gap-0.5'}`}>
+              {/* Invisible and without height: holds this block as wide as the widest in the list, so the previews line up. */}
+              {v.widths && (
+                <div aria-hidden className={`invisible flex h-0 flex-col items-end overflow-hidden ${v.compact ? '' : '-mb-0.5'}`}>
+                  <span className="flex gap-1.5">
+                    <span className={`tabular px-1 font-semibold ${v.compact ? 'text-[14px]' : 'text-[15px]'}`}>{v.widths.price}</span>
+                    {v.compact && <span className="w-[70px]" />}
+                  </span>
+                  {v.ext.mode === 'inline' && v.widths.ext && <ExtSizer ext={v.widths.ext} label={v.ext.label} className={extLineCls} />}
+                </div>
+              )}
               {/* Compact rows put price and change side by side to save a line. */}
               <div className={v.compact ? 'flex items-center gap-1.5' : 'contents'}>
                 <span key={flashKey} className={`tabular rounded px-1 font-semibold leading-tight ${v.compact ? 'text-[14px]' : 'text-[15px]'} ${priceCls} ${flashCls}`}>
@@ -1240,7 +1277,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
                 </button>
               </div>
               {extInline && (
-                <ExtValue e={extInline} format={v.ext.format} label={v.ext.label} hint={hint} layout="inline" className={`max-w-[160px] px-1 ${v.compact ? 'text-[10px] leading-tight' : 'text-[11px]'}`} />
+                <ExtValue e={extInline} format={v.ext.format} label={v.ext.label} hint={hint} layout="inline" className={extLineCls} />
               )}
             </div>
           ) : p.onHandleDown ? (
@@ -1267,7 +1304,7 @@ const WatchRow = memo(function WatchRow(p: RowProps) {
       {p.flag && <span className="absolute inset-y-0 left-0 w-[3px]" style={{ background: p.flag }} />}
       <div className="flex min-w-0 items-center gap-2">
         {v.logos && <SymbolLogo symbol={p.symbol} size={v.compact ? 16 : twoLine ? 22 : 20} />}
-        {/* Compact rows keep everything on one line; otherwise the name (and the pre/post move) go on the second. */}
+        {/* Compact rows keep everything on one line; otherwise the name (and the extended-hours quote) go on the second. */}
         <div className={v.compact ? 'flex min-w-0 items-baseline gap-1.5' : 'min-w-0 flex-1'}>
           <div className={`truncate font-medium ${v.compact ? 'shrink-0 max-w-full' : ''}`} title={label.secondary}>
             {label.primary}
