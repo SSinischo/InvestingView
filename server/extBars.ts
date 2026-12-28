@@ -5,7 +5,9 @@
  * stay tight. Here every extended-hours bar is pulled back into a band around the prices it really moved
  * between (the previous close and its own close), widened by several typical extended-hours moves (at least
  * 1.5%) so that genuine moves, such as an earnings reaction, still show. A wick past that band is dropped back
- * to the body and an open past it becomes the previous close. Regular-session bars are never touched.
+ * to the body and an open past it becomes the previous close. A close is only replaced (by the previous one) when
+ * it is past the band around both neighbouring closes, i.e. price was back where it started one bar later, so a
+ * move that holds is kept. Regular-session bars are never touched.
  */
 export interface OhlcArrays {
   t: number[];
@@ -29,9 +31,12 @@ export function cleanExtendedBars(bars: OhlcArrays, isExtended: (t: number) => b
   const bodies = ext.map((i) => Math.abs(bars.c[i] - bars.o[i])).sort((a, b) => a - b);
   const typical = bodies[Math.floor(bodies.length / 2)];
   for (const i of ext) {
+    const prev = i > 0 ? bars.c[i - 1] : bars.c[i];
+    const slack = Math.max(SLACK_RANGES * typical, MIN_SLACK * prev);
+    // The newest bar has no next close to judge it by, so it keeps its own.
+    const next = bars.c[i + 1];
+    if (next !== undefined && (bars.c[i] < Math.min(prev, next) - slack || bars.c[i] > Math.max(prev, next) + slack)) bars.c[i] = prev;
     const c = bars.c[i];
-    const prev = i > 0 ? bars.c[i - 1] : c;
-    const slack = Math.max(SLACK_RANGES * typical, MIN_SLACK * c);
     const lo = Math.min(prev, c) - slack;
     const hi = Math.max(prev, c) + slack;
     if (bars.o[i] < lo || bars.o[i] > hi) bars.o[i] = prev;

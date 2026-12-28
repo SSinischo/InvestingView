@@ -26,6 +26,13 @@ describe('cleanExtendedBars', () => {
     expect(b.l[6]).toBe(100.7);
   });
 
+  it('replaces a stray close that the next bar comes straight back from', () => {
+    const b: OhlcArrays = { t: [0, 1, 2, 3], o: [100, 100, 100.2, 100.3], h: [101, 100.4, 100.5, 100.5], l: [99, 94, 94, 100.2], c: [100, 94, 100.3, 100.4] };
+    cleanExtendedBars(b, (t) => t >= 1);
+    expect(b.c).toEqual([100, 100, 100.3, 100.4]);
+    expect(b.l).toEqual([99, 100, 100.2, 100.2]);
+  });
+
   it('never touches regular-session bars', () => {
     const b = sample();
     cleanExtendedBars(b, afterHours);
