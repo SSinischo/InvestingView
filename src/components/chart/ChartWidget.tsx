@@ -46,10 +46,7 @@ export interface ChartWidgetProps {
   hideLegendName?: boolean;
   /** Intraday legend change is measured from the previous close, resetting each trading day, not from the prior bar. */
   dayChange?: boolean;
-  /**
-   * Legend change is measured from the start of the visible window (the close before its first bar, or for
-   * intraday bars the close before its first day), so it follows pans and zooms.
-   */
+  /** Legend change is measured from the close of the bar just before the first one on screen, so it follows pans and zooms. */
   windowChange?: boolean;
   /** Reports the price and change the legend shows, so a page header can follow the scrub (null when unknown). */
   onReadout?: (r: ChartReadout | null) => void;
@@ -65,11 +62,8 @@ export interface ChartReadout {
   t: number;
   /** True while a finger or the mouse is reading a bar rather than showing the latest one. */
   hovering: boolean;
-  /**
-   * What the change is measured from: the window's first bar, a start point the user dropped, or the day/prior
-   * bar. 'toNow' is the reverse: the change from the touched bar to the latest one.
-   */
-  base: 'window' | 'anchor' | 'day' | 'bar' | 'toNow';
+  /** What the change is measured from: the bar before the window, a start point the user dropped, or the day/prior bar. */
+  base: 'window' | 'anchor' | 'day' | 'bar';
   /** Time of the first bar of the window, or of the start point. */
   baseT?: number;
 }
@@ -463,7 +457,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   const newDay = preMkt || !!quote?.nextDay;
   const lastClose = newDay ? quote?.price : undefined;
   const dayBase = useMemo(() => {
-    if (!(props.dayChange || props.windowChange) || data.iv.kind !== 'intraday' || replay?.active) return null;
+    if (!props.dayChange || data.iv.kind !== 'intraday' || replay?.active) return null;
     return dayBaselines(shownBars, {
       tz: data.meta.timezone,
       gmtOffset: data.meta.gmtOffset,
@@ -472,7 +466,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
       lastClose,
       preMarket: newDay,
     });
-  }, [props.dayChange, props.windowChange, data.iv.kind, replay?.active, shownBars, data.meta.timezone, data.meta.gmtOffset, isEq, regular, quote?.prevClose, lastClose, newDay]);
+  }, [props.dayChange, data.iv.kind, replay?.active, shownBars, data.meta.timezone, data.meta.gmtOffset, isEq, regular, quote?.prevClose, lastClose, newDay]);
   const fmtBarTime = (t: number, withDate = true) =>
     data.iv.kind === 'intraday'
       ? new Date(t * 1000).toLocaleString('en-US', { ...(withDate ? { month: 'short', day: 'numeric' } : {}), hour: 'numeric', minute: '2-digit', timeZone: tz })
@@ -491,21 +485,19 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   const win = useMemo(() => {
     if (!props.windowChange || replay?.active || winFirst === null || !bars.length) return null;
     const i = Math.min(winFirst, bars.length - 1);
-    const base = dayBase ? dayBase[i] : i > 0 ? bars[i - 1].c : bars[i].o;
+    // With nothing earlier loaded, the first bar's open stands in.
+    const base = i > 0 ? bars[i - 1].c : bars[i].o;
     return base > 0 ? { i, base } : null;
-  }, [props.windowChange, replay?.active, winFirst, bars, dayBase]);
+  }, [props.windowChange, replay?.active, winFirst, bars]);
   const baseFor = useCallback(
     (i: number): number | undefined =>
       anchorIdx !== null ? bars[anchorIdx]?.c : win ? win.base : dayBase ? dayBase[i] : bars[i - 1]?.c,
     [anchorIdx, win, dayBase, bars],
   );
-  // 1D on the symbol page: the finger reads the change from the touched bar to now.
-  const toNow = !!props.scrub && !!props.dayChange && settings.chartScrubToNow && anchorIdx === null && !replay?.active;
-  const toNowActive = toNow && hover !== null && hover < bars.length - 1;
   // When scrubbing left of a dropped anchor, report chronological earlier -> later change to match ScrubLayer's banner.
   const anchorReversed = anchorIdx !== null && hover !== null && idx < anchorIdx;
-  const baseC = bar ? (toNowActive || anchorReversed ? bar.c : baseFor(idx)) : undefined;
-  const ch = bar && baseC ? (toNowActive ? bars[bars.length - 1].c - bar.c : anchorReversed ? bars[anchorIdx!].c - bar.c : bar.c - baseC) : undefined;
+  const baseC = bar ? (anchorReversed ? bar.c : baseFor(idx)) : undefined;
+  const ch = bar && baseC ? (anchorReversed ? bars[anchorIdx!].c - bar.c : bar.c - baseC) : undefined;
   const chPct = ch !== undefined ? (ch / baseC!) * 100 : undefined;
   const snapCtx = useMemo<SnapContext | null>(
     () =>
@@ -521,7 +513,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   // Drop the start point when the symbol, interval or requested range changes.
   useEffect(() => setAnchorT(null), [chart.symbol, chart.interval, props.rangeRequest?.nonce]);
   const onReadout = props.onReadout;
-  const readoutKey = bar && ch !== undefined ? `${bar.t}|${bar.c}|${ch}|${hover !== null}|${anchorIdx}|${win?.i}|${toNowActive}` : '';
+  const readoutKey = bar && ch !== undefined ? `${bar.t}|${bar.c}|${ch}|${hover !== null}|${anchorIdx}|${win?.i}` : '';
   useEffect(() => {
     if (!onReadout) return;
     if (!bar || ch === undefined || chPct === undefined) return onReadout(null);
@@ -531,8 +523,8 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
       pct: chPct,
       t: bar.t,
       hovering: hover !== null,
-      base: toNowActive ? 'toNow' : anchorIdx !== null ? 'anchor' : win ? 'window' : dayBase ? 'day' : 'bar',
-      baseT: toNowActive ? bar.t : anchorIdx !== null ? bars[anchorIdx].t : win ? bars[win.i].t : undefined,
+      base: anchorIdx !== null ? 'anchor' : win ? 'window' : dayBase ? 'day' : 'bar',
+      baseT: anchorIdx !== null ? bars[anchorIdx].t : win ? bars[win.i].t : undefined,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onReadout, readoutKey]);
@@ -647,7 +639,6 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
             bars={bars}
             baseFor={baseFor}
             anchor={anchorIdx}
-            toNow={toNow}
             snap={snapCtx}
             onAnchor={(i) => setAnchorT(i === null ? null : bars[i].t)}
             hint={hint}
@@ -703,7 +694,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
                 </span>
                 {ch !== undefined && (
                   <span className={changeClass(ch)}>
-                    {fmtChange(ch, hint, bar.c)} ({fmtPct(chPct)}){toNowActive && <span className="text-muted"> → now</span>}
+                    {fmtChange(ch, hint, bar.c)} ({fmtPct(chPct)})
                   </span>
                 )}
                 {settings.showVolume && bar.v > 0 && (
@@ -887,7 +878,6 @@ function ScrubLayer({
   bars,
   baseFor,
   anchor,
-  toNow,
   snap,
   onAnchor,
   hint,
@@ -902,8 +892,6 @@ function ScrubLayer({
   baseFor: (i: number) => number | undefined;
   /** Index of the dropped start point, if any. */
   anchor: number | null;
-  /** One finger shades from the touched bar to the latest one (the change reads "to now"). */
-  toNow?: boolean;
   /** Snap the finger lightly to meaningful bars; null for none. */
   snap: SnapContext | null;
   onAnchor?: (i: number | null) => void;
@@ -1050,9 +1038,6 @@ function ScrubLayer({
   // A start point pairs with the finger (or the latest bar) for a measurement; two fingers override it.
   const fromAnchor = anchor !== null && anchor < bars.length && idx.length < 2;
   if (fromAnchor) idx = [...new Set([anchor!, idx[0] ?? bars.length - 1])];
-  // 1D: one finger pairs with the latest bar, lightly shaded, with the numbers in the legend and header.
-  const toNowPair = !!toNow && !fromAnchor && idx.length === 1;
-  if (toNowPair) idx = [...new Set([idx[0], bars.length - 1])];
   idx.sort((a, b) => a - b);
   const h = engine.mainPaneHeight();
   const plotW = ref.current?.clientWidth ?? 0;
@@ -1170,7 +1155,7 @@ function ScrubLayer({
           style={{ right: engine.priceScaleWidth(), bottom: engine.timeAxisHeight() }}
         >
           {measuring && shadeR > shadeL && (
-            <div className="absolute top-0" style={{ left: shadeL, width: shadeR - shadeL, height: h, background: color(ch) + (toNowPair ? '14' : '22') }} />
+            <div className="absolute top-0" style={{ left: shadeL, width: shadeR - shadeL, height: h, background: color(ch) + '22' }} />
           )}
           {points.map((p) =>
             p.x !== null && labels.has(p.i) ? (
@@ -1193,7 +1178,7 @@ function ScrubLayer({
               </div>
             ) : null,
           )}
-          {m && !toNowPair && (
+          {m && (
             <div className="tabular absolute left-0 right-0 top-0 flex flex-wrap items-center gap-x-2 bg-panel/95 px-2 py-1 text-[12.5px] leading-5">
               <span className="text-[11px] font-medium text-muted">
                 {fmtTime(m.a.t)} → {fmtTime(m.b.t, !sameDay)}

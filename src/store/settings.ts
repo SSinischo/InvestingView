@@ -123,8 +123,6 @@ export interface SettingsState {
   chartLegendIndValues: boolean;
   chartMobileCollapseInds: boolean;
   chartIndPriceLabels: boolean;
-  /** Symbol page 1D chart: scrubbing shows the change from the touched bar to now (else from the previous close). */
-  chartScrubToNow: boolean;
   /** Scrubbing the symbol page chart snaps lightly to the open, close, high, low and round times. */
   chartScrubSnap: boolean;
   /** Home-screen app: a relaunch soon after leaving reopens the last page (else it always starts on the watchlist). */
@@ -237,7 +235,6 @@ export const useSettings = create<SettingsState>()(
       chartLegendIndValues: true,
       chartMobileCollapseInds: false,
       chartIndPriceLabels: true,
-      chartScrubToNow: true,
       chartScrubSnap: true,
       resumeLastPage: false,
       timezone: 'exchange',

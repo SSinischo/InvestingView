@@ -286,7 +286,7 @@ export default function SymbolPage() {
                         ? r!.t < r!.baseT
                           ? `${chartDate(r!.t, detail.interval, true, dispTz)} → ${chartDate(r!.baseT, detail.interval, true, dispTz)}`
                           : `${chartDate(r!.baseT, detail.interval, true, dispTz)} → ${chartDate(r!.t, detail.interval, true, dispTz)}`
-                        : `${chartDate(r!.t, detail.interval, true, dispTz)}${r!.base === 'toNow' ? ' → now' : ''}`
+                        : chartDate(r!.t, detail.interval, true, dispTz)
                       : r
                         ? since(r.baseT)
                         : dayView || !rangeId
