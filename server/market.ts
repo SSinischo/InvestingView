@@ -1,5 +1,6 @@
 import { yahoo, YahooError } from './yahoo.ts';
 import { cached } from './cache.ts';
+import { cleanExtendedBars } from './extBars.ts';
 import { localDateUtc } from '../shared/tz.ts';
 import { expiryStats } from '../shared/options.ts';
 import type {
@@ -249,9 +250,11 @@ export async function getHistory(opts: {
       return false;
     };
     const step = INTERVAL_SECONDS[interval];
+    const regular: [number, number][] = [];
     for (const r of results) {
       if (!r) continue;
       const meta = r.meta ?? {};
+      for (const p of [meta.tradingPeriods?.regular ?? []].flat(2)) if (p?.start && p?.end) regular.push([p.start, p.end]);
       out.currency ??= meta.currency;
       out.timezone ??= meta.exchangeTimezoneName;
       out.gmtOffset ??= meta.gmtoffset;
@@ -308,6 +311,8 @@ export async function getHistory(opts: {
       for (const s of Object.values<any>(ev.splits ?? {}))
         out.splits.push({ t: evT(s.date), ratio: s.splitRatio ?? `${s.numerator}:${s.denominator}` });
     }
+    // Extended-hours bars from Yahoo carry stray prints that draw huge wicks; regular sessions tell them apart.
+    if (prepost && isIntraday && regular.length) cleanExtendedBars(out, (t) => !regular.some(([s, e]) => t >= s && t < e));
     out.dividends.sort((a, b) => a.t - b.t);
     out.splits.sort((a, b) => a.t - b.t);
     if (earliest !== undefined ? period1 <= earliest + 3600 : true) out.noOlder = true;
