@@ -30,3 +30,12 @@ export function localDateUtc(t: number, tz: string | undefined, fallbackOffset =
   const off = tz ? tzOffset(t, tz) : fallbackOffset;
   return Math.floor((t + off) / 86400) * 86400;
 }
+
+/**
+ * Start of the `span` (seconds, whole days) that `t` falls in, counted from a Sunday 08:00 UTC. That is the middle of the
+ * night in New York, so bars split there never have a trading day cut in two.
+ */
+export function nightBefore(t: number, span = 86400): number {
+  const first = 3 * 86400 + 8 * 3600;
+  return Math.floor((t - first) / span) * span + first;
+}

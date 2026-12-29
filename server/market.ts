@@ -1,7 +1,8 @@
 import { yahoo, YahooError } from './yahoo.ts';
 import { cached } from './cache.ts';
-import { cleanExtendedBars } from './extBars.ts';
-import { localDateUtc } from '../shared/tz.ts';
+import { halfHourRanges } from './cnbc.ts';
+import { cleanExtendedBars, doubtfulBars, holdToRange, type RangeBars } from './extBars.ts';
+import { localDateUtc, nightBefore } from '../shared/tz.ts';
 import { expiryStats } from '../shared/options.ts';
 import type {
   CalendarResponse,
@@ -170,13 +171,63 @@ async function fetchChart(symbol: string, interval: string, params: Record<strin
   return r;
 }
 
-export async function getHistory(opts: {
+interface HistoryOptions {
   symbol: string;
   interval: string;
   period1?: number;
   period2?: number;
   prepost?: boolean;
-}): Promise<HistoryResponse> {
+}
+
+/** US stocks and ETFs: the symbols with extended hours, and the ones CNBC knows. */
+const US_TICKER = /^[A-Z]{1,5}(-[A-Z]{1,2})?$/;
+const DAY = 86400;
+const WEEK = 7 * DAY;
+/** Yahoo's short bars, finest first, and how many days back they can be counted on. */
+const SHORT_BARS: [interval: string, days: number][] = [
+  ['1m', 28],
+  ['2m', 42],
+  ['5m', 58],
+];
+
+/**
+ * Remove Yahoo's stray prints from the extended-hours bars marked in `ext`, in place (extBars.ts explains how). `second`
+ * is what CNBC says, already on its way.
+ */
+async function dropStrayPrints(symbol: string, bars: HistoryResponse, step: number, ext: boolean[], second: Promise<RangeBars | null>) {
+  const now = Math.floor(Date.now() / 1000);
+  // Shorter bars show best what stands alone. Only the stretches where something stands out are fetched.
+  const doubtful = doubtfulBars(bars, ext);
+  const windows = new Map<number, HistoryOptions>();
+  let end = Infinity;
+  for (const [interval, days] of SHORT_BARS) {
+    if (INTERVAL_SECONDS[interval] >= step) break;
+    const start = nightBefore(now - days * DAY);
+    for (const t of doubtful) {
+      if (t < start || t >= end) continue;
+      // Yahoo gives a week of 1-minute bars per request.
+      const week = nightBefore(t, WEEK);
+      const [first, period2] = interval === '1m' ? [Math.max(start, week), week + WEEK] : [start, end];
+      const period1 = Math.max(first, nightBefore(bars.t[0]));
+      windows.set(period1, { symbol, interval, period1, period2 });
+    }
+    end = start;
+  }
+  const loading = [...windows.values()].map((w) => getHistory(w).catch(() => null));
+
+  const ranges = await second;
+  // CNBC can run a few minutes behind, and a move that is happening right now must not be held to an old range.
+  if (ranges) holdToRange(bars, step, ext.map((x, i) => x && bars.t[i] + step < now - 3600), ranges);
+  const unsettled = [...ext];
+  for (const short of await Promise.all(loading)) {
+    if (!short) continue;
+    const covered = holdToRange(bars, step, ext, { t: short.t, h: short.h, l: short.l, step: INTERVAL_SECONDS[short.interval] });
+    covered.forEach((yes, i) => yes && (unsettled[i] = false));
+  }
+  cleanExtendedBars(bars, step, unsettled);
+}
+
+export async function getHistory(opts: HistoryOptions): Promise<HistoryResponse> {
   const { symbol, prepost = true } = opts;
   const interval = opts.interval === '1h' ? '60m' : opts.interval;
   const limits = INTERVAL_LIMITS[interval];
@@ -193,6 +244,8 @@ export async function getHistory(opts: {
   const ttl = period2 >= now - 120 ? (isIntraday ? 5_000 : 30_000) : 3600_000;
 
   return cached(key, ttl, async () => {
+    // Asked for alongside Yahoo's bars, so checking them adds little wait.
+    const second = prepost && isIntraday && US_TICKER.test(symbol) ? halfHourRanges(symbol, period1, period2) : Promise.resolve(null);
     const out: HistoryResponse = {
       symbol,
       interval: opts.interval,
@@ -311,8 +364,10 @@ export async function getHistory(opts: {
       for (const s of Object.values<any>(ev.splits ?? {}))
         out.splits.push({ t: evT(s.date), ratio: s.splitRatio ?? `${s.numerator}:${s.denominator}` });
     }
-    // Extended-hours bars from Yahoo carry stray prints that draw huge wicks; regular sessions tell them apart.
-    if (prepost && isIntraday && regular.length) cleanExtendedBars(out, (t) => !regular.some(([s, e]) => t >= s && t < e));
+    if (prepost && isIntraday && regular.length) {
+      const ext = out.t.map((t) => !regular.some(([s, e]) => t >= s && t < e));
+      if (ext.includes(true)) await dropStrayPrints(symbol, out, step, ext, second);
+    }
     out.dividends.sort((a, b) => a.t - b.t);
     out.splits.sort((a, b) => a.t - b.t);
     if (earliest !== undefined ? period1 <= earliest + 3600 : true) out.noOlder = true;
