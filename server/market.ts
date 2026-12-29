@@ -183,6 +183,8 @@ interface HistoryOptions {
 const US_TICKER = /^[A-Z]{1,5}(-[A-Z]{1,2})?$/;
 const DAY = 86400;
 const WEEK = 7 * DAY;
+/** How far (as a fraction) Yahoo's and CNBC's prices for the same time can be apart without one being wrong. */
+const SAME_PRICE = 0.002;
 /** Yahoo's short bars, finest first, and how many days back they can be counted on. */
 const SHORT_BARS: [interval: string, days: number][] = [
   ['1m', 28],
@@ -217,7 +219,7 @@ async function dropStrayPrints(symbol: string, bars: HistoryResponse, step: numb
 
   const ranges = await second;
   // CNBC can run a few minutes behind, and a move that is happening right now must not be held to an old range.
-  if (ranges) holdToRange(bars, step, ext.map((x, i) => x && bars.t[i] + step < now - 3600), ranges);
+  if (ranges) holdToRange(bars, step, ext.map((x, i) => x && bars.t[i] + step < now - 3600), ranges, SAME_PRICE);
   const unsettled = [...ext];
   for (const short of await Promise.all(loading)) {
     if (!short) continue;

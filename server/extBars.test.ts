@@ -156,6 +156,23 @@ describe('holdToRange', () => {
     expect(row(b, 0)).toEqual([735, 735.1, 735, 735.05]);
   });
 
+  it('catches a small spike on a calm fund when told how closely prices should agree', () => {
+    const rows: Row[] = [[728.7, 731.66, 728.7, 728.78], [728.78, 729.6, 728.6, 728.9]];
+    const checked = (tolerance?: number) => {
+      const b = bars(rows, 300);
+      holdToRange(b, 300, all(b), half([728.2, 729.5]), tolerance);
+      return [row(b, 0), row(b, 1)];
+    };
+    expect(checked()).toEqual(rows);
+    expect(checked(0.0025)).toEqual([[728.7, 728.78, 728.7, 728.78], rows[1]]);
+  });
+
+  it('allows a cent either way on a cheap stock', () => {
+    const b = bars([[1.52, 1.53, 1.52, 1.52]], 1800);
+    holdToRange(b, 1800, all(b), half([1.51, 1.52]), 0.0025);
+    expect(row(b, 0)).toEqual([1.52, 1.53, 1.52, 1.52]);
+  });
+
   it('straightens out a bar made of one stray trade', () => {
     const b = bars([[240, 240.5, 239.5, 240], [225.64, 225.64, 225.64, 225.64], [240, 240.2, 239.9, 240]], 1800);
     holdToRange(b, 1800, all(b), half([239.5, 240.5], [239.8, 240.3], [239.9, 240.2]));

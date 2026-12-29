@@ -26,7 +26,7 @@ const STRAY = 8;
 const STRAY_HELD = 20;
 /** A bar that also reached a third as far the other way was simply wild. */
 const ONE_SIDED = 3;
-/** Stray prints closer than this fraction of the price are too small to matter. */
+/** Closer than this fraction of the price, a stray print can't be told from a wide spread by its looks. */
 const MIN_STRAY = 0.006;
 /** The longest bars (seconds) whose opens and closes can be told stray. An evening's whole move may be a longer one. */
 const SHORT = 300;
@@ -124,9 +124,9 @@ export function doubtfulBars(b: OhlcArrays, ext: boolean[]): number[] {
 
 /**
  * Hold the bars marked in `ext` (each `step` seconds long) to the range `ref` shows for the same time, in place. Bars
- * it doesn't cover are left alone, and so are differences too small to be a stray print. Returns which were covered.
+ * it doesn't cover are left alone, and so are prices within `tolerance` (a fraction) of it. Returns which were covered.
  */
-export function holdToRange(b: OhlcArrays, step: number, ext: boolean[], ref: RangeBars): boolean[] {
+export function holdToRange(b: OhlcArrays, step: number, ext: boolean[], ref: RangeBars, tolerance = MIN_STRAY): boolean[] {
   const n = b.t.length;
   const covered = b.t.map(() => false);
   let from = 0;
@@ -143,7 +143,7 @@ export function holdToRange(b: OhlcArrays, step: number, ext: boolean[], ref: Ra
       lo = Math.min(lo, ref.l[k]);
     }
     if (hi < lo) continue;
-    const slack = MIN_STRAY * lo;
+    const slack = Math.max(tolerance * lo, 0.01);
     // Where the two disagree on the regular session before it, `ref` can't be trusted: it may have missed a split, or
     // the ticker may be another company's there.
     if (sessionEnd) agrees = b.c[i] <= hi + slack && b.c[i] >= lo - slack;

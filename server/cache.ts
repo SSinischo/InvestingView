@@ -10,10 +10,10 @@ const store = new LRUCache<string, CacheEntry>({ max: 5000 });
 const inflight = new Map<string, Promise<unknown>>();
 
 /**
- * Memoize an async producer by key for `ttlMs`, de-duplicating concurrent calls.
+ * Memoize an async producer by key for `ttlMs` (which may depend on the value), de-duplicating concurrent calls.
  * If a refresh fails and a recent stale value exists, the stale value is served until `staleUntil`.
  */
-export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>, staleMs = 0): Promise<T> {
+export async function cached<T>(key: string, ttlMs: number | ((value: T) => number), fn: () => Promise<T>, staleMs = 0): Promise<T> {
   const now = Date.now();
   const hit = store.get(key);
   if (hit && hit.expires > now) return hit.value as T;
@@ -31,7 +31,7 @@ export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>
 
 function refresh<T>(
   key: string,
-  ttlMs: number,
+  ttlMs: number | ((value: T) => number),
   fn: () => Promise<T>,
   hit: CacheEntry | undefined,
   staleMs: number,
@@ -39,8 +39,9 @@ function refresh<T>(
   const p = fn()
     .then((value) => {
       const now = Date.now();
-      const maxStale = staleMs > 0 ? staleMs : Math.min(300_000, Math.max(60_000, ttlMs * 3));
-      store.set(key, { value, expires: now + ttlMs, staleUntil: now + ttlMs + maxStale });
+      const ttl = typeof ttlMs === 'function' ? ttlMs(value) : ttlMs;
+      const maxStale = staleMs > 0 ? staleMs : Math.min(300_000, Math.max(60_000, ttl * 3));
+      store.set(key, { value, expires: now + ttl, staleUntil: now + ttl + maxStale });
       return value;
     })
     .catch((err) => {

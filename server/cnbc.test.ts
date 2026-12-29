@@ -48,9 +48,9 @@ describe('halfHourRanges', () => {
     expect((await halfHourRanges('SPY', from, to))?.t).toHaveLength(90);
     expect(fetchMock.mock.calls.map(([url]) => url.split('/').slice(8, 10).join())).toEqual([
       '20260907040000,20261206030000',
-      '20260907035900,20261206030000',
-      '20260907035800,20261206030000',
-      '20260907035700,20261206030000',
+      '20260907033000,20261206030000',
+      '20260907030000,20261206030000',
+      '20260907023000,20261206030000',
     ]);
     await halfHourRanges('SPY', from, to);
     expect(fetchMock).toHaveBeenCalledTimes(4);
@@ -58,9 +58,20 @@ describe('halfHourRanges', () => {
 
   it('makes do with the most complete answer there is', async () => {
     const days = Array.from({ length: 90 }, (_, i) => bar(Date.parse('2026-09-07T14:00:00Z') / 1000 + i * 86400, 99, 101));
+    const ask = async () => (await halfHourRanges('SPY', Date.parse('2026-10-30T14:00:00Z') / 1000, Date.parse('2026-11-09T14:00:00Z') / 1000))?.t;
     fetchMock.mockImplementation(async () => reply(days.slice(80))).mockResolvedValueOnce(reply(days.slice(50)));
-    expect((await halfHourRanges('SPY', now() - 60 * 86400, now() - 50 * 86400))?.t).toHaveLength(40);
-    expect(fetchMock.mock.calls.length).toBeLessThan(10);
+    expect(await ask()).toHaveLength(40);
+    const tries = fetchMock.mock.calls.length;
+    expect(tries).toBeLessThan(10);
+    await ask();
+    expect(fetchMock).toHaveBeenCalledTimes(tries);
+    // A while later the rest may be there, and then it is kept.
+    fetchMock.mockImplementation(async () => reply(days));
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    expect(await ask()).toHaveLength(90);
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    await ask();
+    expect(fetchMock).toHaveBeenCalledTimes(tries + 1);
   });
 
   it('has nothing to say about an unknown ticker', async () => {

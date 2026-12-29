@@ -144,6 +144,7 @@ browser (React 19 + Vite + Tailwind 4 + Zustand)
 ```
 
 - **History limits** come from the provider: Yahoo serves 1-minute bars for the last 30 days, other sub-hour bars for 60 days, hourly bars for 2 years, and daily/weekly/monthly bars back to the listing date. Older intraday history loads automatically as you scroll left, up to those limits.
+- **Extended-hours prices are checked** for US stocks and ETFs. Yahoo's pre-market and after-hours bars include trades reported late or at an old price, which draw as spikes. The server compares them with CNBC's price ranges and with the minutes around them, so a lone bad price is dropped while a real move, such as an earnings reaction, stays (see [`server/extBars.ts`](./server/extBars.ts)). Hourly bars older than about two months have no shorter bars to compare with and can keep some spikes.
 - **Logos** are resolved from several free icon sources, cached on disk, and fall back to lettered avatars.
 
 ## Market data options
@@ -153,6 +154,7 @@ The goal is the most up-to-date data possible. These are your options, roughly f
 | Option | Latency / coverage | Cost | Status in StonksView |
 | --- | --- | --- | --- |
 | **Yahoo Finance** (default) | Real-time streaming for most US stocks and ETFs (including pre, post and overnight sessions), crypto and FX. Many indices and CME futures are delayed 10–15 minutes. Broad fundamentals, options, screener and calendars. | Free, unofficial API. It can change without notice and is intended for personal use. | ✅ Built in |
+| **CNBC** (check only) | Half-hour price ranges of US stocks and ETFs, used to catch bad extended-hours prices from Yahoo. Never shown itself; charts load without the check when it is slow or down. | Free, unofficial API (no key) | ✅ Built in |
 | **Alpaca – Basic** | Real-time **IEX only** (a small share of US volume), so prices are close to market but bars and volume aren't consolidated. 30 streaming symbols. | Free | ✅ Built in (`ALPACA_FEED=iex`) |
 | **Alpaca – Algo Trader Plus** | Real-time **all US exchanges (SIP)**, unlimited streaming symbols, plus OPRA options. | $99/mo (needs a live brokerage account) | ✅ Built in (`ALPACA_FEED=sip`) |
 | **Finnhub** | Real-time US trade prints over WebSocket. The free tier limits the number of symbols. | Free tier; paid plans for more | ✅ Built in |
