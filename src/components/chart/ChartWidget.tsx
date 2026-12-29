@@ -570,6 +570,7 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
     return (
       <div
         key={inst.id}
+        data-ind-row
         className="group pointer-events-auto flex min-h-[20px] flex-wrap items-center gap-1.5 whitespace-nowrap text-[12px]"
         onClick={(e) => {
           if (!mobile) return;
@@ -617,8 +618,9 @@ export const ChartWidget = memo(function ChartWidget(props: ChartWidgetProps) {
   return (
     <div
       className={`relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-panel ${props.border ? `border ${props.active ? 'border-accent' : 'border-line'}` : ''}`}
-      onPointerDown={() => {
-        if (activeInd) setActiveInd(null);
+      onPointerDown={(e) => {
+        // Not for taps on an indicator's own row: its buttons would be hidden before the click reaches them.
+        if (activeInd && !(e.target as Element).closest('[data-ind-row]')) setActiveInd(null);
         props.onActivate?.();
       }}
     >
